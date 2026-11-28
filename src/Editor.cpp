@@ -313,6 +313,7 @@ bool Editor::commitCreation(wb::CreationState next, const QString &label,
         }
         // Keep authoritative content and generation untouched until release.
         m_parameterPending = std::make_shared<const wb::CreationState>(std::move(next));
+        emit placementChanged(); // Refresh the preview and stable detail controls, without generation.
         return true;
     }
     auto terrainNames = terrains ? *terrains : m_world.heights.instances;

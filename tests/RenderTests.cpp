@@ -7,7 +7,9 @@
 #include <QJsonArray>
 #include <QLineF>
 #include <QQuickWindow>
+#include <QRegion>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 #include <cmath>
@@ -49,6 +51,104 @@ int main(int argc, char **argv) {
                   "updated frame renders");
             QTest::qWait(60);
         };
+        if (app.arguments().contains("--pcg-preview")) {
+            check(editor.createWorld(128, 42, 10, 0, -60, true), "PCG preview world");
+            wb::StructureAsset asset;
+            asset.id = "preview-building"; asset.name = "preview-building"; asset.category = "closed";
+            asset.width = asset.depth = 3; asset.height = 6;
+            for (int x = 0; x < 3; ++x) for (int y = 0; y < 6; ++y) for (int z = 0; z < 3; ++z)
+                asset.blocks.push_back({x,y,z,"minecraft:stone"});
+            check(editor.creationEdit("add", {{"kind","assets"},{"changes",asset.toJson().toVariantMap()}}), "scatter geometry fixture");
+            check(editor.createPcgGraph("preview", false), "scatter graph fixture");
+            auto graph = editor.world().creation.graphs.front().toJson();
+            auto nodes = graph["nodes"].toArray(); auto output = nodes.last().toObject();
+            auto parameters = output["parameters"].toObject();
+            parameters["assetId"] = asset.id; parameters["density"] = 1.;
+            output["parameters"] = parameters; nodes[nodes.size()-1] = output; graph["nodes"] = nodes;
+            check(editor.creationEdit("graph",graph.toVariantMap()) && editor.addPcgVolume(), "generated scatter fixture");
+            const auto id = editor.world().creation.volumes.front().id;
+            editor.setEnvironment({{"enabled",false},{"atmosphere",false},{"water",false}});
+            v->applyCamera({{"position",QJsonArray{85,80,110}},{"yaw",-36},{"pitch",-28}});
+            settle();
+            check(!editor.scene()->objects.empty() && v->renderMetrics()->objectTriangles.load() > 0, "actual scatter meshes rendered");
+            QSignalSpy failures(&editor, &Editor::failure);
+            const auto baseline = editor.world().creation;
+            auto previewPatch = [&](const QVariantMap &changes) {
+                check(editor.previewCreationParameter("patch",{{"kind","volumes"},{"id",id},{"changes",changes}}),
+                      "stage bounds without generating");
+                settle();
+            };
+            auto pixelsChanged = [&](const QImage &a, const QImage &b) {
+                check(a.size() == b.size(), "pixel comparison dimensions");
+                // Compare all projected scatter footprints, excluding unrelated
+                // terrain detail streaming at the distant boundary of the world.
+                QRegion objects;
+                for(const auto &object : editor.scene()->objects) {
+                    const auto mesh=object.mesh;
+                    if(!mesh) continue;
+                    QPolygonF footprint;
+                    for(float x : {mesh->lower.x(),mesh->upper.x()})
+                        for(float y : {mesh->lower.y(),mesh->upper.y()})
+                            for(float z : {mesh->lower.z(),mesh->upper.z()}) {
+                                const auto p=v->viewProjection()*QVector4D(x,y,z,1);
+                                if(p.w()>.15f) footprint << QPointF((p.x()/p.w()+1)*a.width()*.5,(1-p.y()/p.w())*a.height()*.5);
+                            }
+                    objects+=footprint.boundingRect().toAlignedRect().adjusted(-3,-3,3,3);
+                }
+                objects &= a.rect();
+                check(!objects.isEmpty(), "scatter pixel region is nonempty");
+                int changed=0;
+                for(const auto &rect : objects)
+                    for(int y=rect.top();y<=rect.bottom();++y) for(int x=rect.left();x<=rect.right();++x)
+                        if(a.pixel(x,y)!=b.pixel(x,y)) ++changed;
+                return changed;
+            };
+            for (const QVariantMap &delta : {QVariantMap{{"x",16}}, QVariantMap{{"rotationY",45}}, QVariantMap{{"scaleX",1.5},{"scaleZ",1.5}}}) {
+                const auto generated=editor.world().generated; const auto revision=editor.revision();
+                // Hide bounds only in the pending preview, retaining real published
+                // scatter. Committing visible=false would disable generation too.
+                check(editor.beginCreationParameterEdit(), "begin isolated numeric preview");
+                previewPatch({{"visible",false}});
+                QTest::qWait(250); settle();
+                const auto base=window.grabWindow();
+                auto volume=baseline.volumes.front();
+                const auto center=(volume.min+volume.max)*.5f;
+                for(int axis=0;axis<3;++axis) {
+                    const auto scale=delta.value(QStringLiteral("scale")+QStringLiteral("XYZ")[axis],1).toFloat();
+                    const auto offset=delta.value(QStringLiteral("xyz")[axis],0).toFloat();
+                    volume.min[axis]=center[axis]+(volume.min[axis]-center[axis])*scale+offset;
+                    volume.max[axis]=center[axis]+(volume.max[axis]-center[axis])*scale+offset;
+                }
+                volume.rotation.setY(delta.value("rotationY",0).toFloat());
+                auto fields=volume.toJson().toVariantMap(); fields["visible"]=false;
+                previewPatch(fields);
+                const auto preview=window.grabWindow();
+                base.save("test-output/pcg-pixel-base.png");
+                preview.save("test-output/pcg-pixel-preview.png");
+                const int previewDifference=pixelsChanged(base,preview);
+                std::cout << "Scatter preview changed pixels=" << previewDifference << std::endl;
+                check(editor.world().generated==generated && editor.revision()==revision && editor.renderCreation()!=baseline,
+                      "bounds change with published scatter retained");
+                check(previewDifference==0, "PCG move rotate scale leave all scatter pixels fixed during drag");
+                previewPatch({{"visible",true}});
+                editor.endCreationParameterEdit(); settle();
+                check(editor.beginCreationParameterEdit(), "isolate regenerated pixels");
+                previewPatch({{"visible",false}});
+                const auto result=window.grabWindow();
+                check(editor.revision()==revision+1 && pixelsChanged(base,result)>100, "release publishes regenerated scatter pixels once");
+                editor.endCreationParameterEdit(true);
+                editor.undo(); settle();
+                check(editor.world().creation==baseline, "one undo restores PCG bounds");
+            }
+            check(failures.isEmpty(), "PCG preview and release do not emit errors");
+            // Capture visible bounds before/after a preview for manual visual QA.
+            settle(); window.grabWindow().save("test-output/pcg-preview-before.png");
+            editor.beginCreationTransform(); editor.previewCreationTransform({{"x",16}}); settle();
+            window.grabWindow().save("test-output/pcg-preview-drag.png");
+            editor.endCreationTransform(true); settle();
+            std::cout << "PASS " << checks << " PCG preview pixel checks\n";
+            return 0;
+        }
         if (app.arguments().contains("--display-options")) {
             check(editor.createWorld(128, 42, 24, 0, -60, true, 128), "create filter fixture");
             settle();

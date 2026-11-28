@@ -26,6 +26,8 @@ void Editor::setSelectedNode(const QString &id) {
         std::none_of(m_world.heights.instances.begin(), m_world.heights.instances.end(),
                      [&](const auto &i) { return i.id == id; }))
         return;
+    endCreationParameterEdit(true);
+    endCreationTransform(true);
     endTerrainEdit();
     endStroke();
     endEnvironmentEdit();

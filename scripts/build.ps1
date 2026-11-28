@@ -1,7 +1,7 @@
 ﻿param(
     [string]$QtRoot = 'E:\AppProject\.worldbench-tools\Qt\6.8.3\msvc2022_64',
     [string]$DockSource = '',
-    [string]$Version = '0.26.4-pre.8',
+    [string]$Version = '0.26.4-pre.9',
     [switch]$Clean,
     [switch]$SkipTests,
     [switch]$Package

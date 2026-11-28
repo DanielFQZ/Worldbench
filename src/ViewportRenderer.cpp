@@ -113,19 +113,8 @@ class Renderer final : public QQuickRhiItemRenderer {
                     return {};
                 return placementMatrix(p) * placementMatrix(object.placement).inverted();
             }
-        for (const auto &v : m_creation.volumes)
-            if (v.id == object.ownerId)
-                for (const auto &old : m_scene->creation.volumes)
-                    if (old.id == v.id) {
-                        if (v.min == old.min && v.max == old.max && v.rotation == old.rotation)
-                            return {};
-                        QMatrix4x4 m;
-                        m.translate(v.min);
-                        const auto a = v.max - v.min, b = old.max - old.min;
-                        m.scale(a.x() / b.x(), a.y() / b.y(), a.z() / b.z());
-                        m.translate(-old.min);
-                        return v.orientation() * m * old.orientation().inverted();
-                    }
+        // PCG bounds preview independently. Keep published scatter meshes in place
+        // until generation publishes their new placements, including while busy.
         return {};
     }
     void bindWater() {
@@ -656,7 +645,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                 const auto &mesh = cluster.mesh;
                 auto transform = objectTransform(m_scene->objects[cluster.members.front()]);
                 if (!transform.isIdentity())
-                    continue; // Live PCG transforms use individual meshes.
+                    continue; // Direct structure transforms use individual meshes.
                 const QRectF footprint(mesh->lower.x(), mesh->lower.z(), mesh->upper.x() - mesh->lower.x(),
                                        mesh->upper.z() - mesh->lower.z());
                 if (footprint.intersects(QRectF(m_scene->exactArea)))

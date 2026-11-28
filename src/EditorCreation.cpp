@@ -171,20 +171,24 @@ QVariantMap Editor::creationState() const {
     return summary;
 }
 QVariantMap Editor::creationDetails() const {
-    auto data = creationState();
-    for (auto key : {"volumes", "presets", "roadNodes", "roadEdges"})
-        for (auto value : data[key].toList()) {
-            auto row = value.toMap();
-            if (row["id"].toString() == m_selectedNode) {
-                row["kind"] = key;
+    const auto &state = renderCreation();
+    auto rowFor = [&](const auto &items, const QString &kind) -> QVariantMap {
+        for (const auto &value : items)
+            if (value.id == m_selectedNode) {
+                auto row = value.toJson().toVariantMap();
+                row["kind"] = kind;
+                row["valid"] = true;
                 if (row.contains("graphId")) {
-                    const auto *graph = wb::libraryGraph(m_world.creation, row["graphId"].toString());
+                    const auto *graph = wb::libraryGraph(state, row["graphId"].toString());
                     row["surfaceMaterial"] = graph && graph->surfaceMaterial;
                 }
-                row["valid"] = true;
                 return row;
             }
-        }
+        return {};
+    };
+    for (auto row : {rowFor(state.volumes, "volumes"), rowFor(state.presets, "presets"),
+                     rowFor(state.roadNodes, "roadNodes"), rowFor(state.roadEdges, "roadEdges")})
+        if (!row.isEmpty()) return row;
     return {{"valid", false}};
 }
 QVariantList Editor::rangeDependencies(const QString &id) const {

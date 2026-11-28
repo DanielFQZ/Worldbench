@@ -96,7 +96,7 @@ class Editor : public QObject {
     Q_INVOKABLE bool renameLibraryAsset(const QString &id, const QString &name);
     Q_INVOKABLE bool storePcgAsset(const QString &volumeId);
     const wb::CreationState &renderCreation() const {
-        return m_creationPending ? *m_creationPending : m_world.creation;
+        return m_creationPending ? *m_creationPending : m_parameterPending ? *m_parameterPending : m_world.creation;
     }
     explicit Editor(QObject *parent = nullptr);
     ~Editor() override;
