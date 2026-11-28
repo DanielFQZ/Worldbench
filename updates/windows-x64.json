@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v0.26.4-pre.8",
+      "tag_name": "v0.26.4-pre.9",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v0.26.4-pre.8",
-      "body": "稳定性修复版，源码提交 `d6b892c1effe067f410d7bef5fe3aa8805e1bd44`。\n\n- 修复生成期间关闭 MCP 的崩溃，验证断连、重连、双客户端取消和重试。\n- 同一工程的第二个窗口只读打开，允许另存副本；检测磁盘外部改动，防止旧副本静默覆盖。\n- 修复小选区导出整区块时遗漏独立实体；严格拒绝非法资产坐标和洞穴终点。\n- 资产枢轴/PCG 数值横拖一次提交、一次撤销，Esc 可取消；整理节点位置不重新生成场景。\n- 洞穴剖面复用后台可取消的分析结果，修改几何或标记后重新分析。\n- 发布构建强制全部 28 项回归、干净源码、程序与测试报告摘要校验；分发程序已通过真实 stdio MCP 验证。\n\n保持现有工程和资源语义。Windows x64；安装器沿用自签名。更新入口：软件内“检查更新”（静态清单在公开资产校验后切换）。测试单：TESTING.md（UL）。\n本轮未开发资产编辑器改版或开放/封闭结构建筑工具，功能和交互先确认再开工。自动保存/崩溃恢复、复杂 8K/16K 与真实用户 UAC/Minecraft 现场验收不在本次已验证范围内。\n",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v0.26.4-pre.9",
+      "body": "实例拖动稳定性修复，源码提交 `b46765ea3b940dbbafae3e2160d12988e49d0505`。\n\n- 修复 PCG、封闭结构、开放结构实例的数值拖动触发忙碌提示和重复计算。\n- 连续拖动仅在松手后提交一次；一次撤销恢复整次拖动，Esc 或切换对象取消预览。\n- PCG 范围移动、旋转、缩放时只改变线框，原散布保留原位，松手计算完成后更新。\n- 结构数值控件沿用 Y 轴 90° 旋转、整数缩放和负值镜像，避免拖入非法角度/零缩放。\n- 新增真实 QML 鼠标/键盘与 stdio MCP 联合回归、真实 GPU 散布像素检查；完整 30 项回归和分发程序 MCP 均已验证。\n\nWindows x64；安装器沿用自签名。软件内“检查更新”可安装（静态清单在公开资产校验后切换）。当期测试单 TESTING.md（UM）。\n节点整理、洞穴分析的用户验收延期至编辑器改版；第二、第三步暂停，功能和交互设计先确认。测试使用隔离工程、设置和安装副本，未覆盖用户安装。真实用户 UAC 自动重启及复杂 8K/16K 现场验收未被自动测试替代。\n",
       "assets": [
         {
-          "name": "Worldbench-0.26.4-pre.8-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v0.26.4-pre.8/Worldbench-0.26.4-pre.8-setup.exe",
-          "size": 41410416,
-          "digest": "sha256:ccb146087e50c80729619a45ae9d388e9688a860ab664baa862ea1e815fa604e"
+          "name": "Worldbench-0.26.4-pre.9-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v0.26.4-pre.9/Worldbench-0.26.4-pre.9-setup.exe",
+          "size": 41407032,
+          "digest": "sha256:bc1e770af25aafb0214c52e98daf2fc6f37fd492da89019cfceae1076f6c85a1"
         },
         {
-          "name": "Worldbench-0.26.4-pre.8-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v0.26.4-pre.8/Worldbench-0.26.4-pre.8-win-x64.zip",
-          "size": 51693449,
-          "digest": "sha256:06a1993a1aad93be5496e4f92c8ec29a9f0cf830dd34f3489500165b5ca42d30"
+          "name": "Worldbench-0.26.4-pre.9-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v0.26.4-pre.9/Worldbench-0.26.4-pre.9-win-x64.zip",
+          "size": 51694089,
+          "digest": "sha256:1afa46932fbd37ed5158a99edd0d80662a51b5a0889a57752c461f47bb34ad30"
         }
       ]
     }
