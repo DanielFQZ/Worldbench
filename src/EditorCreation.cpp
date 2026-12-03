@@ -249,10 +249,20 @@ QVariantList Editor::libraryAssets() const {
     }
     for (const auto &g : m_world.creation.graphs)
         add(g.id, g.name, g.surfaceMaterial ? "material" : "graph", "graphs", 64, 64, 64, qHash(g.toJson()));
+    QSet<QString> representedTerrain;
     for (const auto &t : m_world.heights.instances)
+        if (t.librarySourceId.isEmpty()) representedTerrain.insert(t.id);
+    for (const auto &t : m_world.heights.instances) {
+        if (!t.librarySourceId.isEmpty()) {
+            if (representedTerrain.contains(t.librarySourceId)) continue;
+            // If the original scene instance was deleted, retain one usable
+            // library representative while any copy still exists.
+            representedTerrain.insert(t.librarySourceId);
+        }
         add(t.id, t.name, "terrain", "terrains", t.width, t.high - t.low, t.depth,
             qHashMulti(0, quintptr(t.image.get()), t.width, t.depth, t.high - t.low, t.scaleX, t.scaleY,
                        t.scaleZ, t.rotationX, t.rotationY, t.rotationZ));
+    }
     m_libraryRevision = m_revision;
     m_libraryRows = rows;
     return rows;
@@ -993,6 +1003,7 @@ bool Editor::placeAssetInstance(const QString &id, int x, int y, int z) {
             return placeGraphVolume(id, QVector3D(x, y, z));
     for (auto t : m_world.heights.instances)
         if (t.id == id) {
+            if (t.librarySourceId.isEmpty()) t.librarySourceId = t.id;
             t.id = fresh("heightmap");
             t.x = x - (t.width - 1) / 2;
             t.z = z - (t.depth - 1) / 2;
@@ -1226,7 +1237,7 @@ void Editor::endCreationTransform(bool cancel) {
 // The snapshot is computed on a worker. A guarded event loop keeps the native
 // synchronous GUI/MCP command contract while allowing progress and cancellation.
 // All mutating entry points see assetBusy; revision is checked again at publish.
-bool Editor::prepareCreation(wb::World &candidate, QString &error, bool cancellable, bool reuseMaterials) {
+bool Editor::prepareCreation(wb::World &candidate, QString &error, bool cancellable, bool reuseMaterials, bool reuseScatter) {
     if (candidate.creation.volumes.empty() && candidate.creation.presets.empty() &&
         candidate.creation.roadEdges.empty())
         return candidate.rebuildCreation(error);
@@ -1242,14 +1253,15 @@ bool Editor::prepareCreation(wb::World &candidate, QString &error, bool cancella
     timer.setInterval(80);
     connect(&timer, &QTimer::timeout, this, &Editor::changed);
     connect(&watcher, &QFutureWatcherBase::finished, &loop, &QEventLoop::quit);
-    watcher.setFuture(QtConcurrent::run([&candidate, &error, control, reuseMaterials] {
+    watcher.setFuture(QtConcurrent::run([&candidate, &error, control, reuseMaterials, reuseScatter] {
+        if (reuseScatter && !wb::validateCreation(candidate.creation, error)) return false;
         return candidate.rebuildCreation(
             error,
             [control](int percent, const QString &) {
                 control->progress = percent;
                 return !control->cancelled.load();
             },
-            reuseMaterials);
+            reuseMaterials, reuseScatter);
     }));
     timer.start();
     loop.exec();

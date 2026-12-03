@@ -357,7 +357,7 @@ class Editor : public QObject {
     std::shared_ptr<CreationControl> m_creationControl;
     bool m_creationBusy = false, m_creationCancellable = false;
     bool prepareCreation(wb::World &candidate, QString &error, bool cancellable = true,
-                         bool reuseMaterials = false);
+                         bool reuseMaterials = false, bool reuseScatter = false);
     static wb::TerrainInstance importedTerrain(const wb::World &world, const QString &fileName,
                                                std::shared_ptr<const wb::HeightmapData> image);
     bool commitCreation(wb::CreationState next, const QString &label,

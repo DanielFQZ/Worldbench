@@ -345,6 +345,17 @@ bool parseCreationBlock(const QString &text, BlockState &state, QString &error) 
     }
     return true;
 }
+bool validAssetTransform(const AssetPreset &p) {
+    auto finite = [](QVector3D v) {
+        return std::isfinite(v.x()) && std::isfinite(v.y()) && std::isfinite(v.z()) && v.length() < 1e7;
+    };
+    return finite(p.position) && finite(p.rotation) && finite(p.scale) &&
+           p.scale.x() != 0 && p.scale.y() > 0 && p.scale.z() != 0 &&
+           std::round(p.scale.x()) == p.scale.x() && std::round(p.scale.y()) == p.scale.y() &&
+           std::round(p.scale.z()) == p.scale.z() && std::abs(p.scale.x()) <= 8 &&
+           std::abs(p.scale.y()) <= 8 && std::abs(p.scale.z()) <= 8 &&
+           p.rotation.x() == 0 && p.rotation.z() == 0 && std::fmod(p.rotation.y(), 90) == 0;
+}
 bool validateCreation(const CreationState &s, QString &error) {
     error.clear();
     QSet<QString> ids, graphs, assets, roads;
@@ -463,12 +474,7 @@ bool validateCreation(const CreationState &s, QString &error) {
         if (!validVolume(a.volume))
             return false;
     for (auto &p : s.presets)
-        if (!assets.contains(p.assetId) || !finite(p.position) || !finite(p.rotation) || !finite(p.scale) ||
-            p.scale.x() == 0 || p.scale.y() == 0 || p.scale.z() == 0 ||
-            std::round(p.scale.x()) != p.scale.x() || std::round(p.scale.y()) != p.scale.y() ||
-            std::round(p.scale.z()) != p.scale.z() || p.scale.y() < 0 || std::abs(p.scale.x()) > 8 ||
-            std::abs(p.scale.y()) > 8 || std::abs(p.scale.z()) > 8 || p.rotation.x() != 0 ||
-            p.rotation.z() != 0 || std::fmod(p.rotation.y(), 90) != 0)
+        if (!assets.contains(p.assetId) || !validAssetTransform(p))
             return fail("结构需90°步进的Y旋转，比例范围非零±8；引用或坐标无效");
     for (auto &n : s.roadNodes) {
         roads.insert(n.id);

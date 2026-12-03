@@ -234,6 +234,23 @@ int main(int argc, char **argv) {
             for (int x = -14; x <= 14; ++x)
                 check(std::abs(fast.apply(-50, x, z) - rotated.apply(-50, x, z)) < 1e-7,
                       "hierarchy matches uncached bilinear ray intersection");
+        {
+            auto linked = world.heights.instances;
+            linked.front().librarySourceId = "original-heightmap";
+            auto encoded = wb::saveTerrain(linked);
+            std::vector<wb::TerrainInstance> decoded;
+            check(wb::loadTerrain(encoded, decoded, error) && decoded == linked,
+                  "terrain library provenance survives serialization");
+            auto records = encoded["instances"].toArray();
+            auto record = records[0].toObject(); record.remove("librarySourceId"); records[0] = record;
+            encoded["instances"] = records;
+            check(wb::loadTerrain(encoded, decoded, error) && decoded.front().librarySourceId.isEmpty(),
+                  "legacy terrain entries remain independent library assets");
+            record["librarySourceId"] = 123; records[0] = record; encoded["instances"] = records;
+            const auto before = decoded;
+            check(!wb::loadTerrain(encoded, decoded, error) && decoded == before,
+                  "malformed library provenance rejected atomically");
+        }
         auto json = wb::saveTerrain(world.heights.instances);
         auto entries = json["instances"].toArray();
         auto invalid = entries[0].toObject();

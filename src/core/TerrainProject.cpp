@@ -27,6 +27,7 @@ QJsonObject saveTerrain(const std::vector<TerrainInstance> &instances, bool inli
     };
     for (const auto &i : instances)
         entries.append(QJsonObject{{"id", i.id},
+                                   {"librarySourceId", i.librarySourceId},
                                    {"name", i.name},
                                    {"sourceName", i.sourceName},
                                    {"maskName", i.maskName},
@@ -117,10 +118,12 @@ bool loadTerrain(const QJsonObject &o, std::vector<TerrainInstance> &out, QStrin
              !integer(a["blendSmoothness"], 0, 128)) ||
             ((a.contains("blendEdge") || a["blend"].toInt() == 4) && !integer(a["blendEdge"], 0, 1024)) ||
             !a["enabled"].isBool() || !a["id"].isString() || !a["name"].isString() ||
-            !a["sourceName"].isString() || !a["maskName"].isString())
+            !a["sourceName"].isString() || !a["maskName"].isString() ||
+            (a.contains("librarySourceId") && !a["librarySourceId"].isString()))
             return fail();
         TerrainInstance i;
         i.id = a["id"].toString();
+        i.librarySourceId = a["librarySourceId"].toString();
         i.name = a["name"].toString();
         i.sourceName = a["sourceName"].toString();
         i.maskName = a["maskName"].toString();

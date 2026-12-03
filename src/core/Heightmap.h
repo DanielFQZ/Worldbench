@@ -27,6 +27,8 @@ struct HeightmapData {
 };
 struct TerrainInstance {
     QString id, name, sourceName, maskName;
+    // Empty on original/legacy library entries; copies retain their library origin.
+    QString librarySourceId;
     std::shared_ptr<const HeightmapData> image, mask;
     int x = 0, z = 0, width = 128, depth = 128;
     int y = 0, rotationX = 0, rotationY = 0, rotationZ = 0;

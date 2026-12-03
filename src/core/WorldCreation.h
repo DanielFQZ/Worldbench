@@ -214,6 +214,7 @@ struct PcgPlan {
 bool compileGraph(const PcgGraph &graph, PcgPlan &plan, QString &error);
 QJsonArray pcgNodeCatalog();
 bool validateCreation(const CreationState &state, QString &error);
+bool validAssetTransform(const AssetPreset &preset);
 class World;
 struct GeneratedCreation {
     explicit GeneratedCreation(int width, int depth)

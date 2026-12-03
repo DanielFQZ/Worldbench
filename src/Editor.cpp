@@ -266,21 +266,21 @@ void Editor::setExactPreviewEnabled(bool value) {
 }
 
 namespace {
-// Only an isolated translation may retain the validated procedural prefix.
-bool independentMove(const wb::World &world, const wb::CreationState &before,
-                     const wb::CreationState &after) {
+// A bounded, isolated transform may retain the validated procedural prefix.
+bool independentTransform(const wb::World &world, const wb::CreationState &before,
+                     const wb::CreationState &after, bool bounded = true) {
     if (before.presets.size() != after.presets.size() || !world.generated ||
-        world.generated->placementPages.size() > 64)
+        (bounded && world.generated->placementPages.size() > 64))
         return false;
     size_t bakedCells = 0;
     for (const auto &asset : before.presets) {
         if (!asset.enabled)
             continue;
         const auto stamp = world.generated->stamps.value(asset.id);
-        if (!stamp)
+        if (bounded && !stamp)
             return false;
-        bakedCells += stamp->voxels.size();
-        if (bakedCells > 32768)
+        if (stamp) bakedCells += stamp->voxels.size();
+        if (bounded && bakedCells > 32768)
             return false;
     }
     auto unchanged = after;
@@ -294,9 +294,23 @@ bool independentMove(const wb::World &world, const wb::CreationState &before,
             continue;
         auto restored = b;
         restored.position = a.position;
+        restored.rotation = a.rotation;
+        restored.scale = a.scale;
         if (moved || !b.enabled || restored != a || !std::isfinite(b.position.lengthSquared()) ||
             b.position.lengthSquared() >= 1e14f)
             return false;
+        if (a.rotation != b.rotation || a.scale != b.scale) {
+            const auto asset = std::find_if(after.assets.begin(), after.assets.end(),
+                                           [&](const auto &v) { return v.id == b.assetId; });
+            if (asset == after.assets.end() || !asset->isOpen() || asset->placement != "place")
+                return false;
+            if (!wb::validAssetTransform(b))
+                return false;
+            const auto stamp = world.generated->stamps.value(a.id);
+            const auto expanded = size_t(asset->blocks.size() * std::abs(b.scale.x() * b.scale.y() * b.scale.z()));
+            if (bounded && bakedCells - stamp->voxels.size() + expanded > 32768)
+                return false; // Large rebuilds stay cancellable on the worker.
+        }
         previous = &a;
         moved = &b;
     }
@@ -364,11 +378,12 @@ bool Editor::commitCreation(wb::CreationState next, const QString &label,
                                 materialVolumes(before) == materialVolumes(after);
     QElapsedTimer generationTimer;
     generationTimer.start();
-    const bool isolated = !terrainChanged && independentMove(m_world, before, after);
+    const bool isolated = !terrainChanged && independentTransform(m_world, before, after);
+    const bool reuseScatter = isolated || (!terrainChanged && independentTransform(m_world, before, after, false));
     const bool prepared = isolated ? candidate.rebuildCreation(error, {}, true, true)
                           : metadataOnly
                               ? wb::validateCreation(candidate.creation, error)
-                              : prepareCreation(candidate, error, true, reuseMaterials);
+                              : prepareCreation(candidate, error, true, reuseMaterials, reuseScatter);
     m_placementGenerationMs = generationTimer.nsecsElapsed() / 1e6;
     if (!prepared) {
         m_creationPending.reset();
@@ -953,17 +968,19 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward) {
         const auto committedRevision = m_revision;
         --m_revision;
         const bool isolated = command.creationBefore && !command.terrainAfter &&
-                              independentMove(m_world, m_world.creation, candidate.creation);
+                              independentTransform(m_world, m_world.creation, candidate.creation);
+        const bool reuseScatter = isolated || (command.creationBefore && !command.terrainAfter &&
+                              independentTransform(m_world, m_world.creation, candidate.creation, false));
         const auto previousGenerated = m_world.generated;
         if (!(isolated ? candidate.rebuildCreation(error, {}, true, true)
-                       : prepareCreation(candidate, error, false))) {
+                       : prepareCreation(candidate, error, false, false, reuseScatter))) {
             dirtyAll();
             emit failure(error + "；本次修改已回滚");
             return false;
         }
         m_world = std::move(candidate);
         m_revision = committedRevision;
-        if (isolated)
+        if (reuseScatter)
             dirtyCreation(previousGenerated);
         else
             dirtyAll();

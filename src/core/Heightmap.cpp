@@ -98,7 +98,7 @@ double TerrainInstance::apply(double base, int worldX, int worldZ) const {
 }
 bool TerrainInstance::operator==(const TerrainInstance &o) const {
     auto same = [](const auto &a, const auto &b) { return a == b || (a && b && *a == *b); };
-    return id == o.id && name == o.name && sourceName == o.sourceName && maskName == o.maskName && x == o.x &&
+    return id == o.id && librarySourceId == o.librarySourceId && name == o.name && sourceName == o.sourceName && maskName == o.maskName && x == o.x &&
            z == o.z && width == o.width && depth == o.depth && low == o.low && high == o.high &&
            blend == o.blend && opacity == o.opacity && feather == o.feather &&
            blendSmoothness == o.blendSmoothness && blendEdge == o.blendEdge && enabled == o.enabled &&
@@ -183,6 +183,7 @@ bool validateTerrain(const std::vector<TerrainInstance> &instances, QString &err
     }
     for (const auto &i : instances) {
         if (i.id.isEmpty() || i.id.size() > 80 || i.id == "terrain-base-1" || ids.contains(i.id) ||
+            i.librarySourceId.size() > 80 || i.librarySourceId == "terrain-base-1" ||
             i.name.isEmpty() || i.name.size() > 128 || i.sourceName.size() > 256 || i.maskName.size() > 256 ||
             !i.image || i.x < -2000000 || i.x > 2000000 || i.z < -2000000 || i.z > 2000000 || i.width < 1 ||
             i.width > 16384 || i.depth < 1 || i.depth > 16384 || i.low < -63 || i.high > 318 ||

@@ -92,6 +92,18 @@ void Editor::commitTerrain(std::vector<wb::TerrainInstance> next, const QString 
     command.terrainBefore =
         std::make_shared<const std::vector<wb::TerrainInstance>>(m_world.heights.instances);
     command.terrainAfter = std::make_shared<const std::vector<wb::TerrainInstance>>(std::move(next));
+    // A terrain library card may outlive the original scene instance. Preserve
+    // its folder on the remaining representative when that instance is removed.
+    for (const auto &old : *command.terrainBefore)
+        if (creationNames.assetFolders.contains(old.id) &&
+            std::none_of(command.terrainAfter->begin(), command.terrainAfter->end(),
+                         [&](const auto &t) { return t.id == old.id; })) {
+            const auto source = old.librarySourceId.isEmpty() ? old.id : old.librarySourceId;
+            const auto replacement = std::find_if(command.terrainAfter->begin(), command.terrainAfter->end(),
+                         [&](const auto &t) { return t.librarySourceId == source || t.id == source; });
+            if (replacement != command.terrainAfter->end())
+                creationNames.assetFolders[replacement->id] = creationNames.assetFolders.value(old.id);
+        }
     for (const auto &old : *command.terrainBefore)
         if (creationNames.assetFolders.contains(old.id) &&
             std::none_of(command.terrainAfter->begin(), command.terrainAfter->end(),

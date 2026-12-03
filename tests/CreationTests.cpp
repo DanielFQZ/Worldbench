@@ -255,6 +255,16 @@ int main(int argc, char **argv) {
             occupied.creation.presets.back() = onto;
             check(occupied.rebuildCreation(error) && !canReuseScatter(occupied, onto, manual),
                   "uncovering a rejected scatter candidate invalidates the prefix");
+            auto beside = manual;
+            beside.position = points.front() - QVector3D(4, 0, 0);
+            occupied.creation.presets.back() = beside;
+            check(occupied.rebuildCreation(error), "scaling reservation fixture");
+            auto expanded = beside; expanded.scale = {8, 1, 8};
+            check(!canReuseScatter(occupied, beside, expanded),
+                  "scaling into scatter requires collision reevaluation");
+            occupied.creation.presets.back() = expanded;
+            check(occupied.rebuildCreation(error) && !canReuseScatter(occupied, expanded, beside),
+                  "shrinking reserved footprint restores rejected scatter candidates");
         }
         auto first = points.front();
         check(world.palette[world.block(int(first.x()), 25, int(first.z()))].name == "minecraft:oak_log",
