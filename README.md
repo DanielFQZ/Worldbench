@@ -4,7 +4,7 @@ Worldbench 是一个面向大型 Minecraft 世界的开源 3D 地形与资产编
 
 ## 当前版本
 
-当前公开稳定性测试版本为 **0.26.4-pre.9**；**pre.10** 正在验证开放结构缩放性能与地形资产重复修复（见 [DEVELOPMENT.md](DEVELOPMENT.md) §1.16）。缩放在不影响散布时复用已有结果，地形拖入场景不再新增库卡片。Minecraft 资源与导出基线仍为 **1.20.1**；资产编辑器改版和方块建筑工具待设计确认。项目仍处于预发布阶段。
+当前公开稳定性测试版本为 **0.26.4-pre.10**，已完成开放结构缩放性能与地形资产重复修复及发布验证（见 [DEVELOPMENT.md](DEVELOPMENT.md) §1.16）。缩放在不影响散布时复用已有结果，地形拖入场景不再新增库卡片。Minecraft 资源与导出基线仍为 **1.20.1**；资产编辑器改版和方块建筑工具待设计确认。项目仍处于预发布阶段。
 
 ## 已实现能力
 
@@ -51,7 +51,7 @@ Worldbench is an open-source 3D terrain and asset editor for large Minecraft wor
 
 ## Current version
 
-The current public preview is **0.26.4-pre.9**; **pre.10** is undergoing validation for open-structure transform performance and duplicate terrain-library cards (see DEVELOPMENT.md §1.16). Isolated transforms reuse unaffected scatter; terrain placements retain their library origin. Minecraft resource loading and export target **1.20.1**. Asset-editor redesign and block-building tools remain pending design confirmation.
+The current public preview is **0.26.4-pre.10**, with validated fixes for open-structure transform performance and duplicate terrain-library cards (see DEVELOPMENT.md §1.16). Isolated transforms reuse unaffected scatter; terrain placements retain their library origin. Minecraft resource loading and export target **1.20.1**. Asset-editor redesign and block-building tools remain pending design confirmation.
 
 ## Features
 
