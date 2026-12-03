@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v0.26.4-pre.10",
+      "tag_name": "v0.26.4-pre.11",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v0.26.4-pre.10",
-      "body": "开放结构变换与地形库重复修复，源码提交 `6307dafb4b80954b7a2eb87d61286c128f9c8bd2`。\n\n- 开放结构缩放/旋转复用未受影响的散布结果，减少整图重复生成；变化后的方块和方向数据仍重新计算。\n- 较大变换保留后台取消；影响散布碰撞时仍完整重算，撤销/重做沿用同样正确性检查。\n- 地形资产拖入场景不再同时新增库卡片；来源关联随保存、重开和历史保留。旧独立条目不自动合并/删除。\n- 增加真实界面拖放、stdio MCP、完整重算对照和性能测量；完整 31 项回归、正式分发 MCP、pre.9→pre.10 隔离升级均通过。\n\nWindows x64；安装器沿用自签名。发布资产校验后切换软件更新清单。当期测试单 TESTING.md（UN）。\n仅处理稳定性反馈，第二第三步仍未开工。复杂 8K/16K、真实用户 UAC 自动重启和用户特定大型结构仍待现场验收。\n",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v0.26.4-pre.11",
+      "body": "开放结构变换与地形库重复修复，源码提交 `bbd61375d78defccb7fcc50ddfe4ea7f62d93f24`。\n\n- 开放结构缩放/旋转复用未受影响的散布结果，减少整图重复生成；变化后的方块和方向数据仍重新计算。\n- 较大变换保留后台取消；影响散布碰撞时仍完整重算，撤销/重做沿用同样正确性检查。\n- 地形资产拖入场景不再同时新增库卡片；来源关联随保存、重开和历史保留。旧独立条目不自动合并/删除。\n- 增加真实界面拖放、stdio MCP、完整重算对照和性能测量；完整 32 项回归、正式分发 MCP、pre.9→pre.10 隔离升级均通过。\n\nWindows x64；安装器沿用自签名。发布资产校验后切换软件更新清单。当期测试单 TESTING.md（UO）。\n仅处理稳定性反馈，第二第三步仍未开工。复杂 8K/16K、真实用户 UAC 自动重启和用户特定大型结构仍待现场验收。\n",
       "assets": [
         {
-          "name": "Worldbench-0.26.4-pre.10-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v0.26.4-pre.10/Worldbench-0.26.4-pre.10-setup.exe",
-          "size": 41405496,
-          "digest": "sha256:01dbc5642852af79ffd14a936777c6ad3e29a71d9b95b984ad782a8983cb5448"
+          "name": "Worldbench-0.26.4-pre.11-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v0.26.4-pre.11/Worldbench-0.26.4-pre.11-setup.exe",
+          "size": 41410760,
+          "digest": "sha256:92b0b4828626cbdf8607a8b9564965d5bb9e5b6768aa8d1f65879476f274d315"
         },
         {
-          "name": "Worldbench-0.26.4-pre.10-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v0.26.4-pre.10/Worldbench-0.26.4-pre.10-win-x64.zip",
-          "size": 51695573,
-          "digest": "sha256:30a0201cc7bd0014679d1f6c79d53c5177c5bf6029f940faeafd7e1c5c77357d"
+          "name": "Worldbench-0.26.4-pre.11-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v0.26.4-pre.11/Worldbench-0.26.4-pre.11-win-x64.zip",
+          "size": 51696203,
+          "digest": "sha256:24c4f2cf6929d2c6e178fa0db9a94d4b3ffc5594891b2329844de26b78eecb62"
         }
       ]
     }
