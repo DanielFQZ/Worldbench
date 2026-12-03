@@ -690,6 +690,11 @@ int main(int argc, char **argv) {
             patch("volumes", bounds.id, {{"min", QJsonArray{-8, 27, -8}}, {"max", QJsonArray{8, 38, 8}}});
             check(changedPixels(crop()) > 50, "the same bounds appear above ground");
             auto clickWorld = [&](QVector3D worldPoint) {
+                // Clearing selection can relayout the details panel. Project
+                // against the settled viewport, with this test window active.
+                settle();
+                window->requestActivate();
+                check(QTest::qWaitForWindowActive(window), "bounds picking window active");
                 const auto clip = (viewport->viewProjection() * QVector4D(worldPoint, 1)).toVector3DAffine();
                 const auto pos = viewport
                                      ->mapToScene({(clip.x() + 1) * viewport->width() / 2,
@@ -699,7 +704,8 @@ int main(int argc, char **argv) {
             };
             editor.setSelectedNode({});
             clickWorld({0, 38, 8});
-            check(editor.selectedNode() == bounds.id, "click a visible PCG edge away from its badge");
+            check(QTest::qWaitFor([&] { return editor.selectedNode() == bounds.id; }, 1000),
+                  "click a visible PCG edge away from its badge");
             QTest::keyClick(window, Qt::Key_Escape);
             check(editor.selectedNode().isEmpty(), "Escape clears scene selection");
             clickWorld({0, 38, 8});
