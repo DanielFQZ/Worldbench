@@ -149,7 +149,8 @@
         "name": "worldbench_executable_mcp",
         "seconds": 2.32284
       }
-    ]
+    ],
+    "real_seconds": 363.96
   },
   "packaged_executable_mcp": {
     "passed": true,
@@ -374,7 +375,7 @@
     "scope": "local fixed fixture; release/commit time, not a guarantee for all projects or complete frame presentation"
   },
   "earlier_runs": {
-    "first_full_suite": "32/32 passed, 371.92s; one prior standalone PCG timing rerun passed",
+    "first_full_suite": "32/32 passed, 363.96s; one prior standalone PCG timing rerun passed",
     "standalone_creation_ui": "3552 checks passed before test synchronization change",
     "test_harness_fix": "wait for settled viewport and active window before projection; wait for selection delivery, keeping original assertion"
   },
