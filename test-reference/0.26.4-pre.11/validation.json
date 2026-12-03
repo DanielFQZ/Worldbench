@@ -1,0 +1,395 @@
+{
+  "version": "0.26.4-pre.11",
+  "validated_at": "2026-12-04T05:14:14.904717+08:00",
+  "source_commit": "bbd61375d78defccb7fcc50ddfe4ea7f62d93f24",
+  "source_fixes_commit": "bbd61375d78defccb7fcc50ddfe4ea7f62d93f24",
+  "build_info": {
+    "test_document": "TESTING.md",
+    "tests_passed": true,
+    "mcp_sha256": "6c83a1daa5b6dccc20f6b9d9889fe268f5083fb97af4103a22a16ca542e40f43",
+    "version": "0.26.4-pre.11",
+    "source_clean": true,
+    "development_document": "DEVELOPMENT.md",
+    "source_commit": "bbd61375d78defccb7fcc50ddfe4ea7f62d93f24",
+    "date": "2026-12-04",
+    "test_count": 32,
+    "test_report_sha256": "bbc9801a7ab88fd8f4a0184ec55b33352d9988850738fc7bc7b78811840c47b2",
+    "executable_sha256": "c8adac1927636cb67932ebd9f9b70222b86ff20c2d521555cad35f7ca405a2bc"
+  },
+  "ctest": {
+    "passed": 32,
+    "failed": 0,
+    "skipped": 0,
+    "tests": [
+      {
+        "name": "worldbench_startup",
+        "seconds": 0.0103465
+      },
+      {
+        "name": "worldbench_zip_install",
+        "seconds": 2.69873
+      },
+      {
+        "name": "worldbench_silent_install",
+        "seconds": 12.0296
+      },
+      {
+        "name": "worldbench_surface",
+        "seconds": 0.144985
+      },
+      {
+        "name": "worldbench_core",
+        "seconds": 0.877371
+      },
+      {
+        "name": "worldbench_export_decoder",
+        "seconds": 1.84751
+      },
+      {
+        "name": "worldbench_project_session",
+        "seconds": 0.0843512
+      },
+      {
+        "name": "worldbench_region",
+        "seconds": 0.185359
+      },
+      {
+        "name": "worldbench_storage",
+        "seconds": 6.41482
+      },
+      {
+        "name": "worldbench_ui",
+        "seconds": 65.3992
+      },
+      {
+        "name": "worldbench_preferences",
+        "seconds": 3.52856
+      },
+      {
+        "name": "worldbench_update_ui",
+        "seconds": 5.25393
+      },
+      {
+        "name": "worldbench_stability_ui",
+        "seconds": 4.88701
+      },
+      {
+        "name": "worldbench_instance_gestures",
+        "seconds": 21.4824
+      },
+      {
+        "name": "worldbench_placement_feedback",
+        "seconds": 24.5001
+      },
+      {
+        "name": "worldbench_terrain_library",
+        "seconds": 2.53661
+      },
+      {
+        "name": "worldbench_assets",
+        "seconds": 0.122071
+      },
+      {
+        "name": "worldbench_updates",
+        "seconds": 0.744722
+      },
+      {
+        "name": "worldbench_terrain",
+        "seconds": 0.147883
+      },
+      {
+        "name": "worldbench_theme",
+        "seconds": 0.106847
+      },
+      {
+        "name": "worldbench_smart_blend",
+        "seconds": 0.111991
+      },
+      {
+        "name": "worldbench_far_scene",
+        "seconds": 0.203737
+      },
+      {
+        "name": "worldbench_creation",
+        "seconds": 3.24744
+      },
+      {
+        "name": "worldbench_stability_core",
+        "seconds": 0.0474636
+      },
+      {
+        "name": "worldbench_render",
+        "seconds": 80.5462
+      },
+      {
+        "name": "worldbench_display_options",
+        "seconds": 9.2923
+      },
+      {
+        "name": "worldbench_pcg_preview",
+        "seconds": 13.9778
+      },
+      {
+        "name": "worldbench_water",
+        "seconds": 31.8199
+      },
+      {
+        "name": "worldbench_surface_preview",
+        "seconds": 25.9222
+      },
+      {
+        "name": "worldbench_creation_ui",
+        "seconds": 43.3511
+      },
+      {
+        "name": "worldbench_release_gate",
+        "seconds": 0.0801394
+      },
+      {
+        "name": "worldbench_executable_mcp",
+        "seconds": 2.32284
+      }
+    ]
+  },
+  "packaged_executable_mcp": {
+    "passed": true,
+    "checks": 127,
+    "discovered_tools": [
+      "world_info",
+      "creation",
+      "catalog",
+      "read_region",
+      "set_blocks",
+      "fill_box",
+      "sculpt",
+      "terrain_instance",
+      "sculpt_layer",
+      "environment",
+      "undo",
+      "height_region",
+      "region_job",
+      "redo",
+      "camera",
+      "screenshot"
+    ],
+    "tool_calls": {
+      "world_info": 22,
+      "catalog": 1,
+      "set_blocks": 1,
+      "read_region": 3,
+      "undo": 2,
+      "fill_box": 1,
+      "redo": 1,
+      "sculpt_layer": 1,
+      "sculpt": 1,
+      "height_region": 1,
+      "region_job": 1,
+      "environment": 1,
+      "terrain_instance": 1,
+      "creation": 6,
+      "unknown_tool": 1,
+      "camera": 1,
+      "screenshot": 1
+    },
+    "read_only_error_cases": [
+      "terrain_instance: missing id",
+      "unknown_tool"
+    ],
+    "profile_isolated": true,
+    "screenshot_bytes": 173925
+  },
+  "upgraded_executable_mcp": {
+    "passed": true,
+    "checks": 121,
+    "discovered_tools": [
+      "world_info",
+      "creation",
+      "catalog",
+      "read_region",
+      "set_blocks",
+      "fill_box",
+      "sculpt",
+      "terrain_instance",
+      "sculpt_layer",
+      "environment",
+      "undo",
+      "height_region",
+      "region_job",
+      "redo",
+      "camera",
+      "screenshot"
+    ],
+    "tool_calls": {
+      "world_info": 22,
+      "catalog": 1,
+      "set_blocks": 1,
+      "read_region": 3,
+      "undo": 2,
+      "fill_box": 1,
+      "redo": 1,
+      "sculpt_layer": 1,
+      "sculpt": 1,
+      "height_region": 1,
+      "region_job": 1,
+      "environment": 1,
+      "terrain_instance": 1,
+      "creation": 6,
+      "unknown_tool": 1,
+      "camera": 1,
+      "screenshot": 1
+    },
+    "read_only_error_cases": [
+      "terrain_instance: missing id",
+      "unknown_tool"
+    ],
+    "profile_isolated": true,
+    "screenshot_bytes": 173820
+  },
+  "isolated_full_package_upgrade": {
+    "passed": true,
+    "from_version": "0.26.4-pre.10",
+    "to_version": "0.26.4-pre.11",
+    "source_commit": "bbd61375d78defccb7fcc50ddfe4ea7f62d93f24",
+    "archive_sha256": "24c4f2cf6929d2c6e178fa0db9a94d4b3ffc5594891b2329844de26b78eecb62",
+    "verified_package_files": 1372,
+    "unrelated_file_preserved": true,
+    "mcp_after_upgrade": true,
+    "fixture_only": true,
+    "user_installation_modified": false,
+    "restart_mode": "NoRestart followed by explicit isolated automation launch"
+  },
+  "release": {
+    "url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v0.26.4-pre.11",
+    "tag": "v0.26.4-pre.11",
+    "published_at": "2026-12-03T21:07:57Z",
+    "prerelease": true,
+    "draft": false,
+    "asset_count": 4,
+    "local_and_remote_size_sha256_match": true,
+    "assets": [
+      {
+        "name": "Worldbench-0.26.4-pre.11-setup.exe",
+        "size": 41410760,
+        "sha256": "92b0b4828626cbdf8607a8b9564965d5bb9e5b6768aa8d1f65879476f274d315"
+      },
+      {
+        "name": "Worldbench-0.26.4-pre.11-win-x64.zip",
+        "size": 51696203,
+        "sha256": "24c4f2cf6929d2c6e178fa0db9a94d4b3ffc5594891b2329844de26b78eecb62"
+      },
+      {
+        "name": "SHA256SUMS.txt",
+        "size": 206,
+        "sha256": "5611959f2b134f72b9655c50a54364f85158c85c94c4b9a27dbe9bde1e336215"
+      },
+      {
+        "name": "Worldbench-self-signed.cer",
+        "size": 782,
+        "sha256": "53ded67fa55e31ca3f3e130e1e9d53178165d93471008c16cb982096933682c5"
+      }
+    ]
+  },
+  "public_update": {
+    "feed_url": "https://raw.githubusercontent.com/DanielFQZ/Worldbench/main/updates/windows-x64.json",
+    "http_status": 200,
+    "anonymous": true,
+    "cache_control": "max-age=300",
+    "feed_commit": "e8f16468d973f0dba69f4e3895bbe999a6ca2e57",
+    "feed_matches_local": true,
+    "real_qt_updater_download": true,
+    "downloaded_version": "0.26.4-pre.11",
+    "download_sha256": "24c4f2cf6929d2c6e178fa0db9a94d4b3ffc5594891b2329844de26b78eecb62",
+    "download_size": 51696203,
+    "applied_to_user_installation": false
+  },
+  "issue_status": {
+    "open_instance_scale_latency": "fixed_and_developer_verified",
+    "terrain_drop_duplicate_library_card": "fixed_and_developer_verified"
+  },
+  "targeted_coverage": [
+    "native QML terrain-card drag twice",
+    "real stdio MCP undo/redo and placement",
+    "terrain save/reopen provenance",
+    "original instance removal retains a library representative and folder",
+    "legacy provenance defaults and invalid-type rejection",
+    "open scale 2/1/-2/8 and rotation match full-generation oracle",
+    "scaling into scatter and shrinking out of reserved candidates invalidate prefix",
+    "large scale uses background generation"
+  ],
+  "performance": {
+    "fixture": "512x512 flat world; 4x16x4 open structure; PCG spacing 8 in a 480x480 range; manual structure above scatter",
+    "before": [
+      {
+        "scale": 2,
+        "commit_ms": 2558.36,
+        "generation_ms": 1624.53,
+        "independent_full_generation_ms": 1651.72,
+        "reused_unaffected_scatter": false
+      },
+      {
+        "scale": 1,
+        "commit_ms": 2508.73,
+        "generation_ms": 1566.53,
+        "independent_full_generation_ms": 1679.9,
+        "reused_unaffected_scatter": false
+      },
+      {
+        "scale": -2,
+        "commit_ms": 2548.02,
+        "generation_ms": 1618.28,
+        "independent_full_generation_ms": 1633.77,
+        "reused_unaffected_scatter": false
+      }
+    ],
+    "after": [
+      {
+        "scale": 2,
+        "commit_ms": 4.2016,
+        "generation_ms": 1.3048,
+        "independent_full_generation_ms": 746.208,
+        "reused_unaffected_scatter": true
+      },
+      {
+        "scale": 1,
+        "commit_ms": 3.5724,
+        "generation_ms": 0.9727,
+        "independent_full_generation_ms": 729.072,
+        "reused_unaffected_scatter": true
+      },
+      {
+        "scale": -2,
+        "commit_ms": 4.3785,
+        "generation_ms": 1.4844,
+        "independent_full_generation_ms": 763.927,
+        "reused_unaffected_scatter": true
+      },
+      {
+        "scale": 8,
+        "commit_ms": 107.372,
+        "generation_ms": 86.0983,
+        "independent_full_generation_ms": 822.649,
+        "reused_unaffected_scatter": true
+      }
+    ],
+    "scope": "local fixed fixture; release/commit time, not a guarantee for all projects or complete frame presentation"
+  },
+  "earlier_runs": {
+    "first_full_suite": "32/32 passed, 371.92s; one prior standalone PCG timing rerun passed",
+    "standalone_creation_ui": "3552 checks passed before test synchronization change",
+    "test_harness_fix": "wait for settled viewport and active window before projection; wait for selection delivery, keeping original assertion"
+  },
+  "scope": "stability only; asset editor redesign and open/closed structure building tools pending user design confirmation",
+  "user_acceptance": "UN pending; UM04 performance feedback received, remaining UM items unconfirmed; node organization/cave analysis still deferred",
+  "limitations": [
+    "No real-user UAC update/restart acceptance",
+    "No Minecraft client gameplay acceptance",
+    "No complex 8K/16K or common-hardware certification",
+    "No autosave/crash recovery or GPU device recovery added",
+    "Full ZIP upgrade used NoRestart followed by explicit isolated MCP startup; not a UAC/Explorer restart test"
+  ],
+  "user_installation_check": {
+    "version": "0.26.4-pre.10",
+    "executable_sha256": "4059e5e3c05c6d97290fd86d4f5c4e09ffa1360ae245c43ba6781fce8b563557",
+    "unchanged_after_validation": true
+  }
+}
