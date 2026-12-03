@@ -9,6 +9,8 @@ static void runPlacementFeedbackChecks(Editor &editor, QQuickWindow *window) {
     check(editor.createAssetFolder("Terrain"),"terrain library folder");
     check(editor.importLibraryDrop({QUrl::fromLocalFile(png)},"Terrain"),"import terrain library source"); settle();
     const auto sourceId=editor.world().heights.instances.front().id;
+    check(editor.worldInfo()["terrain_instances"].toArray().isEmpty() && editor.world().height(0, 0) == 10,
+          "single PNG imported to library does not create a scene instance");
     const auto library=editor.libraryAssets();
     auto *viewport=window->findChild<Viewport *>("voxelViewport"); check(viewport,"feedback viewport");
     viewport->setRawInput(false);editor.setTool(-1);
@@ -39,10 +41,11 @@ static void runPlacementFeedbackChecks(Editor &editor, QQuickWindow *window) {
     const auto project=QUrl::fromLocalFile(files.filePath("roundtrip.wbench"));
     check(editor.save(project)&&editor.open(project),"terrain copies save and reopen");settle();
     stableLibrary &= editor.libraryAssets().size()==library.size();
-    check(editor.world().heights.instances.size()==3,"roundtrip keeps all scene instances");
+    check(editor.world().heights.instances.size()==3 && editor.worldInfo()["terrain_instances"].toArray().size()==2,
+          "roundtrip keeps source plus two placed scene instances");
     editor.setSelectedNode(sourceId);editor.removeTerrain();settle();
     check(editor.libraryAssets().size()==1 && editor.world().heights.instances.size()==2,
-          "deleting original scene instance keeps one surviving library representative");
+          "deleting original library source keeps one surviving library representative");
     const auto fallback=editor.libraryAssets().front().toMap()["id"].toString();
     check(editor.libraryAssets().front().toMap()["folder"]=="Terrain","surviving library card retains folder");
     bridge.call("creation",{{"action","place_asset"},{"asset_id",fallback},{"x",20},{"y",0},{"z",20},{"expected_revision",double(editor.revision())}});settle();

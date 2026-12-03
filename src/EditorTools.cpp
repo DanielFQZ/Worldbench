@@ -52,7 +52,8 @@ QString Editor::resourceDiagnostics() const {
 QVariantList Editor::sceneNodes() const {
     QVariantList nodes;
     for (auto it = m_world.heights.instances.rbegin(); it != m_world.heights.instances.rend(); ++it)
-        nodes << QVariantMap{{"id", it->id},
+        if (!it->libraryOnly)
+            nodes << QVariantMap{{"id", it->id},
                              {"name", it->name + (it->enabled ? "" : "（隐藏）")},
                              {"kind", "heightmap"},
                              {"visible", it->enabled}};
@@ -398,7 +399,8 @@ void Editor::copyMcpConfiguration() {
 QJsonObject Editor::worldInfo() const {
     QJsonArray terrain;
     for (const auto &i : m_world.heights.instances)
-        terrain.append(QJsonObject{{"id", i.id},
+        if (!i.libraryOnly)
+            terrain.append(QJsonObject{{"id", i.id},
                                    {"name", i.name},
                                    {"x", i.x},
                                    {"z", i.z},
@@ -716,7 +718,7 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
     if (name == "terrain_instance") {
         auto next = m_world.heights.instances;
         auto it = std::find_if(next.begin(), next.end(),
-                               [&](const auto &i) { return i.id == args["id"].toString(); });
+                               [&](const auto &i) { return i.id == args["id"].toString() && !i.libraryOnly; });
         if (it == next.end() || !args["changes"].isObject() || args["changes"].toObject().isEmpty())
             throw std::runtime_error("请选择有效实例，并提供非空 changes 对象");
         const auto changes = args["changes"].toObject();

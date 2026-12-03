@@ -37,6 +37,7 @@ static void check(bool b, const char *what) {
 #include "StabilityUiTests.h"
 #include "InstanceGestureTests.h"
 #include "PlacementFeedbackTests.h"
+#include "TerrainLibraryTests.h"
 class UpdateServiceTests {
 public:
     static void run(QQuickWindow *win, UpdateService &updater) {
@@ -111,6 +112,11 @@ int main(int argc, char **argv) {
         check(win, "native Qt window");
         win->requestActivate();
         check(QTest::qWaitForWindowExposed(win), "window exposed");
+        if (app.arguments().contains("--terrain-library-only")) {
+            runTerrainLibraryChecks(editor, win);
+            std::cout << "PASS " << checks << " terrain library checks\n";
+            return 0;
+        }
         if (app.arguments().contains("--placement-feedback-only")) {
             runPlacementFeedbackChecks(editor, win);
             std::cout << "PASS " << checks << " placement feedback checks\n";

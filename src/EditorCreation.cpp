@@ -951,7 +951,9 @@ bool Editor::importLibraryDrop(const QList<QUrl> &urls, const QString &folder) {
                             image = t.image;
                             break;
                         }
-                    terrain.push_back(importedTerrain(world, entry.file.fileName(), image));
+                    auto libraryTerrain = importedTerrain(world, entry.file.fileName(), image);
+                    libraryTerrain.libraryOnly = true;
+                    terrain.push_back(std::move(libraryTerrain));
                     if (wb::validateTerrain(terrain, error))
                         id = terrain.back().id;
                     else
@@ -1004,6 +1006,7 @@ bool Editor::placeAssetInstance(const QString &id, int x, int y, int z) {
     for (auto t : m_world.heights.instances)
         if (t.id == id) {
             if (t.librarySourceId.isEmpty()) t.librarySourceId = t.id;
+            t.libraryOnly = false;
             t.id = fresh("heightmap");
             t.x = x - (t.width - 1) / 2;
             t.z = z - (t.depth - 1) / 2;
@@ -1306,7 +1309,7 @@ QString Editor::pcgPreview(const QString &graphId, const QString &nodeId, const 
     if (bound)
         for (auto &source : without.instances)
             if (source.id == volume.sourceId) {
-                sourceEnabled = source.enabled;
+                sourceEnabled = source.enabled && !source.libraryOnly;
                 source.enabled = false;
             }
     auto terrainHeight = [&](int x, int z) {
@@ -1399,15 +1402,19 @@ bool Editor::showAssetPreview(const QString &id) {
             std::find_if(terrains.begin(), terrains.end(), [&](const auto &t) { return t.id == id; });
         if (terrain == terrains.end())
             return false;
+        auto previewTerrain = *terrain;
+        previewTerrain.libraryOnly = false;
         if (inspector->m_inspectionId == id && !inspector->m_world.heights.instances.empty() &&
-            inspector->m_world.heights.instances.front() == *terrain)
+            inspector->m_world.heights.instances.front() == previewTerrain)
             return true;
         wb::WorldOptions options;
         options.width = options.depth = 32;
         options.flat = true;
         options.seaLevel = -64;
         auto world = wb::World::create(options);
-        world.heights.instances.push_back(*terrain);
+        // Library-only sources are not part of the scene height field. Preview
+        // them through a temporary scene copy without changing the project.
+        world.heights.instances.push_back(std::move(previewTerrain));
         world.environment = inspector->m_world.environment;
         const bool reframe = inspector->m_inspectionId != id;
         inspector->m_world = std::move(world);

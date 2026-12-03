@@ -15,7 +15,7 @@ REQUIRED_TESTS = {
     "worldbench_surface", "worldbench_region", "worldbench_preferences", "worldbench_assets",
     "worldbench_terrain", "worldbench_theme", "worldbench_smart_blend", "worldbench_far_scene",
     "worldbench_display_options", "worldbench_water", "worldbench_surface_preview",
-    "worldbench_instance_gestures", "worldbench_pcg_preview", "worldbench_placement_feedback",
+    "worldbench_instance_gestures", "worldbench_pcg_preview", "worldbench_placement_feedback", "worldbench_terrain_library",
 }
 
 def digest(path):

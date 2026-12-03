@@ -241,15 +241,38 @@ int main(int argc, char **argv) {
             std::vector<wb::TerrainInstance> decoded;
             check(wb::loadTerrain(encoded, decoded, error) && decoded == linked,
                   "terrain library provenance survives serialization");
+            linked.front().libraryOnly = true;
+            encoded = wb::saveTerrain(linked);
+            auto libraryWorld = world;
+            libraryWorld.heights.instances = linked;
+            auto baseWorld = world;
+            baseWorld.heights.instances.erase(baseWorld.heights.instances.begin());
+            check(wb::loadTerrain(encoded, decoded, error) && decoded == linked &&
+                      libraryWorld.height(0, 0) == baseWorld.height(0, 0),
+                  "library-only terrain source survives serialization");
+            check(wb::sameSceneTerrain(linked, baseWorld.heights.instances), "library source does not change scene composition");
+            const auto libraryPath = base + "/library-only.wbench";
+            wb::World reopened;
+            check(wb::saveProject(libraryPath, libraryWorld, error) && wb::loadProject(libraryPath, reopened, error) &&
+                      reopened.heights.instances == linked && reopened.height(0, 0) == libraryWorld.height(0, 0),
+                  "chunked project preserves library sources without placing them");
+            auto libraryMetadata = wb::projectMetadata(libraryWorld, true);
+            check(libraryMetadata["format"] == 10 && wb::projectMetadata(libraryWorld, false)["format"] == 11,
+                  "library-only projects require a version that older clients reject");
+            check(wb::decodeProjectMetadata(libraryMetadata, reopened, error) && reopened.heights.instances == linked,
+                  "inline project preserves library-only sources");
             auto records = encoded["instances"].toArray();
-            auto record = records[0].toObject(); record.remove("librarySourceId"); records[0] = record;
+            auto record = records[0].toObject(); record.remove("librarySourceId"); record.remove("libraryOnly"); records[0] = record;
             encoded["instances"] = records;
-            check(wb::loadTerrain(encoded, decoded, error) && decoded.front().librarySourceId.isEmpty(),
+            check(wb::loadTerrain(encoded, decoded, error) && decoded.front().librarySourceId.isEmpty() && !decoded.front().libraryOnly,
                   "legacy terrain entries remain independent library assets");
             record["librarySourceId"] = 123; records[0] = record; encoded["instances"] = records;
             const auto before = decoded;
             check(!wb::loadTerrain(encoded, decoded, error) && decoded == before,
                   "malformed library provenance rejected atomically");
+            record.remove("librarySourceId"); record["libraryOnly"] = "true"; records[0] = record; encoded["instances"] = records;
+            check(!wb::loadTerrain(encoded, decoded, error) && decoded == before,
+                  "nonboolean library-only field rejected atomically");
         }
         auto json = wb::saveTerrain(world.heights.instances);
         auto entries = json["instances"].toArray();

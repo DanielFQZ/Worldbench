@@ -106,6 +106,8 @@ QVariantMap Viewport::gizmoOverlay() const {
     const wb::TerrainInstance *selected = nullptr;
     QVector3D center;
     for (const auto &i : world.heights.instances) {
+        if (i.libraryOnly)
+            continue;
         const auto pivot = i.pivot();
         const int x = int(pivot.x()), z = int(pivot.z());
         if (!world.contains(x, 0, z) && !(m_gizmoDragging && i.id == m_gizmoInitial.id))

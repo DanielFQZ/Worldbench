@@ -27,7 +27,8 @@ int16_t HeightField::base(int i) const {
         value = std::clamp(int(std::lround(baseHeight + variation * noise)), -63, 318);
     }
     for (const auto &instance : instances)
-        value = instance.apply(value, int(x), int(z));
+        if (!instance.libraryOnly)
+            value = instance.apply(value, int(x), int(z));
     return int16_t(std::clamp(int(std::lround(value)), -63, 318));
 }
 int HeightField::layerIndex(const QString &id) const {

@@ -251,7 +251,8 @@ bool loadProject(const QString &path, World &world, QString &error) {
             return fail("分块工程索引JSON错误");
         const auto manifest = doc.object();
         auto metadata = manifest["world"].toObject();
-        if (!integer(metadata["format"], 9, 9) || !integer(metadata["width"], 32, 16384) ||
+        if ((!integer(metadata["format"], 9, 9) && !integer(metadata["format"], 11, 11)) ||
+            !integer(metadata["width"], 32, 16384) ||
             !integer(metadata["depth"], 32, 16384) || !manifest["blocks"].isArray() ||
             !manifest["hasDense"].isBool() || manifest["blocks"].toArray().size() > MaxRecords)
             return fail("分块工程元数据错误");

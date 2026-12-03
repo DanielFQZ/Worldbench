@@ -768,7 +768,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                         if (bound) {
                             for (auto &i : without.instances)
                                 if (i.id == volume.sourceId) {
-                                    sourceEnabled = i.enabled;
+                                    sourceEnabled = i.enabled && !i.libraryOnly;
                                     i.enabled = false;
                                 }
                             if (std::none_of(without.instances.begin(), without.instances.end(),

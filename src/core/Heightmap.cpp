@@ -98,7 +98,7 @@ double TerrainInstance::apply(double base, int worldX, int worldZ) const {
 }
 bool TerrainInstance::operator==(const TerrainInstance &o) const {
     auto same = [](const auto &a, const auto &b) { return a == b || (a && b && *a == *b); };
-    return id == o.id && librarySourceId == o.librarySourceId && name == o.name && sourceName == o.sourceName && maskName == o.maskName && x == o.x &&
+    return id == o.id && librarySourceId == o.librarySourceId && libraryOnly == o.libraryOnly && name == o.name && sourceName == o.sourceName && maskName == o.maskName && x == o.x &&
            z == o.z && width == o.width && depth == o.depth && low == o.low && high == o.high &&
            blend == o.blend && opacity == o.opacity && feather == o.feather &&
            blendSmoothness == o.blendSmoothness && blendEdge == o.blendEdge && enabled == o.enabled &&
@@ -173,12 +173,22 @@ uint64_t terrainMemoryBytes(const std::vector<TerrainInstance> &instances) {
             }
     return bytes;
 }
+bool sameSceneTerrain(const std::vector<TerrainInstance> &a, const std::vector<TerrainInstance> &b) {
+    auto i = a.begin(), j = b.begin();
+    for (;;) {
+        while (i != a.end() && i->libraryOnly) ++i;
+        while (j != b.end() && j->libraryOnly) ++j;
+        if (i == a.end() || j == b.end()) return i == a.end() && j == b.end();
+        if (*i != *j) return false;
+        ++i; ++j;
+    }
+}
 bool validateTerrain(const std::vector<TerrainInstance> &instances, QString &error) {
     QSet<QString> ids;
     QSet<const HeightmapData *> images;
     size_t pixels = 0;
     if (instances.size() > 32) {
-        error = "本版最多 32 个地貌实例";
+        error = "本版地貌库来源与场景实例合计最多 32 项";
         return false;
     }
     for (const auto &i : instances) {

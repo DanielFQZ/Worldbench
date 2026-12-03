@@ -29,6 +29,9 @@ struct TerrainInstance {
     QString id, name, sourceName, maskName;
     // Empty on original/legacy library entries; copies retain their library origin.
     QString librarySourceId;
+    // Imported library sources are kept for later placement and do not affect
+    // the scene height field until a copy is placed.
+    bool libraryOnly = false;
     std::shared_ptr<const HeightmapData> image, mask;
     int x = 0, z = 0, width = 128, depth = 128;
     int y = 0, rotationX = 0, rotationY = 0, rotationZ = 0;
@@ -46,6 +49,7 @@ inline constexpr int MaxHeightmapEdge = 8192;
 inline constexpr size_t MaxTerrainPixels = 64 * 1024 * 1024;
 inline constexpr uint64_t MaxTerrainBytes = 256ull * 1024 * 1024;
 uint64_t terrainMemoryBytes(const std::vector<TerrainInstance> &instances);
+bool sameSceneTerrain(const std::vector<TerrainInstance> &a, const std::vector<TerrainInstance> &b);
 std::shared_ptr<const HeightmapData> loadHeightmap(const QString &path, QString &error);
 bool validateTerrain(const std::vector<TerrainInstance> &instances, QString &error);
 QJsonObject saveTerrain(const std::vector<TerrainInstance> &instances, bool inlinePixels = true);

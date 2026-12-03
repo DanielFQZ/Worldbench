@@ -338,6 +338,7 @@ bool Editor::commitCreation(wb::CreationState next, const QString &label,
         return false;
     }
     const bool terrainChanged = terrains && terrainNames != m_world.heights.instances;
+    const bool terrainSceneChanged = terrainChanged && !wb::sameSceneTerrain(terrainNames, m_world.heights.instances);
     if (next == m_world.creation && !terrainChanged)
         return true;
     if (regionBusy() || assetBusy()) {
@@ -360,7 +361,7 @@ bool Editor::commitCreation(wb::CreationState next, const QString &label,
     const auto previousGenerated = m_world.generated;
     m_creationPending = command.creationAfter;
     QString error;
-    const bool metadataOnly = !terrainChanged && creationMetadataOnly(m_world.creation, candidate.creation);
+    const bool metadataOnly = !terrainSceneChanged && creationMetadataOnly(m_world.creation, candidate.creation);
     auto materialVolumes = [](const wb::CreationState &state) {
         std::vector<wb::PcgVolume> result;
         for (const auto &v : state.volumes) {
@@ -394,7 +395,7 @@ bool Editor::commitCreation(wb::CreationState next, const QString &label,
     m_creationPending.reset();
     m_world = std::move(candidate);
     ++m_revision;
-    if (terrainChanged)
+    if (terrainSceneChanged)
         dirtyAll();
     else if (!metadataOnly)
         dirtyCreation(previousGenerated);
@@ -956,8 +957,13 @@ void Editor::invalidateTerrainBounds(QRectF bounds) {
     }
 }
 bool Editor::dirtyCommand(const wb::Command &command, bool forward) {
-    if (command.creationBefore && command.creationAfter && !command.terrainAfter &&
-        creationMetadataOnly(*command.creationBefore, *command.creationAfter))
+    const bool terrainMetadataOnly = !command.terrainAfter || (command.terrainBefore &&
+        wb::sameSceneTerrain(*command.terrainBefore, *command.terrainAfter));
+    if ((command.creationAfter || command.terrainAfter) && terrainMetadataOnly &&
+        (!command.creationAfter || (command.creationBefore &&
+         creationMetadataOnly(*command.creationBefore, *command.creationAfter))) &&
+        command.cells.empty() && command.heights.empty() && !command.layersAfter &&
+        !command.deltaAfter && !command.environmentAfter && !command.themeAfter)
         return true;
     if (command.creationAfter || (!m_world.creation.volumes.empty() || !m_world.creation.presets.empty() ||
                                   !m_world.creation.roadEdges.empty()) &&
@@ -1026,9 +1032,9 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward) {
             for (size_t n = 0; n < std::max(a.size(), b.size()); ++n) {
                 if (n < a.size() && n < b.size() && a[n] == b[n])
                     continue;
-                if (n < a.size() && a[n].enabled)
+                if (n < a.size() && a[n].enabled && !a[n].libraryOnly)
                     invalidateTerrainBounds(a[n].bounds());
-                if (n < b.size() && b[n].enabled)
+                if (n < b.size() && b[n].enabled && !b[n].libraryOnly)
                     invalidateTerrainBounds(b[n].bounds());
             }
         }

@@ -40,7 +40,9 @@ QJsonObject projectMetadata(const World &w, bool inlinePayload) {
                 edits.append(QJsonArray{i, h});
         layers.append(QJsonObject{{"id", l.id}, {"name", l.name}, {"enabled", l.enabled}, {"deltas", edits}});
     }
-    QJsonObject root{{"format", inlinePayload ? 8 : 9},
+    const bool libraryTerrain = std::any_of(w.heights.instances.begin(), w.heights.instances.end(),
+                                           [](const auto &t) { return t.libraryOnly; });
+    QJsonObject root{{"format", (inlinePayload ? 8 : 9) + (libraryTerrain ? 2 : 0)},
                      {"environment", saveEnvironment(w.environment)},
                      {"surfaceTheme", saveTheme(w.theme)},
                      {"sculptLayers", layers},
@@ -108,7 +110,7 @@ bool decodeProjectMetadata(const QJsonObject &o, World &world, QString &error, P
         return v.isDouble() && v.toDouble() == v.toInt(INT_MIN) && v.toInt() >= lo && v.toInt() <= hi;
     };
     const int format = o["format"].toInt();
-    if (!integer(o["format"], 1, 9) || (format == 9) != bool(payload))
+    if (!integer(o["format"], 1, 11) || (format == 9 || format == 11) != bool(payload))
         return fail("不支持的工程版本");
     const auto widthValue = o[format >= 3 ? "width" : "size"];
     const auto depthValue = format >= 3 ? o["depth"] : widthValue;

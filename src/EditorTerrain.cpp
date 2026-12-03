@@ -44,6 +44,7 @@ QVariantMap Editor::terrainDetails() const {
         return {{"valid", false}};
     const auto &i = m_world.heights.instances[index];
     return {{"valid", true},
+            {"libraryOnly", i.libraryOnly},
             {"id", i.id},
             {"name", i.name},
             {"source", i.sourceName},
@@ -71,8 +72,10 @@ QVariantMap Editor::terrainDetails() const {
             {"blendSmoothness", i.blendSmoothness},
             {"blendEdge", i.blendEdge},
             {"enabled", i.enabled},
-            {"canUp", index + 1 < int(m_world.heights.instances.size())},
-            {"canDown", index > 0}};
+            {"canUp", !i.libraryOnly && std::any_of(m_world.heights.instances.begin() + index + 1,
+                m_world.heights.instances.end(), [](const auto &t) { return !t.libraryOnly; })},
+            {"canDown", !i.libraryOnly && std::any_of(m_world.heights.instances.begin(),
+                m_world.heights.instances.begin() + index, [](const auto &t) { return !t.libraryOnly; })}};
 }
 void Editor::commitTerrain(std::vector<wb::TerrainInstance> next, const QString &label) {
     if (assetBusy())
@@ -291,6 +294,10 @@ void Editor::setTerrainOptions(const QVariantMap &values) {
     const auto bounds = m_world.heights.instances[index].bounds();
     m_world.heights.instances.swap(next);
     ++m_revision;
+    if (m_world.heights.instances[index].libraryOnly) {
+        emit changed();
+        return;
+    }
     invalidateTerrainBounds(bounds);
     invalidateTerrainBounds(m_world.heights.instances[index].bounds());
     m_farDirty = true;
@@ -303,6 +310,11 @@ void Editor::beginTerrainEdit() {
         return;
     endStroke();
     m_terrainStart = std::make_shared<const std::vector<wb::TerrainInstance>>(m_world.heights.instances);
+    if (m_world.heights.instances[selectedTerrainIndex()].libraryOnly) {
+        m_status = "编辑地貌库资产 · 不改变场景";
+        emit changed();
+        return;
+    }
     // Begin a generation so late preview results cannot cross cancel/release.
     ++m_gesture;
     if (m_meshCancel)
@@ -321,6 +333,12 @@ void Editor::endTerrainEdit(bool cancel) {
     c.terrainAfter = std::make_shared<const std::vector<wb::TerrainInstance>>(m_world.heights.instances);
     m_terrainStart.reset();
     const bool moved = *c.terrainBefore != *c.terrainAfter;
+    if (!m_interactiveMesh && wb::sameSceneTerrain(*c.terrainBefore, *c.terrainAfter)) {
+        if (moved && cancel) { m_world.apply(c, false); ++m_revision; }
+        else if (moved) pushCommand(std::move(c), false);
+        emit changed();
+        return;
+    }
     if (moved && !cancel && (!m_world.creation.volumes.empty() || !m_world.creation.presets.empty() ||
                               !m_world.creation.roadEdges.empty())) {
         // During the gesture workers kept the last committed roads, PCG and structures.
@@ -462,9 +480,12 @@ void Editor::removeTerrain() {
     commitTerrain(std::move(next), "已移除地貌实例");
 }
 void Editor::moveTerrain(int direction) {
-    const int index = selectedTerrainIndex(), target = index + (direction > 0 ? 1 : -1);
+    const int index = selectedTerrainIndex(), step = direction > 0 ? 1 : -1;
     auto next = m_world.heights.instances;
-    if (index < 0 || target < 0 || target >= int(next.size()))
+    if (index < 0 || next[index].libraryOnly) return;
+    int target = index + step;
+    while (target >= 0 && target < int(next.size()) && next[target].libraryOnly) target += step;
+    if (target < 0 || target >= int(next.size()))
         return;
     std::swap(next[index], next[target]);
     commitTerrain(std::move(next), "已调整地貌叠放顺序");

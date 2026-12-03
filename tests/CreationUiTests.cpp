@@ -865,11 +865,17 @@ int main(int argc, char **argv) {
             check(enter.isAccepted(), "asset shelf accepts native folder/file drag");
             QDropEvent drop(pos, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
             QCoreApplication::sendEvent(window, &drop);
-            check(drop.isAccepted() && editor.world().heights.instances.size() == 2 &&
+            const auto terrainCards = [&] {
+                int count = 0;
+                for (const auto &row : editor.libraryAssets())
+                    if (row.toMap()["collection"] == "terrains")
+                        ++count;
+                return count;
+            };
+            check(drop.isAccepted() && editor.worldInfo()["terrain_instances"].toArray().isEmpty() && terrainCards() == 2 &&
                       editor.world().creation.assets.size() == before.assets.size() + 1 &&
-                      editor.world().creation.assetFolders.value(
-                          editor.world().heights.instances.back().id) == "DragLibrary/地形",
-                  "recursive native import preserves hierarchy and both heightmaps");
+                      editor.libraryFolders().contains("DragLibrary/地形"),
+                  "recursive native import preserves hierarchy and keeps heightmaps out of the scene");
             settle();
             check(window->grabWindow().save(out + "/BI-library-drop.png"), "capture dropped library");
             write("undo", {});
