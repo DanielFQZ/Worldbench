@@ -461,18 +461,28 @@ QJsonObject Editor::worldInfo() const {
         {"revision", double(m_revision)},
         {"rendering", rendering},
         {"full_render", QJsonObject::fromVariantMap(fullRender())},
-        {"terrain_dependencies", QJsonObject{
-            {"evaluated_material_columns", double(m_world.generated ? m_world.generated->evaluatedSurfaceColumns : 0)},
-            {"sampled_scatter_columns", double(m_world.generated ? m_world.generated->sampledScatterColumns : 0)}}},
+        {"terrain_dependencies",
+         QJsonObject{{"evaluated_material_columns",
+                      double(m_world.generated ? m_world.generated->evaluatedSurfaceColumns : 0)},
+                     {"sampled_scatter_columns",
+                      double(m_world.generated ? m_world.generated->sampledScatterColumns : 0)}}},
         {"sculpt_layers", sculptLayers},
         {"active_sculpt_layer", m_world.heights.activeLayer},
         {"active_terrain_target", m_world.heights.activeTarget},
         {"terrain_solo", m_terrainSolo},
-        {"foundation_terrain", QJsonObject{{"id", "terrain-foundation"}, {"fixed_transform", true},
-            {"edited_columns", m_world.heights.foundation ? int(m_world.heights.foundation->heights.size()) : 0},
-            {"edited_cells", m_world.heights.foundation ? int(m_world.heights.foundation->cells.size()) : 0}}},
+        {"foundation_terrain",
+         QJsonObject{{"id", "terrain-foundation"},
+                     {"fixed_transform", true},
+                     {"edited_columns",
+                      m_world.heights.foundation ? int(m_world.heights.foundation->heights.size()) : 0},
+                     {"edited_cells",
+                      m_world.heights.foundation ? int(m_world.heights.foundation->cells.size()) : 0}}},
         {"terrain_instances", terrain},
         {"creation", creation},
+        {"library_scope", libraryScope()},
+        {"library_path", m_sharedLibraryPath},
+        {"project_content_path", m_projectContentPath},
+        {"project_path", m_path},
         {"size", m_world.width},
         {"width", m_world.width},
         {"depth", m_world.depth},
@@ -694,7 +704,32 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
         connect(this, &Editor::failure, &feedback, [&](const QString &message) { creationError = message; });
         const auto action = args["action"].toString();
         bool ok = false;
-        if (action == "edit")
+        if (action == "library_refresh")
+            ok = refreshLibrary();
+        else if (action == "library_scope") {
+            setLibraryScope(args["kind"].toString());
+            ok = libraryScope() == args["kind"].toString();
+        } else if (action == "library_folder")
+            ok = createAssetFolder(args["path"].toString());
+        else if (action == "library_move_folder")
+            ok = renameAssetFolder(args["path"].toString(), args["name"].toString());
+        else if (action == "library_delete_folder")
+            ok = removeAssetFolder(args["path"].toString());
+        else if (action == "library_rename")
+            ok = renameLibraryAsset(args["id"].toString(), args["name"].toString());
+        else if (action == "library_move")
+            ok = moveLibraryAsset(args["id"].toString(), args["path"].toString());
+        else if (action == "library_copy")
+            ok = copyLibraryAsset(args["id"].toString(), args["kind"].toString());
+        else if (action == "library_delete")
+            ok = removeLibraryAsset(args["id"].toString());
+        else if (action == "project_copy")
+            ok = copyProject(QUrl::fromLocalFile(args["path"].toString()), args["name"].toString());
+        else if (action == "project_open")
+            ok = open(QUrl::fromLocalFile(args["path"].toString()));
+        else if (action == "project_save")
+            ok = save();
+        else if (action == "edit")
             ok = creationEdit(args["operation"].toString(), args["data"].toObject().toVariantMap());
         else if (action == "new_graph")
             ok = createPcgGraph(args["name"].toString(), args["surface_material"].toBool());

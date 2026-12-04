@@ -735,12 +735,13 @@ int main(int argc, char **argv) {
               {{"action", "file"}, {"operation", "save_asset"}, {"id", pcgAssetId}, {"path", pcgPath}});
         write("creation", {{"action", "import_asset"}, {"path", pcgPath}});
         check(editor.world().creation.pcgAssets.size() == 2, "portable PCG asset imported with dependencies");
-        QFile rangeFile(pcgPath);
-        check(rangeFile.open(QIODevice::ReadOnly), "read range manifest");
-        auto manifest = QJsonDocument::fromJson(rangeFile.readAll()).object();
-        check(manifest.contains("graphRecord") && !manifest.contains("assets") && !manifest.contains("graph"),
-              "range stores only shared references");
-        rangeFile.close();
+        wb::World exportedRange;
+        QJsonObject rangeMetadata;
+        QString rangeError;
+        check(wb::SharedLibrary::readAsset(pcgPath, rangeMetadata, &exportedRange, rangeError) &&
+                  exportedRange.creation.pcgAssets.size() == 1 && exportedRange.creation.graphs.size() == 1 &&
+                  exportedRange.creation.assets.size() == 1,
+              "native PCG wbasset embeds its graph and structure dependencies");
         const auto libraryId = editor.world().creation.pcgAssets.back().id;
         write("creation",
               {{"action", "place_asset"}, {"asset_id", libraryId}, {"x", 0}, {"y", 25}, {"z", 0}});
@@ -765,9 +766,10 @@ int main(int argc, char **argv) {
                       editor.moveLibraryAsset(treeId, "创作/植物"),
                   "nested catalog folders and assignment");
             check(editor.renameLibraryAsset(treeId, "森林树"), "rename structure asset");
-            check(!editor.renameLibraryAsset(treeId, graph.name) &&
-                      editor.world().creation.assets.front().name == "森林树",
-                  "cross-type duplicate rename rejects atomically");
+            check(editor.renameLibraryAsset(treeId, graph.name),
+                  "different physical folders permit the same asset filename");
+            check(!editor.moveLibraryAsset(treeId, ""), "same-folder filename collision rejects atomically");
+            check(editor.renameLibraryAsset(treeId, "森林树"), "restore source name after collision check");
             lastFailure.clear();
             if (auto *dialog = window->findChild<QObject *>("errorDialog"))
                 QMetaObject::invokeMethod(dialog, "close");
@@ -900,6 +902,7 @@ int main(int argc, char **argv) {
         auto scene = [&] { QMetaObject::invokeMethod(window, "activate", Q_ARG(QVariant, QString{})); };
         auto cardPoint = [&](const QString &id) {
             scene();
+            shelf->setProperty("folder", QVariant::fromValue(nullptr));
             shelf->setProperty("expanded", true);
             check(QTest::qWaitFor([&] {
                       return shelfGrid->isVisible() && shelf->height() > 150 && shelfGrid->height() > 100;

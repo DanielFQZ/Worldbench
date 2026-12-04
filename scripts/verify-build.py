@@ -7,6 +7,7 @@ import subprocess
 import xml.etree.ElementTree as ET
 
 REQUIRED_TESTS = {
+    "worldbench_library_filesystem", "worldbench_project_library",
     "worldbench_core", "worldbench_storage", "worldbench_creation", "worldbench_ui",
     "worldbench_creation_ui", "worldbench_render", "worldbench_updates", "worldbench_update_ui",
     "worldbench_startup", "worldbench_zip_install", "worldbench_silent_install",
@@ -25,7 +26,9 @@ def digest(path):
 
 def validate(dist, version, source_commit, source_clean):
     dist = Path(dist)
-    if (dist / "WorldbenchLibrary").exists() or any(dist.rglob("*.wblib")):
+    if (dist / "WorldbenchLibrary").exists() or any(dist.rglob("*.wblib")) or any(
+        p.relative_to(dist).parts[:2] != ("examples", "creation") for p in dist.rglob("*.wbasset")
+    ):
         raise ValueError("Release payload contains user asset library data")
     info = json.loads((dist / "build-info.json").read_text(encoding="utf-8-sig"))
     if not source_clean or info.get("source_clean") is not True:

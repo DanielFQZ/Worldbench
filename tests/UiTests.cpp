@@ -34,12 +34,14 @@ static void check(bool b, const char *what) {
     if (!b)
         throw std::runtime_error(what);
 }
-#include "StabilityUiTests.h"
 #include "InstanceGestureTests.h"
 #include "PlacementFeedbackTests.h"
-#include "TerrainLibraryTests.h"
+#include "ProjectLibraryTests.h"
+#include "StabilityUiTests.h"
 #include "TerrainEditingUiTests.h"
+#include "TerrainLibraryTests.h"
 #include "TerrainPerformance.h"
+#include <QDirIterator>
 class UpdateServiceTests {
 public:
     static void run(QQuickWindow *win, UpdateService &updater) {
@@ -129,6 +131,11 @@ int main(int argc, char **argv) {
         if (app.arguments().contains("--terrain-editing-only")) {
             runTerrainEditingChecks(editor, win);
             std::cout << "PASS " << checks << " terrain editing GUI/MCP checks\n";
+            return 0;
+        }
+        if (app.arguments().contains("--project-library-only")) {
+            runProjectLibraryChecks(editor, win);
+            std::cout << "PASS " << checks << " project library checks\n";
             return 0;
         }
         if (app.arguments().contains("--terrain-library-only")) {

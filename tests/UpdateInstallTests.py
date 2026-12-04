@@ -36,6 +36,7 @@ def scenario(kind):
     (install / "WorldbenchLibrary" / "records").mkdir(parents=True)
     (install / "WorldbenchLibrary" / "records" / "user.wblib").write_bytes(b"user native asset")
     (install / "WorldbenchLibrary" / "library.json").write_bytes(b"user catalog")
+    (install / "WorldbenchLibrary" / "user.wbasset").write_bytes(b"named native asset")
     before = snapshot(install)
     archive = root / 'release.zip'
     with zipfile.ZipFile(archive, 'w') as z:
@@ -43,6 +44,7 @@ def scenario(kind):
         z.writestr('a-new/sub.bin', b'new file')
         z.writestr('b.bin', b'new asset')
         if kind == 'library_payload': z.writestr('WorldbenchLibrary/library.json', b'bad packaged catalog')
+        if kind == 'named_library_record': z.writestr('Content/user.wbasset', b'bad named asset')
         if kind == 'library_record': z.writestr('rogue.wblib', b'bad packaged record')
     updater = root / 'Updater.ps1'
     shutil.copyfile(ROOT / 'app/updates/WorldbenchUpdate.ps1', updater)
@@ -93,6 +95,7 @@ def scenario(kind):
             check((install / 'a-new/sub.bin').read_bytes() == b'new file', 'new subdirectory installed')
             check((install / 'user.wbench').read_bytes() == b'user project, never overwrite', 'unrelated project preserved')
             check((install / 'WorldbenchLibrary' / 'records' / 'user.wblib').read_bytes() == b'user native asset', 'native asset preserved')
+            check((install / 'WorldbenchLibrary' / 'user.wbasset').read_bytes() == b'named native asset', 'named native asset preserved')
             check((install / 'WorldbenchLibrary' / 'library.json').read_bytes() == b'user catalog', 'library catalog preserved')
         else:
             check(result.returncode != 0, f'{kind} rejects installation')
@@ -110,6 +113,6 @@ def scenario(kind):
             subprocess.run(['icacls', str(install / 'b.bin'), '/remove:d', f'*{sid}'], check=True, capture_output=True)
 
 
-for case in ('success', 'readonly', 'locked', 'acl', 'rollback', 'library_payload', 'library_record'):
+for case in ('success', 'readonly', 'locked', 'acl', 'rollback', 'library_payload', 'library_record', 'named_library_record'):
     scenario(case)
 print(f'PASS {checks} updater installation checks')

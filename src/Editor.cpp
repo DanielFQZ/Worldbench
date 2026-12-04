@@ -844,6 +844,7 @@ bool Editor::createWorld(int width, int seed, int baseHeight, int variation, int
     m_selectionOnly = false;
     m_material = wb::Stone;
     m_path.clear();
+    adoptProjectLibrary({});
     m_projectSession.reset();
     resetHistory();
     m_scene = std::make_shared<wb::MeshScene>();
@@ -904,6 +905,7 @@ bool Editor::save(const QUrl &url) {
     if (nextSession)
         m_projectSession = std::move(nextSession);
     m_path = path;
+    rememberProject(path);
     m_savedState = m_state;
     m_savedResourceRevision = m_resourceRevision;
     m_status = "已保存：" + path;
@@ -944,6 +946,8 @@ bool Editor::open(const QUrl &url) {
         emit failure("读取期间磁盘工程发生变化，未替换当前工程，请重试。" + error);
         return false;
     }
+    if (!adoptProjectLibrary(path))
+        return false;
     if (!reuseSession)
         m_projectSession = std::move(nextSession);
     if (m_projectSession)
@@ -958,6 +962,7 @@ bool Editor::open(const QUrl &url) {
     m_material = wb::Stone;
     emit catalogChanged();
     m_path = path;
+    rememberProject(path);
     resetHistory();
     m_scene = std::make_shared<wb::MeshScene>();
     dirtyAll();

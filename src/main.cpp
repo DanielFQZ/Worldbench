@@ -167,7 +167,7 @@ int main(int argc, char **argv) {
     if (!projectPath.isEmpty() && QFileInfo::exists(projectPath))
         editor.open(QUrl::fromLocalFile(projectPath));
     else if (!isolatedAutomation)
-        editor.initializeResources(); // The isolated automation fixture uses built-in materials.
+        engine.rootObjects().first()->setProperty("projectHubOpen", true);
     if (args.contains("--frame-world"))
         if (auto *viewport = engine.rootObjects().first()->findChild<Viewport *>("voxelViewport"))
             viewport->frameWorld();

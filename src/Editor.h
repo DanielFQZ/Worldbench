@@ -95,6 +95,8 @@ class Editor : public QObject {
     Q_PROPERTY(QStringList libraryFolders READ libraryFolders NOTIFY changed)
     QStringList libraryFolders() const;
     Q_PROPERTY(QString libraryPath READ libraryPath NOTIFY changed)
+    Q_PROPERTY(QString sharedLibraryPath READ sharedLibraryPath NOTIFY changed)
+    QString sharedLibraryPath() const { return m_globalLibraryPath; }
     QString libraryPath() const { return m_sharedLibraryPath; }
     Q_PROPERTY(bool libraryNeedsSetup READ libraryNeedsSetup NOTIFY changed)
     bool libraryNeedsSetup() const { return m_libraryNeedsSetup; }
@@ -105,6 +107,26 @@ class Editor : public QObject {
     Q_INVOKABLE bool removeLibraryAsset(const QString &id);
     Q_INVOKABLE QString importLibraryGraph(const QUrl &url);
     Q_INVOKABLE bool importLibraryDrop(const QList<QUrl> &urls, const QString &folder);
+    Q_PROPERTY(QString libraryScope READ libraryScope WRITE setLibraryScope NOTIFY changed)
+    Q_PROPERTY(QString projectContentPath READ projectContentPath NOTIFY changed)
+    Q_PROPERTY(QVariantList recentProjects READ recentProjects NOTIFY changed)
+    Q_PROPERTY(QString defaultProjectsPath READ defaultProjectsPath NOTIFY changed)
+    QString libraryScope() const {
+        return m_projectContentPath.isEmpty() || m_sharedLibraryPath == m_globalLibraryPath ? "shared"
+                                                                                            : "project";
+    }
+    QString projectContentPath() const { return m_projectContentPath; }
+    QVariantList recentProjects() const;
+    QString defaultProjectsPath() const;
+    Q_INVOKABLE void setLibraryScope(const QString &scope);
+    Q_INVOKABLE void forgetRecentProject(const QString &path);
+    Q_INVOKABLE bool createProject(const QUrl &parent, const QString &name, int width, int depth, int seed,
+                                   int baseHeight, int variation, int seaLevel, bool flat);
+    Q_INVOKABLE bool copyProject(const QUrl &parent, const QString &name);
+    Q_INVOKABLE bool copyLibraryAsset(const QString &id, const QString &destinationScope);
+    Q_INVOKABLE bool renameAssetFolder(const QString &from, const QString &to);
+    Q_INVOKABLE bool revealLibraryPath(const QString &folder = QString(), const QString &id = QString());
+    Q_INVOKABLE QString libraryDeleteReason(const QString &id, const QString &folder = QString()) const;
     Q_INVOKABLE bool createAssetFolder(const QString &path);
     Q_INVOKABLE bool removeAssetFolder(const QString &path);
     Q_INVOKABLE bool moveLibraryAsset(const QString &id, const QString &folder);
@@ -383,7 +405,11 @@ class Editor : public QObject {
     void commitLayers(std::vector<wb::SculptLayer> next, const QString &label);
     std::unique_ptr<Editor> m_assetInspector;
     bool m_inspectionOnly = false;
-    QString m_sharedLibraryPath, m_lastLibraryImportId;
+    QString m_sharedLibraryPath, m_globalLibraryPath, m_projectContentPath, m_lastLibraryImportId;
+    bool adoptProjectLibrary(const QString &projectPath);
+    void rememberProject(const QString &path);
+    bool writeDirectoryProject(const QUrl &parent, const QString &name, const wb::World &world,
+                               bool copyContent);
     QJsonObject m_sharedCatalog;
     QHash<QString, QString> m_loadedLibraryVersions;
     QSet<QString> m_ownedLibraryIds;

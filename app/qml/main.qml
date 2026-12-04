@@ -22,7 +22,8 @@ ApplicationWindow {
     palette.light: Theme.border; palette.midlight: Theme.raised; palette.mid: Theme.border; palette.dark: Theme.field; palette.shadow: Theme.divider
     ListModel { id: openTabs }
     property string activeId: ""
-    readonly property bool inScene: activeId === ""
+    property bool projectHubOpen:false
+    readonly property bool inScene: activeId === "" && !projectHubOpen
     readonly property int openAssetCount: openTabs.count
     property var catalog: editor.libraryAssets
     readonly property var activeAsset: activeId === "@road" ? {id:"@road",kind:"road",name:"道路网络"} :
@@ -62,7 +63,10 @@ ApplicationWindow {
             else if (asset.name !== tab.caption) openTabs.setProperty(i,"caption",asset.name)
         }
     }
+    property string browserScope:editor.libraryScope
+    onBrowserScopeChanged:{win.activate("");openTabs.clear()}
     onCatalogChanged: if (openTabs.count) syncTabs()
+    onActiveChanged:if(active&&!editor.commandBusy&&!editor.exportBusy)editor.refreshLibrary()
     Connections { target:editor; function onWorldReset(){win.activate("");openTabs.clear()} }
     function newGraph(material) {
         if (editor.createPcgGraph("",material)) openAsset(editor.pcgGraphs[editor.pcgGraphs.length-1].id)
@@ -187,6 +191,8 @@ ApplicationWindow {
         WorkbenchMenu {
             objectName: "fileMenu"
             title: "文件"
+            Action {text:"项目启动界面";onTriggered:win.requestAction("hub")}
+            Action {text:"另存为目录项目…";enabled:!editor.commandBusy;onTriggered:win.requestAction("copyProject")}
             Action { text: "新建工程     Ctrl+N"; enabled: !editor.assetBusy && !editor.exportBusy; onTriggered: win.requestAction("new") }
             Action { text: "打开工程…    Ctrl+O"; enabled: !editor.assetBusy && !editor.exportBusy; onTriggered: win.requestAction("open") }
             Action { text: "保存         Ctrl+S"; enabled: !editor.assetBusy; onTriggered: win.saveCurrent() }
@@ -286,6 +292,7 @@ ApplicationWindow {
         Rectangle{anchors.bottom:parent.bottom;width:parent.width;height:1;color:Theme.divider}
       }
     }
+    function openProject(url) {if(editor.open(url)){win.projectHubOpen=false;return true}return false}
     function requestAction(action) {
         if (editor.exportBusy || editor.assetBusy) { errorBox.text = editor.regionBusy ? "请等待区域操作完成，或点击底栏的取消区域操作。" : "请等待当前资源处理或导出完成，导出可从底栏取消。"; errorBox.open(); return }
         pendingAction = action
@@ -293,9 +300,11 @@ ApplicationWindow {
     }
     function finishAction() {
         const action = pendingAction; pendingAction = ""
-        if (action === "new") newWorldDialog.open()
+        if (action === "new") {newWorldDialog.projectCopy=false;newWorldDialog.open()}
+        else if(action==="hub") {win.activate("");openTabs.clear();win.projectHubOpen=true}
+        else if(action==="copyProject") {newWorldDialog.projectCopy=true;newWorldDialog.open()}
         else if (action === "open") { openDialog.currentFolder=editor.dialogFolder("openProject"); openDialog.open() }
-        else if (action === "drop") { const url = pendingProject; pendingProject=""; editor.rememberDialogFolder("openProject",url); editor.open(url) }
+        else if (action === "drop") { const url = pendingProject; pendingProject=""; editor.rememberDialogFolder("openProject",url); win.openProject(url) }
         else if (action === "installUpdate") updater.applyUpdate()
         else if (action === "close") { allowClose = true; win.close() }
     }
@@ -378,7 +387,8 @@ ApplicationWindow {
         onAccepted: { editor.rememberDialogFolder(overlay?"overlayResource":"baseResource",selectedFile); editor.importResource(selectedFile, overlay) }
         onRejected: editor.rememberDialogFolder(overlay?"overlayResource":"baseResource",currentFolder,true)
     }
-    NewWorldDialog { id:newWorldDialog;anchors.centerIn:parent }
+    NewWorldDialog { id:newWorldDialog;anchors.centerIn:parent;onProjectCreated:win.projectHubOpen=false }
+    ProjectHub {anchors.fill:parent;z:900;visible:win.projectHubOpen;onNewRequested:win.requestAction("new");onOpenRequested:win.requestAction("open");onProjectRequested:function(path){win.pendingProject="file:///"+encodeURI(path.replace(/\\/g,"/"));win.requestAction("drop")};onReturnRequested:win.projectHubOpen=false}
     Dialog {
         id:resourceSetup;title:"设置默认 Minecraft 资源";modal:true;width:520;anchors.centerIn:parent
         standardButtons:Dialog.Close
@@ -474,8 +484,8 @@ ApplicationWindow {
     Shortcut { sequence: win.shortcut("save"); onActivated: win.saveCurrent() }
     Shortcut { sequence: win.shortcut("open"); onActivated: win.requestAction("open") }
     Shortcut { sequence: win.shortcut("new"); onActivated: win.requestAction("new") }
-    Shortcut { sequence: win.shortcut("undo"); enabled: !win.editingText() && !editor.commandBusy; onActivated: editor.undo() }
-    Shortcut { sequences: [win.shortcut("redo"), win.shortcut("redoAlternate")]; enabled: !win.editingText() && !editor.commandBusy; onActivated: editor.redo() }
+    Shortcut { sequence: win.shortcut("undo"); enabled: !win.projectHubOpen && !win.editingText() && !editor.commandBusy; onActivated: editor.undo() }
+    Shortcut { sequences: [win.shortcut("redo"), win.shortcut("redoAlternate")]; enabled: !win.projectHubOpen && !win.editingText() && !editor.commandBusy; onActivated: editor.redo() }
     FileDialog {
         id: saveDialog; title: "保存 Worldbench 工程"; fileMode: FileDialog.SaveFile
         nameFilters: ["Worldbench 工程 (*.wbench)"]; defaultSuffix: "wbench"
@@ -499,7 +509,7 @@ ApplicationWindow {
         nameFilters: ["PNG 图片 (*.png)"]; defaultSuffix: "png"
         onAccepted: editor.renderFullMap(selectedFile, [1280,1920,2560,3840][fullRenderSize.currentIndex], [720,1080,1440,2160][fullRenderSize.currentIndex], fullRenderAA.checked ? 4 : 1)
     }
-    FileDialog { id: openDialog; title: "打开 Worldbench 工程"; fileMode: FileDialog.OpenFile; nameFilters: ["Worldbench 工程 (*.wbench)"]; onAccepted: { editor.rememberDialogFolder("openProject",selectedFile); editor.open(selectedFile) } onRejected: editor.rememberDialogFolder("openProject",currentFolder,true) }
+    FileDialog { id: openDialog; title: "打开 Worldbench 工程"; fileMode: FileDialog.OpenFile; nameFilters: ["Worldbench 工程 (*.wbench)"]; onAccepted: { editor.rememberDialogFolder("openProject",selectedFile); win.openProject(selectedFile) } onRejected: editor.rememberDialogFolder("openProject",currentFolder,true) }
     MessageDialog {
         id: unsaved; objectName:"unsavedDialog"; title: "保存当前改动？"; text: "当前工程有未保存的改动。"
         buttons: MessageDialog.Save | MessageDialog.Discard | MessageDialog.Cancel

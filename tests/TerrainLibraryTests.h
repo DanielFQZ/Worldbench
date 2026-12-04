@@ -124,15 +124,18 @@ static void runTerrainLibraryChecks(Editor &editor, QQuickWindow *window) {
     QString lateId;
     for (const auto &value : editor.libraryAssets()) if (value.toMap()["name"] == "height-69") lateId = value.toMap()["id"].toString();
     check(!lateId.isEmpty(), "last image imported rather than stopping at 32");
-    const auto native = QUrl::fromLocalFile(files.filePath("native-height.wblib"));
+    const auto native = QUrl::fromLocalFile(files.filePath("native-height.wbasset"));
     check(editor.creationFile("save_asset", lateId, native), "export self-contained native terrain asset");
-    wb::World nativeWorld; QString nativeError;
-    check(wb::loadProject(native.toLocalFile(), nativeWorld, nativeError) && nativeWorld.heights.instances.size() == 1,
+    wb::World nativeWorld;
+    QString nativeError;
+    QJsonObject nativeMetadata;
+    check(wb::SharedLibrary::readAsset(native.toLocalFile(), nativeMetadata, &nativeWorld, nativeError) &&
+              nativeWorld.heights.instances.size() == 1,
           "native terrain export contains its height samples");
     const auto oldLibrary = editor.libraryPath();
     const auto moved = files.filePath("another-drive-library");
     check(editor.setLibraryPath(QUrl::fromLocalFile(moved)), "copy and verify library at custom location");
-    check(QFileInfo::exists(oldLibrary + "/library.json") && editor.libraryPath() == moved,
+    check(QFileInfo::exists(oldLibrary + "/.worldbench-library.json") && editor.libraryPath() == moved,
           "migration preserves original and switches configured directory");
     check(editor.createWorld(3072, 2026, 24, 0, 28, true), "3K shallow-water terrain with populated disk library");
     editor.setTerrainMemoryPercent(45); editor.setTerrainMemoryPercent(50);
@@ -187,9 +190,9 @@ static void runTerrainLibraryChecks(Editor &editor, QQuickWindow *window) {
     check(locked.commit(lockError), "release competing writer");
     const auto pathBeforeFailure = editor.libraryPath();
     const auto damagedTarget = files.filePath("damaged-target");
-    check(QDir().mkpath(damagedTarget + "/records"), "migration failure target fixture");
+    check(QDir().mkpath(damagedTarget), "migration failure target fixture");
     const auto remaining = editor.libraryAssets().front().toMap();
-    QFile corrupt(damagedTarget + "/records/" + remaining["record"].toString() + ".wblib");
+    QFile corrupt(damagedTarget + "/broken.wbasset");
     check(corrupt.open(QIODevice::WriteOnly) && corrupt.write("broken") == 6, "conflicting target record fixture"); corrupt.close();
     check(!editor.setLibraryPath(QUrl::fromLocalFile(damagedTarget)) && editor.libraryPath() == pathBeforeFailure,
           "failed copy does not switch or damage original library");
@@ -218,7 +221,7 @@ static void runTerrainLibraryChecks(Editor &editor, QQuickWindow *window) {
         check(identity.waitForFinished(5000) && identity.exitCode() == 0, "test user SID");
         const auto sid = QString::fromLocal8Bit(identity.readAllStandardOutput()).trimmed().split(',').last().remove('"');
         check(sid.startsWith("S-1-"), "valid disposable ACL identity");
-        const QStringList paths{protectedPath, protectedPath + "/records"};
+        const QStringList paths{protectedPath};
         struct RestoreAcl {
             QStringList paths; QString sid;
             ~RestoreAcl() { for (const auto &path : paths) QProcess::execute("icacls", {QDir::toNativeSeparators(path), "/remove:d", "*" + sid}); }
@@ -228,10 +231,25 @@ static void runTerrainLibraryChecks(Editor &editor, QQuickWindow *window) {
                   "deny writes only in test library fixture");
         check(!editor.checkLibraryLocation() && editor.libraryNeedsSetup(), "actual NTFS write denial triggers location setup");
         const auto originalCount = editor.libraryAssets().size();
-        check(editor.setLibraryPath(QUrl::fromLocalFile(files.filePath("copied-readonly-library"))) &&
-                  !editor.libraryNeedsSetup() && editor.libraryAssets().size() == originalCount,
+        check(!editor.setLibraryPath(QUrl::fromLocalFile(files.filePath("unreadable-copy"))) &&
+                  editor.libraryPath() == protectedPath && editor.libraryAssets().size() == originalCount,
+              "unreadable directory refuses migration and retains all known entries");
+        for (const auto &path : paths) {
+            check(QProcess::execute("icacls", {QDir::toNativeSeparators(path), "/remove:d", "*" + sid}) == 0,
+                  "remove broad denial including directory synchronization");
+            check(QProcess::execute("icacls", {QDir::toNativeSeparators(path), "/deny",
+                                               "*" + sid + ":(WD,AD,WEA,WA)"}) == 0,
+                  "deny writing while retaining directory listing rights");
+        }
+        check(!editor.checkLibraryLocation(), "readable source remains nonwritable");
+        const bool migratedReadonly =
+            editor.setLibraryPath(QUrl::fromLocalFile(files.filePath("copied-readonly-library")));
+        std::cout << "Readonly migration=" << migratedReadonly << " setup=" << editor.libraryNeedsSetup()
+                  << " before=" << originalCount << " after=" << editor.libraryAssets().size() << std::endl;
+        check(migratedReadonly && !editor.libraryNeedsSetup() &&
+                  editor.libraryAssets().size() == originalCount,
               "read-only library migrates without UAC and retains all entries");
-        check(QFileInfo::exists(protectedPath + "/library.json"), "read-only source preserved");
+        check(QFileInfo::exists(protectedPath + "/.worldbench-library.json"), "read-only source preserved");
     }
 #endif
     editor.setMcpEnabled(false);

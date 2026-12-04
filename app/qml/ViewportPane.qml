@@ -61,6 +61,6 @@ Rectangle {
                 }
             }
         }
-        AssetShelf {id:assetShelf;objectName:"assetShelf";Layout.fillWidth:true;Layout.preferredHeight:expanded?196:30;viewport:viewport;onEditorRequested:id=>root.assetRequested(id);onImportRequested:root.importRequested();onGraphRequested:material=>root.graphRequested(material)}
+        AssetShelf {id:assetShelf;objectName:"assetShelf";Layout.fillWidth:true;Layout.preferredHeight:expanded?260:30;viewport:viewport;onEditorRequested:id=>root.assetRequested(id);onImportRequested:root.importRequested();onGraphRequested:material=>root.graphRequested(material)}
     }
 }

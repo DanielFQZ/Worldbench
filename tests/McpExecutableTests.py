@@ -167,6 +167,35 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             check(application.poll() is None, "disconnect does not terminate executable")
             bridge = Bridge(configuration)
             check(bridge.call("world_info")["revision"] >= saved_revision, "reconnect reads preserved world")
+            # Exercise project/library commands through the packaged stdio executable.
+            mutate("creation", {"action": "project_copy", "path": str(base), "name": "目录项目 A"})
+            project_info = ready(mesh=True)
+            content = Path(project_info["project_content_path"])
+            project_path = Path(project_info["project_path"])
+            check(project_info["library_scope"] == "project" and content.is_dir() and project_path.is_file(),
+                  "MCP creates an independent directory project")
+            check((content / "MCP asset.wbasset").read_bytes().startswith(b"WBASSET2"), "project contains native named wbasset")
+            mutate("creation", {"action": "library_folder", "path": "建筑"})
+            mutate("creation", {"action": "library_move", "id": asset["id"], "path": "建筑"})
+            mutate("creation", {"action": "library_rename", "id": asset["id"], "name": "石建筑"})
+            named = content / "建筑" / "石建筑.wbasset"
+            check(named.is_file(), "MCP rename and move use actual files")
+            renamed = named.with_name("外部重命名.wbasset")
+            named.rename(renamed)
+            mutate("creation", {"action": "library_refresh"})
+            check(any(row["id"] == asset["id"] and row["name"] == "外部重命名"
+                      for row in ready()["creation"]["library"]), "MCP refresh recognizes external rename")
+            mutate("creation", {"action": "library_delete", "id": asset["id"]}, error=True)
+            check(renamed.is_file(), "referenced project asset deletion is blocked")
+            mutate("creation", {"action": "project_save"})
+            mutate("creation", {"action": "project_copy", "path": str(base), "name": "目录项目 B"})
+            copied_content = Path(ready(mesh=True)["project_content_path"])
+            check((copied_content / "建筑" / "外部重命名.wbasset").is_file(), "project copy carries native Content")
+            mutate("creation", {"action": "library_scope", "kind": "shared"})
+            mutate("creation", {"action": "library_delete", "id": asset["id"]})
+            mutate("creation", {"action": "project_open", "path": str(project_path)})
+            check(ready(mesh=True)["library_scope"] == "project" and renamed.is_file(),
+                  "project survives shared source deletion and reopen")
             report = {"executable": str(args.executable.resolve()), "passed": True, "checks": len(checks),
                       "discovered_tools": [t["name"] for t in tools], "tool_calls": calls,
                       "read_only_error_cases": ["terrain_instance: missing id", "unknown_tool"],

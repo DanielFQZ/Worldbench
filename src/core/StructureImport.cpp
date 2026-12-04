@@ -1,5 +1,6 @@
 #include "Assets.h"
 #include "NbtPayload.h"
+#include "SharedLibrary.h"
 #include "WorldCreation.h"
 #include <QFile>
 #include <QFileInfo>
@@ -152,6 +153,21 @@ QString stateText(const QVariantMap &p) {
 }
 } // namespace
 bool importStructure(const QString &path, StructureAsset &asset, QString &error) {
+    if (SharedLibrary::isNativeAsset(path)) {
+        QJsonObject row;
+        World payload;
+        if (!SharedLibrary::readAsset(path, row, &payload, error))
+            return false;
+        for (const auto &a : payload.creation.assets)
+            if (a.id == row["id"].toString()) {
+                asset = a;
+                asset.name = QFileInfo(path).completeBaseName();
+                return true;
+            }
+        error = "此wbasset不是结构资产";
+        return false;
+    }
+
     error.clear();
     QFile file(path);
     if (file.size() > 64 * 1024 * 1024 || !file.open(QIODevice::ReadOnly)) {

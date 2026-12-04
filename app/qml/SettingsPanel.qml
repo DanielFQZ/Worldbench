@@ -208,7 +208,7 @@ Item {
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 12
                     Label {text:"共享资产库";font.pixelSize:19;color:Theme.text;Layout.margins:20;Layout.bottomMargin:0}
-                    Label {objectName:"libraryLocation";text:editor.libraryPath;wrapMode:Text.WrapAnywhere;Layout.fillWidth:true;Layout.leftMargin:20;Layout.rightMargin:20;color:Theme.accent}
+                    Label {objectName:"libraryLocation";text:editor.sharedLibraryPath;wrapMode:Text.WrapAnywhere;Layout.fillWidth:true;Layout.leftMargin:20;Layout.rightMargin:20;color:Theme.accent}
                     Label {text:"所有工程共用。导入素材会转换为 Worldbench 资产；切换位置会复制并校验现有库，成功后保留原目录。已放置的实例随工程保存。";wrapMode:Text.WordWrap;Layout.fillWidth:true;Layout.leftMargin:20;Layout.rightMargin:20;color:Theme.secondary}
                     WorkbenchButton {objectName:"chooseLibraryLocation";text:"更改资产库位置…";Layout.leftMargin:20;enabled:!editor.commandBusy&&!editor.exportBusy;onClicked:libraryFolderDialog.open()}
                     Label { text: "Minecraft 资源与导入诊断"; font.pixelSize: 19; color: Theme.text; Layout.margins: 20; Layout.bottomMargin: 0 }

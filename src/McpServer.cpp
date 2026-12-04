@@ -38,9 +38,15 @@ QJsonArray toolList() {
         "Inspect or edit the shared PCG/asset/road/cave creation state. "
         "action=inspect/new_graph/split_graph/new_volume/store_pcg_asset/import_asset/place_asset/road_node/"
         "edit/file/"
-        "cave_analysis. "
+        "cave_analysis. Filesystem actions: library_refresh; library_scope(kind=project/shared); "
+        "library_folder(path); library_move_folder(path=old,name=new); library_delete_folder(path); "
+        "library_rename(id,name); library_move(id,path=folder); library_copy(id,kind=project/shared); "
+        "library_delete(id); project_copy(path=parent,name); project_open(path); project_save. "
+        "Filesystem operations are not scene undo commands; removed files remain in the library .trash "
+        "directory. "
         "Mutations require expected_revision. edit operation=add/patch/remove/graph/replace; data uses the "
-        "inspect schema. file operation=save_graph/load_graph/save_asset/load_asset. All edits are one undo "
+        "inspect schema. file operation=save_graph/load_graph/save_asset/load_asset. Scene edits are one "
+        "undo "
         "command and use the same revision as GUI.",
         {{"action", str},
          {"name", str},

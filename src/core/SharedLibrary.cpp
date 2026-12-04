@@ -1,129 +1,444 @@
 #include "SharedLibrary.h"
 #include <QCryptographicHash>
-#include <QDir>
+#include <QDateTime>
+#include <QDirIterator>
 #include <QFileInfo>
-#include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QSaveFile>
-#include <QSet>
 #include <QTemporaryFile>
 #include <QUuid>
+#include <QtEndian>
+#include <filesystem>
 
 namespace wb {
 namespace {
+constexpr qint64 MaxAsset = 1ll << 30;
+QJsonArray sortedFolders(const QJsonArray &folders) {
+    QStringList names;
+    for (const auto &folder : folders)
+        if (!names.contains(folder.toString()))
+            names.append(folder.toString());
+    names.sort();
+    QJsonArray result;
+    for (const auto &name : names)
+        result.append(name);
+    return result;
+}
 QString digest(const QString &path) {
-    QFile file(path);
-    QCryptographicHash hash(QCryptographicHash::Sha256);
-    return file.open(QIODevice::ReadOnly) && hash.addData(&file) ? QString::fromLatin1(hash.result().toHex())
-                                                                 : QString{};
+    QFile f(path);
+    QCryptographicHash h(QCryptographicHash::Sha256);
+    return f.open(QIODevice::ReadOnly) && h.addData(&f) ? QString::fromLatin1(h.result().toHex()) : QString{};
 }
-bool regular(const QString &path) {
-    QString current = QFileInfo(path).absoluteFilePath();
-    while (!current.isEmpty()) {
-        const QFileInfo info(current);
-        if (info.isSymLink() || info.isJunction())
+bool regular(QString path) {
+    path = QFileInfo(path).absoluteFilePath();
+    while (!path.isEmpty()) {
+        QFileInfo f(path);
+        if (f.isSymLink() || f.isJunction())
             return false;
-        const auto parent = info.absolutePath();
-        if (parent == current)
+        auto parent = f.absolutePath();
+        if (parent == path)
             break;
-        current = parent;
+        path = parent;
     }
     return true;
 }
-bool writeJson(const QString &path, const QJsonObject &object, QString &error) {
-    QSaveFile file(path);
-    const auto bytes = QJsonDocument(object).toJson(QJsonDocument::Compact);
-    if (bytes.size() > 32 * 1024 * 1024) {
-        error = "资产库索引达到32MiB预算，目录未覆盖";
-        return false;
-    }
-    if (!regular(path) || !file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() ||
-        !file.commit()) {
-        error = "无法写入资产库：" + path + " · " + file.errorString();
+bool writeBytes(const QString &path, const QByteArray &bytes, QString &error) {
+    QSaveFile f(path);
+    if (!regular(path) || !f.open(QIODevice::WriteOnly) || f.write(bytes) != bytes.size() || !f.commit()) {
+        error = "无法写入文件：" + path + " · " + f.errorString();
         return false;
     }
     return true;
+}
+QString relativeAsset(const QJsonObject &row) {
+    auto folder = row.value("folder").toString();
+    return (folder.isEmpty() ? QString{} : folder + '/') + row.value("name").toString() + ".wbasset";
+}
+QString trashRoot(const QString &root) {
+    return QDir(root).filePath(".trash/" + QDateTime::currentDateTimeUtc().toString("yyyyMMdd-hhmmss-zzz") +
+                               "-" + QUuid::createUuid().toString(QUuid::Id128));
+}
+QByteArray encodeAsset(QJsonObject row, const World &world, QString &error) {
+    QTemporaryFile tmp;
+    if (!tmp.open()) {
+        error = "无法创建资产暂存文件";
+        return {};
+    }
+    auto path = tmp.fileName();
+    tmp.remove();
+    if (!saveProject(path, world, error))
+        return {};
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly) || f.size() > MaxAsset) {
+        error = "资产负载无法读取或超过1GiB";
+        return {};
+    }
+    auto bytes = f.readAll();
+    row.remove("path");
+    row.remove("record");
+    row.remove("previewKey");
+    row.remove("legacy");
+    row.remove("folder");
+    row["schema"] = 2;
+    row["payloadSha256"] =
+        QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+    auto metadata = QJsonDocument(row).toJson(QJsonDocument::Compact);
+    if (metadata.size() > 4 * 1024 * 1024) {
+        error = "资产元数据过大";
+        return {};
+    }
+    QByteArray out("WBASSET2", 8);
+    char length[4];
+    qToLittleEndian<quint32>(quint32(metadata.size()), length);
+    out.append(length, 4);
+    out += metadata;
+    out += bytes;
+    return out;
 }
 } // namespace
 SharedLibrary::SharedLibrary(QString path) : root(QDir::cleanPath(path)) {}
+bool SharedLibrary::validName(const QString &name) {
+    static const QRegularExpression reserved("^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(?:\\..*)?$",
+                                             QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression invalid("[<>:\"/\\\\|?*\\x00-\\x1f]");
+    return !name.isEmpty() && name.size() <= 128 && name == name.trimmed() && !name.startsWith('.') &&
+           !name.endsWith('.') && !reserved.match(name).hasMatch() && !invalid.match(name).hasMatch();
+}
 bool SharedLibrary::validFolder(const QString &folder) {
     if (folder.isEmpty())
         return true;
     if (folder.size() > 256)
         return false;
-    for (const auto &part : folder.split('/'))
-        if (part.isEmpty() || part != part.trimmed() || part == "." || part == ".." || part.contains('\\'))
+    for (auto part : folder.split('/'))
+        if (!validName(part))
             return false;
     return true;
 }
-bool SharedLibrary::read(QString &error) {
-    const auto path = QDir(root).filePath("library.json");
-    if (!regular(root) || !regular(path) || !regular(QDir(root).filePath("records"))) {
-        error = "资产库目录不能是符号链接或联接";
+bool SharedLibrary::isNativeAsset(const QString &path) {
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) && f.read(8) == "WBASSET2";
+}
+bool SharedLibrary::readAsset(const QString &path, QJsonObject &row, World *world, QString &error) {
+    QFile f(path);
+    if (!regular(path) || f.size() > MaxAsset + 4 * 1024 * 1024 + 12 || !f.open(QIODevice::ReadOnly)) {
+        error = "无法读取资产：" + path;
         return false;
     }
-    QFile file(path);
-    if (!file.exists()) {
-        catalog = {{"schema", 1}, {"entries", QJsonObject{}}, {"folders", QJsonArray{}}};
+    if (f.read(8) != "WBASSET2") {
+        if (f.size() > 64 * 1024 * 1024) {
+            error = "旧版资产超过64MiB";
+            return false;
+        }
+        f.seek(0);
+        auto object = QJsonDocument::fromJson(f.readAll()).object();
+        StructureAsset asset;
+        if (!StructureAsset::fromJson(object.contains("asset") ? object.value("asset").toObject() : object,
+                                      asset, error)) {
+            error = "旧格式资产需通过导入转换：" + path + " · " + error;
+            return false;
+        }
+        auto instance = object.value("instance").toObject();
+        if (!instance.isEmpty()) {
+            AssetPreset preset;
+            if (!AssetPreset::fromJson(instance, preset, error))
+                return false;
+            asset.defaultRotation = preset.rotation;
+            asset.defaultScale = preset.scale;
+        }
+        row = {{"id", asset.id},         {"name", asset.name},   {"kind", asset.isOpen() ? "open" : "closed"},
+               {"collection", "assets"}, {"width", asset.width}, {"height", asset.height},
+               {"depth", asset.depth}};
+        if (world) {
+            WorldOptions o;
+            o.width = o.depth = 32;
+            o.flat = true;
+            *world = World::create(o);
+            world->creation.assets.push_back(asset);
+            for (auto v : object.value("caveMarkers").toArray()) {
+                CaveMarker marker;
+                if (!CaveMarker::fromJson(v.toObject(), marker, error))
+                    return false;
+                world->creation.caveMarkers.push_back(marker);
+            }
+            if (!validateCreation(world->creation, error))
+                return false;
+        }
         return true;
     }
-    if (file.size() > 32 * 1024 * 1024 || !file.open(QIODevice::ReadOnly)) {
-        error = "资产库目录不可读或目录索引过大：" + path;
+    auto length = f.read(4);
+    if (length.size() != 4) {
+        error = "资产头损坏";
         return false;
     }
-    const auto data = QJsonDocument::fromJson(file.readAll()).object();
-    if (data["schema"].toInt() != 1 || !data["entries"].isObject() || !data["folders"].isArray()) {
-        error = "资产库索引损坏或版本不支持，原文件未改动：" + path;
+    auto n = qFromLittleEndian<quint32>(length.constData());
+    if (n > 4 * 1024 * 1024 || n > f.size() - 12) {
+        error = "资产元数据长度无效";
         return false;
     }
-    static const QRegularExpression hash("^[a-f0-9]{64}$");
-    const auto items = data["entries"].toObject();
-    for (auto it = items.begin(); it != items.end(); ++it) {
-        const auto row = it.value().toObject();
-        if (row["id"].toString() != it.key() || !hash.match(row["record"].toString()).hasMatch() ||
-            !validFolder(row["folder"].toString())) {
-            error = "资产库记录无效";
+    row = QJsonDocument::fromJson(f.read(n)).object();
+    if (row["schema"] != 2 || row.value("id").toString().isEmpty() ||
+        row.value("collection").toString().isEmpty() || row.value("payloadSha256").toString().size() != 64) {
+        error = "资产元数据损坏：" + path;
+        return false;
+    }
+    if (!world)
+        return true;
+    auto bytes = f.readAll();
+    if (QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex() !=
+        row.value("payloadSha256").toString().toLatin1()) {
+        error = "资产内容校验失败：" + path;
+        return false;
+    }
+    QTemporaryFile tmp;
+    if (!tmp.open() || tmp.write(bytes) != bytes.size() || !tmp.flush()) {
+        error = "资产读取暂存失败";
+        return false;
+    }
+    auto tempPath = tmp.fileName();
+    tmp.close();
+    if (!loadProject(tempPath, *world, error))
+        return false;
+    const auto id = row.value("id").toString();
+    bool found = false;
+    for (const auto &a : world->creation.assets)
+        found |= a.id == id && row["collection"] == "assets";
+    for (const auto &a : world->creation.graphs)
+        found |= a.id == id && row["collection"] == "graphs";
+    for (const auto &a : world->creation.pcgAssets)
+        found |= a.id == id && row["collection"] == "pcgAssets";
+    for (const auto &a : world->heights.instances)
+        found |= a.id == id && row["collection"] == "terrains";
+    if (!found)
+        error = "资产头与内容中的根资产不匹配";
+    return found;
+}
+bool SharedLibrary::saveAsset(const QString &path, QJsonObject row, const World &world, QString &error) {
+    auto bytes = encodeAsset(row, world, error);
+    return !bytes.isEmpty() && writeBytes(path, bytes, error);
+}
+bool SharedLibrary::read(QString &error) {
+    error.clear();
+    if (!regular(root)) {
+        error = "资产库不能使用符号链接或联接";
+        return false;
+    }
+    QJsonObject rows;
+    QJsonArray folders, removed;
+    QFile state(QDir(root).filePath(".worldbench-library.json"));
+    const bool modern = state.exists();
+    if (modern) {
+        if (!state.open(QIODevice::ReadOnly) || state.size() > 32 * 1024 * 1024) {
+            error = "无法读取资产库状态";
             return false;
+        }
+        auto o = QJsonDocument::fromJson(state.readAll()).object();
+        if (o["schema"] != 2) {
+            error = "资产库状态版本无效";
+            return false;
+        }
+        removed = o.value("removed").toArray();
+    }
+    if (!modern) {
+        QFile legacy(QDir(root).filePath("library.json"));
+        if (legacy.exists()) {
+            if (!regular(legacy.fileName()) || legacy.size() > 32 * 1024 * 1024 ||
+                !legacy.open(QIODevice::ReadOnly)) {
+                error = "旧资产库索引不可读";
+                return false;
+            }
+            auto o = QJsonDocument::fromJson(legacy.readAll()).object();
+            if (o["schema"] != 1 || !o["entries"].isObject()) {
+                error = "旧资产库索引损坏";
+                return false;
+            }
+            rows = o.value("entries").toObject();
+            folders = o.value("folders").toArray();
+            removed = o.value("removed").toArray();
+            for (auto it = rows.begin(); it != rows.end(); ++it) {
+                auto r = it.value().toObject();
+                if (r["id"] != it.key() ||
+                    !QRegularExpression("^[a-f0-9]{64}$").match(r.value("record").toString()).hasMatch() ||
+                    !validFolder(r.value("folder").toString())) {
+                    error = "旧资产库条目无效";
+                    return false;
+                }
+                r["legacy"] = true;
+                it.value() = r;
+            }
         }
     }
-    for (const auto value : data["folders"].toArray())
-        if (!value.isString() || !validFolder(value.toString())) {
-            error = "资产库文件夹无效";
+    auto walk = [&](auto &&self, const QString &folder) -> bool {
+        const auto directory = QDir(root).filePath(folder);
+        std::error_code ec;
+        const std::filesystem::path native(directory.toStdWString());
+        // QDir silently returns an empty list when Windows denies enumeration.
+        // Never interpret an unreadable existing directory as an empty asset library.
+        if (!QFileInfo::exists(directory))
+            return true;
+        if (!QFileInfo(directory).isDir()) {
+            error = "资产库路径不是目录：" + directory;
             return false;
         }
-    catalog = data;
+        std::filesystem::directory_iterator iterator(native, ec), end;
+        if (ec) {
+            error = "无法读取资产目录：" + directory + " · " + QString::fromStdString(ec.message());
+            return false;
+        }
+        for (; iterator != end; iterator.increment(ec)) {
+            if (ec) {
+                error = "资产目录读取中断：" + directory;
+                return false;
+            }
+            QFileInfo f(QString::fromStdWString(iterator->path().wstring()));
+            if (f.fileName().startsWith('.') ||
+                (folder.isEmpty() && f.fileName() == "records" &&
+                 QFileInfo::exists(QDir(root).filePath("library.json"))) ||
+                f.fileName() == "Worldbench.dependencies")
+                continue;
+            if (f.isSymLink() || f.isJunction()) {
+                error = "资产目录含链接，请移出链接后刷新：" + f.fileName();
+                return false;
+            }
+            const auto rel = folder.isEmpty() ? f.fileName() : folder + '/' + f.fileName();
+            if (f.isDir()) {
+                if (!validFolder(rel)) {
+                    error = "文件夹名称无效：" + rel;
+                    return false;
+                }
+                if (!folders.contains(rel))
+                    folders.append(rel);
+                if (!self(self, rel))
+                    return false;
+            } else if (f.suffix().compare("wbasset", Qt::CaseInsensitive) == 0) {
+                QJsonObject r;
+                if (!readAsset(f.absoluteFilePath(), r, nullptr, error))
+                    return false;
+                r.remove("schema");
+                r.remove("payloadSha256");
+                auto id = r.value("id").toString();
+                if (rows.contains(id)) {
+                    error = "重复资产身份，请使用导入生成副本：" + rel;
+                    return false;
+                }
+                if (!validName(f.completeBaseName())) {
+                    error = "资产文件名无效：" + rel;
+                    return false;
+                }
+                r["name"] = f.completeBaseName();
+                r["folder"] = folder;
+                r["path"] = rel;
+                r["record"] = digest(f.absoluteFilePath());
+                r["previewKey"] = r.value("record");
+                rows[id] = r;
+            }
+        }
+        if (ec) {
+            error = "资产目录读取中断：" + directory;
+            return false;
+        }
+        return true;
+    };
+    if (!walk(walk, ""))
+        return false;
+    catalog = {{"schema", 2}, {"entries", rows}, {"folders", sortedFolders(folders)}, {"removed", removed}};
     return true;
 }
 bool SharedLibrary::writable(QString &error) const {
-    for (const auto &directory : {root, QDir(root).filePath("records")}) {
-        if (!QDir::isAbsolutePath(directory) || !regular(directory) || !QDir().mkpath(directory)) {
-            error = "资产库目录不可写：" + directory;
-            return false;
-        }
-        QTemporaryFile probe(QDir(directory).filePath(".write-check-XXXXXX"));
-        if (!probe.open() || probe.write("probe") != 5 || !probe.flush()) {
-            error = "资产库目录不可写：" + directory;
-            return false;
-        }
+    if (!QDir::isAbsolutePath(root) || !regular(root) || !QDir().mkpath(root)) {
+        error = "资产目录不可写：" + root;
+        return false;
+    }
+    QTemporaryFile f(QDir(root).filePath(".write-check-XXXXXX"));
+    if (!f.open() || f.write("probe") != 5 || !f.flush()) {
+        error = "资产目录不可写：" + root;
+        return false;
     }
     return true;
 }
 bool SharedLibrary::begin(QString &error) {
-    if (!QDir::isAbsolutePath(root) || !regular(root) || !QDir().mkpath(root)) {
-        error = "资产库目录不可写，请在偏好设置中选择其他位置：" + root;
+    if (!writable(error))
         return false;
-    }
-    lock = std::make_unique<QLockFile>(QDir(root).filePath("library.lock"));
+    lock = std::make_unique<QLockFile>(QDir(root).filePath(".library.lock"));
     if (!lock->tryLock(0)) {
-        error = lock->error() == QLockFile::LockFailedError
-                    ? "另一个窗口正在写入资产库，请稍后重试"
-                    : "资产库目录不可写，请在偏好设置中选择其他位置：" + root;
+        error = "另一个窗口正在写入资产库，或目录不可写";
         return false;
     }
-    if (!read(error) || !QDir().mkpath(QDir(root).filePath("records")))
+    if (!read(error))
         return false;
     previousEntries = entries();
+    previousFolders = catalog.value("folders").toArray();
+    return true;
+}
+QString SharedLibrary::assetPath(const QString &id) const {
+    auto r = entries()[id].toObject();
+    return QDir(root).filePath(r.value("legacy").toBool()
+                                   ? "records/" + r.value("record").toString() + ".wblib"
+                                   : r.value("path").toString());
+}
+bool SharedLibrary::load(const QString &id, World &world, QString &error) const {
+    auto row = entries()[id].toObject();
+    auto path = assetPath(id);
+    if (row.isEmpty() || !regular(path) || digest(path) != row.value("record").toString()) {
+        error = "资产文件已变化或缺失，请刷新：" + row.value("name").toString();
+        return false;
+    }
+    if (row.value("legacy").toBool())
+        return loadProject(path, world, error);
+    QJsonObject metadata;
+    if (!readAsset(path, metadata, &world, error))
+        return false;
+    // File names are authoritative; stable identities survive moves outside the editor.
+    for (auto &a : world.creation.assets)
+        if (a.id == id)
+            a.name = row.value("name").toString();
+    for (auto &a : world.creation.graphs)
+        if (a.id == id)
+            a.name = row.value("name").toString();
+    for (auto &a : world.creation.pcgAssets)
+        if (a.id == id)
+            a.name = row.value("name").toString();
+    for (auto &a : world.heights.instances)
+        if (a.id == id)
+            a.name = row.value("name").toString();
+    return true;
+}
+bool SharedLibrary::put(QJsonObject row, const World &payload, const QString &expected, QString &error) {
+    const auto id = row.value("id").toString();
+    if (!lock || !lock->isLocked() || entries()[id].toObject()["record"].toString() != expected) {
+        error = "资产已被其他窗口修改，请刷新后重试";
+        return false;
+    }
+    if (id.isEmpty() || !validName(row.value("name").toString()) ||
+        !validFolder(row.value("folder").toString())) {
+        error = "资产名称或文件夹无效";
+        return false;
+    }
+    auto bytes = encodeAsset(row, payload, error);
+    if (bytes.isEmpty())
+        return false;
+    if (!staging)
+        staging = std::make_unique<QTemporaryDir>(QDir(root).filePath(".staging-XXXXXX"));
+    if (!staging->isValid()) {
+        error = "无法创建资产暂存目录";
+        return false;
+    }
+    auto temp = staging->filePath(QUuid::createUuid().toString(QUuid::Id128));
+    if (!writeBytes(temp, bytes, error))
+        return false;
+    pending[id] = temp;
+    row["record"] = QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+    row["previewKey"] = row.value("record");
+    row["path"] = relativeAsset(row);
+    row.remove("legacy");
+    auto items = entries();
+    items[id] = row;
+    catalog["entries"] = items;
+    auto removed = catalog.value("removed").toArray();
+    for (int i = removed.size() - 1; i >= 0; --i)
+        if (removed[i] == id)
+            removed.removeAt(i);
+    catalog["removed"] = removed;
     return true;
 }
 bool SharedLibrary::commit(QString &error) {
@@ -131,115 +446,213 @@ bool SharedLibrary::commit(QString &error) {
         error = "资产库事务未开始";
         return false;
     }
-    if (!writeJson(QDir(root).filePath("library.json"), catalog, error))
-        return false;
-    // Only reclaim formerly referenced native records, never arbitrary files.
-    QSet<QString> retained;
-    const auto current = entries();
-    for (auto it = current.begin(); it != current.end(); ++it)
-        retained.insert(it.value().toObject()["record"].toString());
-    for (auto it = previousEntries.begin(); it != previousEntries.end(); ++it) {
-        const auto hash = it.value().toObject()["record"].toString();
-        const auto path = QDir(root).filePath("records/" + hash + ".wblib");
-        if (!retained.contains(hash) && regular(path) && digest(path) == hash)
-            QFile::remove(path);
-    }
-    lock.reset();
-    return true;
-}
-bool SharedLibrary::put(QJsonObject row, const World &payload, const QString &expected, QString &error) {
-    if (!lock || !lock->isLocked()) {
-        error = "资产库事务未开始";
+    // Validate the disk snapshot before changing any file. Files are the authority.
+    SharedLibrary fresh(root);
+    if (!fresh.read(error) || fresh.entries() != previousEntries ||
+        fresh.catalog.value("folders").toArray() != previousFolders) {
+        error = "资产库在操作期间发生变化，请刷新后重试";
         return false;
     }
     auto items = entries();
-    const auto id = row["id"].toString();
-    if (items[id].toObject()["record"].toString() != expected) {
-        error = "资产已被其他窗口修改，请刷新资产库后重试：" + row["name"].toString();
-        return false;
+    QSet<QString> paths;
+    for (auto it = items.begin(); it != items.end(); ++it) {
+        auto r = it.value().toObject();
+        auto rel = relativeAsset(r);
+        if (!validName(r.value("name").toString()) || !validFolder(r.value("folder").toString()) ||
+            paths.contains(rel.toCaseFolded())) {
+            error = "目标文件名无效或已存在：" + rel;
+            return false;
+        }
+        paths.insert(rel.toCaseFolded());
+        if (r.value("legacy").toBool()) {
+            World payload;
+            if (!load(it.key(), payload, error))
+                return false;
+            auto bytes = encodeAsset(r, payload, error);
+            if (bytes.isEmpty())
+                return false;
+            if (!staging)
+                staging = std::make_unique<QTemporaryDir>(QDir(root).filePath(".staging-XXXXXX"));
+            if (!staging->isValid()) {
+                error = "无法创建迁移暂存目录";
+                return false;
+            }
+            auto tmp = staging->filePath(QUuid::createUuid().toString(QUuid::Id128));
+            if (!writeBytes(tmp, bytes, error))
+                return false;
+            pending[it.key()] = tmp;
+            r.remove("legacy");
+            r["record"] =
+                QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+            r["previewKey"] = r.value("record");
+        }
+        r["path"] = rel;
+        it.value() = r;
     }
-    const auto temporary =
-        QDir(root).filePath("records/" + QUuid::createUuid().toString(QUuid::Id128) + ".pending");
-    if (!saveProject(temporary, payload, error))
+    const auto backup = trashRoot(root);
+    QList<QPair<QString, QString>> moved;
+    QStringList written, createdDirs;
+    auto mkdir = [&](const QString &path) {
+        if (QFileInfo::exists(path))
+            return QFileInfo(path).isDir() && regular(path);
+        if (!regular(path) || !QDir().mkpath(path))
+            return false;
+        createdDirs.prepend(path);
+        return true;
+    };
+    auto rollback = [&] {
+        for (auto p : written)
+            QFile::remove(p);
+        for (auto it = moved.crbegin(); it != moved.crend(); ++it)
+            QFile::rename(it->second, it->first);
+        for (auto p : createdDirs)
+            QDir().rmdir(p);
+    };
+    auto fail = [&](QString message) {
+        rollback();
+        error = message + "；已尝试恢复，恢复文件位于 " + backup;
         return false;
-    const auto hash = digest(temporary);
-    const auto finalPath = QDir(root).filePath("records/" + hash + ".wblib");
-    if (hash.isEmpty() || !regular(finalPath) ||
-        (QFileInfo::exists(finalPath) ? digest(finalPath) != hash : !QFile::rename(temporary, finalPath))) {
-        QFile::remove(temporary);
-        error = "资产记录写入或校验失败";
-        return false;
+    };
+    // Reject overwrites of unrelated disk files before moving originals.
+    for (auto it = items.begin(); it != items.end(); ++it) {
+        auto old = previousEntries.value(it.key()).toObject();
+        auto dest = QDir(root).filePath(it.value().toObject()["path"].toString());
+        auto oldPath =
+            old.value("legacy").toBool() ? QString{} : QDir(root).filePath(old.value("path").toString());
+        if (QFileInfo::exists(dest) && dest.compare(oldPath, Qt::CaseInsensitive) != 0) {
+            error = "目标已存在，未覆盖：" + dest;
+            return false;
+        }
     }
-    QFile::remove(temporary);
-    row["record"] = hash;
-    row["previewKey"] = hash;
-    items[id] = row;
+    for (auto it = previousEntries.begin(); it != previousEntries.end(); ++it) {
+        auto old = it.value().toObject();
+        auto next = items.value(it.key()).toObject();
+        if (old.value("legacy").toBool())
+            continue;
+        if (!next.isEmpty() && !pending.contains(it.key()) && next["path"] == old["path"])
+            continue;
+        auto from = QDir(root).filePath(old.value("path").toString()),
+             to = QDir(backup).filePath(old.value("path").toString());
+        if (!mkdir(QFileInfo(to).absolutePath()) || !QFile::rename(from, to))
+            return fail("无法移动原资产：" + from);
+        moved.append({from, to});
+    }
+    for (auto f : catalog.value("folders").toArray()) {
+        if (!validFolder(f.toString()) || !mkdir(QDir(root).filePath(f.toString())))
+            return fail("无法创建文件夹");
+    }
+    for (auto it = items.begin(); it != items.end(); ++it) {
+        auto row = it.value().toObject(), old = previousEntries.value(it.key()).toObject();
+        if (!pending.contains(it.key()) && row["path"] == old["path"] && !old.value("legacy").toBool())
+            continue;
+        auto dest = QDir(root).filePath(row.value("path").toString());
+        if (!mkdir(QFileInfo(dest).absolutePath()))
+            return fail("无法创建资产父目录");
+        if (pending.contains(it.key())) {
+            if (!QFile::copy(pending[it.key()], dest))
+                return fail("无法提交暂存资产");
+        } else {
+            auto source = QDir(backup).filePath(old.value("path").toString());
+            if (!QFile::copy(source, dest))
+                return fail("移动资产失败");
+        }
+        written.append(dest);
+    }
+    auto state = QJsonDocument(QJsonObject{{"schema", 2}, {"removed", catalog["removed"]}})
+                     .toJson(QJsonDocument::Compact);
+    if (!writeBytes(QDir(root).filePath(".worldbench-library.json"), state, error))
+        return fail(error);
+    for (auto f : previousFolders)
+        if (!catalog.value("folders").toArray().contains(f))
+            QDir().rmdir(QDir(root).filePath(f.toString()));
     catalog["entries"] = items;
-    auto removed = catalog["removed"].toArray();
-    for (int i = removed.size() - 1; i >= 0; --i)
-        if (removed[i] == id)
-            removed.removeAt(i);
-    catalog["removed"] = removed;
+    catalog["folders"] = sortedFolders(catalog.value("folders").toArray());
+    pending.clear();
+    staging.reset();
+    lock.reset();
     return true;
 }
-bool SharedLibrary::load(const QString &id, World &payload, QString &error) const {
-    const auto row = entries()[id].toObject();
-    const auto hash = row["record"].toString();
-    const auto path = QDir(root).filePath("records/" + hash + ".wblib");
-    if (hash.isEmpty() || !regular(path) || digest(path) != hash) {
-        error = "资产文件缺失或损坏：" + row["name"].toString();
+bool SharedLibrary::copyTo(SharedLibrary &to, QString &error) {
+    if (!read(error) || !to.begin(error))
         return false;
-    }
-    return loadProject(path, payload, error);
-}
-bool SharedLibrary::copyTo(SharedLibrary &destination, QString &error) {
-    // An unwriteable default install directory may not have a library yet.
-    // Changing to a user-writable location must still work in that case.
-    if (QFileInfo::exists(QDir(root).filePath("library.json"))) {
-        if (!begin(error) && !read(error))
-            return false;
-        error.clear();
-    } else if (!read(error))
-        return false;
-    const auto sourceCatalog = catalog;
-    if (!destination.begin(error))
-        return false;
-    auto merged = destination.entries();
-    const auto source = entries();
-    for (auto it = source.begin(); it != source.end(); ++it) {
-        const auto row = it.value().toObject();
-        if (merged.contains(it.key()) && merged[it.key()] != it.value()) {
-            error = "目标库有不同版本的同一资产，未切换位置：" + row["name"].toString();
-            return false;
+    auto snapshot = catalog;
+    auto rows = entries();
+    for (auto it = rows.begin(); it != rows.end(); ++it) {
+        auto existing = to.entries()[it.key()].toObject();
+        if (!existing.isEmpty()) {
+            if (existing["record"] != it.value().toObject()["record"]) {
+                error = "目标有不同版本的同一资产";
+                return false;
+            }
+            continue;
         }
-        const auto hash = row["record"].toString();
-        const auto relative = "records/" + hash + ".wblib";
-        const auto from = QDir(root).filePath(relative), to = QDir(destination.root).filePath(relative);
-        if (!regular(from) || digest(from) != hash || !regular(to) ||
-            (QFileInfo::exists(to) ? digest(to) != hash : !QFile::copy(from, to)) || digest(to) != hash) {
-            error = "复制资产或校验失败，原库保留：" + row["name"].toString();
+        World w;
+        if (!load(it.key(), w, error) || !to.put(it.value().toObject(), w, "", error))
             return false;
-        }
-        merged[it.key()] = row;
     }
-    auto folders = destination.catalog["folders"].toArray();
-    for (const auto value : catalog["folders"].toArray())
-        if (!folders.contains(value))
-            folders.append(value);
-    auto removed = destination.catalog["removed"].toArray();
-    for (const auto value : catalog["removed"].toArray())
-        if (!merged.contains(value.toString()) && !removed.contains(value))
-            removed.append(value);
-    destination.catalog["removed"] = removed;
-    destination.catalog["entries"] = merged;
-    destination.catalog["folders"] = folders;
-    // If the source is read-only we cannot hold its write lock. Validate the
-    // catalog again before publishing a copied snapshot; never modify the source.
+    auto folders = to.catalog.value("folders").toArray();
+    for (auto f : catalog.value("folders").toArray())
+        if (!folders.contains(f))
+            folders.append(f);
+    to.catalog["folders"] = folders;
     SharedLibrary current(root);
-    if (!current.read(error) || current.catalog != sourceCatalog) {
-        error = "复制期间源资产库发生变化，请重试；原库保留";
+    if (!current.read(error) || current.catalog != snapshot) {
+        error = "复制期间源资产库变化，原库保留";
         return false;
     }
-    return destination.commit(error);
+    return to.commit(error);
+}
+bool SharedLibrary::moveFolder(const QString &from, const QString &to, QString &error) {
+    if (from.isEmpty() || to.isEmpty() || !validFolder(from) || !validFolder(to) ||
+        to.startsWith(from + '/', Qt::CaseInsensitive)) {
+        error = "文件夹目标无效";
+        return false;
+    }
+    if (!begin(error))
+        return false;
+    if (!QFileInfo::exists(QDir(root).filePath(".worldbench-library.json"))) {
+        if (!commit(error) || !begin(error))
+            return false;
+    }
+    auto a = QDir(root).filePath(from), b = QDir(root).filePath(to);
+    if (!regular(a) || !regular(b) || !QFileInfo(a).isDir() || QFileInfo::exists(b) ||
+        !QFileInfo(QFileInfo(b).absolutePath()).isDir() || !QDir().rename(a, b)) {
+        error = "无法移动文件夹，目标可能已存在或文件被占用";
+        return false;
+    }
+    lock.reset();
+    return read(error);
+}
+bool SharedLibrary::trashFolder(const QString &folder, QString &error) {
+    if (folder.isEmpty() || !validFolder(folder)) {
+        error = "不能删除资产库根目录";
+        return false;
+    }
+    if (!begin(error))
+        return false;
+    if (!QFileInfo::exists(QDir(root).filePath(".worldbench-library.json"))) {
+        if (!commit(error) || !begin(error))
+            return false;
+    }
+    auto a = QDir(root).filePath(folder), b = QDir(trashRoot(root)).filePath(folder);
+    if (!regular(a) || !QFileInfo(a).isDir() || !QDir().mkpath(QFileInfo(b).absolutePath()) ||
+        !QDir().rename(a, b)) {
+        error = "无法移入回收目录";
+        return false;
+    }
+    auto removed = catalog.value("removed").toArray();
+    auto rows = entries();
+    for (auto it = rows.begin(); it != rows.end(); ++it) {
+        auto f = it.value().toObject()["folder"].toString();
+        if (f == folder || f.startsWith(folder + '/'))
+            removed.append(it.key());
+    }
+    if (!writeBytes(QDir(root).filePath(".worldbench-library.json"),
+                    QJsonDocument(QJsonObject{{"schema", 2}, {"removed", removed}}).toJson(), error)) {
+        QDir().rename(b, a);
+        return false;
+    }
+    lock.reset();
+    return read(error);
 }
 } // namespace wb

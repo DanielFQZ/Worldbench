@@ -1,15 +1,35 @@
 #include "Editor.h"
 #include <QCoreApplication>
+#include <QDateTime>
+#include <QDesktopServices>
 #include <QDir>
 #include <QEventLoop>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonDocument>
+#include <QSaveFile>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTemporaryFile>
 #include <QtConcurrent>
 #include <algorithm>
 
+namespace {
+bool sameLibraryContent(wb::World a, const wb::World &b) {
+    // Disk names may change independently of stable asset identities.
+    auto names = [](auto &left, const auto &right) {
+        for (auto &item : left)
+            for (const auto &other : right)
+                if (item.id == other.id)
+                    item.name = other.name;
+    };
+    names(a.creation.assets, b.creation.assets);
+    names(a.creation.graphs, b.creation.graphs);
+    names(a.creation.pcgAssets, b.creation.pcgAssets);
+    names(a.heights.instances, b.heights.instances);
+    return a.creation == b.creation && a.heights.instances == b.heights.instances;
+}
+} // namespace
 void Editor::initializeSharedLibrary() {
     QSettings settings;
     // Tests never share the installation's catalog, including test Editors
@@ -23,6 +43,7 @@ void Editor::initializeSharedLibrary() {
                    test ? fallback
                         : QDir(QCoreApplication::applicationDirPath()).filePath("WorldbenchLibrary"))
             .toString();
+    m_globalLibraryPath = m_sharedLibraryPath;
     wb::SharedLibrary store(m_sharedLibraryPath);
     QString error;
     if (store.read(error))
@@ -41,7 +62,7 @@ bool Editor::checkLibraryLocation() {
     return !needed;
 }
 QStringList Editor::libraryFolders() const {
-    auto result = m_world.creation.folders;
+    QStringList result;
     if (!m_inspectionOnly)
         for (const auto value : m_sharedCatalog["folders"].toArray())
             if (!result.contains(value.toString()))
@@ -69,7 +90,8 @@ bool Editor::setLibraryPath(const QUrl &directory) {
     if (!directory.isLocalFile() || commandBusy() || exportBusy())
         return false;
     const auto path = QDir::cleanPath(wb::ProjectSession::canonicalPath(directory.toLocalFile()));
-    const auto current = QDir::cleanPath(m_sharedLibraryPath);
+    const auto current = QDir::cleanPath(m_globalLibraryPath);
+    const bool wasProject = libraryScope() == "project";
     if (path.compare(current, Qt::CaseInsensitive) == 0)
         return checkLibraryLocation();
     const auto runtime = QDir::cleanPath(QCoreApplication::applicationDirPath());
@@ -89,7 +111,12 @@ bool Editor::setLibraryPath(const QUrl &directory) {
     QFutureWatcher<bool> watcher;
     QEventLoop loop;
     connect(&watcher, &QFutureWatcherBase::finished, &loop, &QEventLoop::quit);
-    watcher.setFuture(QtConcurrent::run([&] { return source.copyTo(destination, error); }));
+    watcher.setFuture(QtConcurrent::run([&] {
+        // A non-directory default can never contain a library; allow initial setup elsewhere.
+        if (QFileInfo(current).isFile())
+            return destination.begin(error) && destination.commit(error);
+        return source.copyTo(destination, error);
+    }));
     loop.exec();
     m_heightmapLoading = false;
     if (!watcher.result()) {
@@ -110,10 +137,13 @@ bool Editor::setLibraryPath(const QUrl &directory) {
         emit changed();
         return false;
     }
-    m_sharedLibraryPath = path;
+    m_globalLibraryPath = path;
+    if (!wasProject)
+        m_sharedLibraryPath = path;
     m_libraryNeedsSetup = false;
     ++m_revision;
-    m_sharedCatalog = destination.catalog;
+    if (!wasProject)
+        m_sharedCatalog = destination.catalog;
     m_libraryRevision = 0;
     m_status = "资产库已复制并切换至 " + path + "；原目录保留，可核对后手动清理";
     emit changed();
@@ -238,12 +268,23 @@ bool Editor::publishLibraryChanges(const wb::World &before, const wb::World &aft
         const auto existing = store.entries()[id].toObject();
         if (migrate && !existing.isEmpty())
             continue; // Old projects never overwrite a newer shared asset.
+        if (!migrate && !existing.isEmpty() && m_loadedLibraryVersions.value(id).isEmpty()) {
+            wb::World disk;
+            if (!store.load(id, disk, error))
+                return false;
+            if (!sameLibraryContent(libraryPayload(before, id), disk)) {
+                error = "当前工程与此资产库中的版本不同，未覆盖资产；请使用匹配的资产库或导入独立副本";
+                return false;
+            }
+        }
         auto row = libraryRow(after, id);
         if (row.isEmpty())
             continue;
         row["thumbnail"] = renderLibraryThumbnail(after, id);
-        if (!existing.isEmpty())
+        if (!existing.isEmpty()) {
             row["folder"] = existing["folder"];
+            row["name"] = existing["name"];
+        }
         const auto expected = m_loadedLibraryVersions.value(
             id, m_sharedCatalog["entries"].toObject()[id].toObject()["record"].toString());
         if (!store.put(row, libraryPayload(after, id), expected, error))
@@ -272,8 +313,28 @@ bool Editor::prepareLibraryAsset(const QString &id) {
     const auto entries = m_sharedCatalog["entries"].toObject();
     if (!entries.contains(id))
         return !libraryRow(m_world, id).isEmpty();
-    if (!libraryRow(m_world, id).isEmpty())
+    if (!libraryRow(m_world, id).isEmpty()) {
+        const auto loaded = m_loadedLibraryVersions.value(id);
+        if (!loaded.isEmpty() && loaded != entries[id].toObject()["record"].toString()) {
+            emit failure("资产在磁盘上已改变；当前工程保留已加载版本。请保存工程后重开以载入新版本。");
+            return false;
+        }
+        if (loaded.isEmpty()) {
+            wb::SharedLibrary disk(m_sharedLibraryPath);
+            QString error;
+            wb::World payload;
+            if (!disk.read(error) || !disk.load(id, payload, error)) {
+                emit failure(error);
+                return false;
+            }
+            if (!sameLibraryContent(libraryPayload(m_world, id), payload)) {
+                emit failure("工程已加载的资产与此库版本不同；请切换至项目资产，或重新导入为独立副本");
+                return false;
+            }
+            m_loadedLibraryVersions[id] = disk.entries()[id].toObject()["record"].toString();
+        }
         return true;
+    }
     wb::SharedLibrary store(m_sharedLibraryPath);
     QString error;
     wb::World payload;
@@ -329,6 +390,20 @@ bool Editor::writeLibraryMetadata(const QString &id, const QString &key, const Q
         emit failure(error);
         return false;
     }
+    if (key == "name") {
+        for (auto &a : m_world.creation.assets)
+            if (a.id == id)
+                a.name = value;
+        for (auto &a : m_world.creation.graphs)
+            if (a.id == id)
+                a.name = value;
+        for (auto &a : m_world.creation.pcgAssets)
+            if (a.id == id)
+                a.name = value;
+        for (auto &a : m_world.heights.instances)
+            if (a.id == id && a.libraryOnly)
+                a.name = value;
+    }
     m_sharedCatalog = store.catalog;
     m_libraryRevision = 0;
     ++m_revision;
@@ -342,6 +417,11 @@ bool Editor::removeLibraryAsset(const QString &id) {
     QString error;
     if (!store.begin(error)) {
         emit failure(error);
+        return false;
+    }
+    const auto reason = libraryDeleteReason(id);
+    if (!reason.isEmpty()) {
+        emit failure(reason);
         return false;
     }
     auto entries = store.entries();
@@ -364,4 +444,295 @@ bool Editor::removeLibraryAsset(const QString &id) {
     m_status = "已从共享库移除，已放置的工程实例保留";
     emit changed();
     return true;
+}
+
+QString Editor::libraryDeleteReason(const QString &id, const QString &folder) const {
+    if (folder.isEmpty() && id.isEmpty())
+        return "不能删除资产库根目录";
+    if (libraryScope() != "project")
+        return {};
+    QSet<QString> ids;
+    const auto entries = m_sharedCatalog["entries"].toObject();
+    for (auto it = entries.begin(); it != entries.end(); ++it) {
+        auto f = it.value().toObject()["folder"].toString();
+        if (it.key() == id || (!folder.isEmpty() && (f == folder || f.startsWith(folder + '/'))))
+            ids.insert(it.key());
+    }
+    for (const auto &t : m_world.heights.instances)
+        if (!t.libraryOnly && ids.contains(t.librarySourceId))
+            return "当前场景正在使用这个目录内的地形资产，请先移除相应实例";
+    for (const auto &p : m_world.creation.presets)
+        if (ids.contains(p.assetId))
+            return "当前场景正在使用此结构资产，请先移除相应实例";
+    for (const auto &v : m_world.creation.volumes) {
+        if (ids.contains(v.graphId) || ids.contains(v.sourceId))
+            return "当前场景正在使用此PCG资产，请先移除相应范围";
+        if (const auto *graph = wb::libraryGraph(m_world.creation, v.graphId))
+            for (const auto &dependency : wb::scatterReferences(*graph))
+                if (ids.contains(dependency))
+                    return "当前PCG范围正在使用此结构，请先移除相应范围或引用";
+    }
+    return {};
+}
+bool Editor::renameAssetFolder(const QString &from, const QString &to) {
+    if (commandBusy() || exportBusy())
+        return false;
+    wb::SharedLibrary store(m_sharedLibraryPath);
+    QString error;
+    if (!store.moveFolder(from, to, error)) {
+        emit failure(error);
+        return false;
+    }
+    return refreshLibrary();
+}
+bool Editor::revealLibraryPath(const QString &folder, const QString &id) {
+    if (folder != "@trash" && !wb::SharedLibrary::validFolder(folder))
+        return false;
+    auto path = QDir(m_sharedLibraryPath).filePath(folder == "@trash" ? ".trash" : folder);
+    if (folder == "@trash" && !QFileInfo::exists(path)) {
+        m_status = "此资产库尚无回收内容";
+        emit changed();
+        return true;
+    }
+    if (!id.isEmpty()) {
+        wb::SharedLibrary store(m_sharedLibraryPath);
+        store.catalog = m_sharedCatalog;
+        if (!store.entries().contains(id))
+            return false;
+        path = QFileInfo(store.assetPath(id)).absolutePath();
+    }
+    return QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+}
+void Editor::setLibraryScope(const QString &scope) {
+    if (commandBusy() || exportBusy() || (scope != "shared" && scope != "project"))
+        return;
+    const auto path = scope == "shared" ? m_globalLibraryPath : m_projectContentPath;
+    if (path.isEmpty() || path == m_sharedLibraryPath)
+        return;
+    wb::SharedLibrary store(path);
+    QString error;
+    if (!store.read(error)) {
+        emit failure(error);
+        return;
+    }
+    m_sharedLibraryPath = path;
+    m_sharedCatalog = store.catalog;
+    m_libraryRevision = 0;
+    ++m_revision;
+    // A source editor never silently changes which library its edits are saved to.
+    m_loadedLibraryVersions.clear();
+    emit changed();
+}
+bool Editor::copyLibraryAsset(const QString &id, const QString &scope) {
+    if (commandBusy() || exportBusy())
+        return false;
+    auto path = scope == "project"  ? m_projectContentPath
+                : scope == "shared" ? m_globalLibraryPath
+                                    : QString{};
+    if (path.isEmpty()) {
+        emit failure("请先新建目录项目，或将当前工程另存为目录项目");
+        return false;
+    }
+    if (path == m_sharedLibraryPath)
+        return true;
+    wb::SharedLibrary source(m_sharedLibraryPath), dest(path);
+    QString error;
+    wb::World payload;
+    if (!source.read(error) || !source.load(id, payload, error) || !dest.begin(error)) {
+        emit failure(error);
+        return false;
+    }
+    auto row = source.entries()[id].toObject();
+    auto existing = dest.entries()[id].toObject();
+    if (!existing.isEmpty()) {
+        // Each project keeps its own version. Do not overwrite it when browsing shared sources.
+        wb::World own;
+        if (!dest.load(id, own, error)) {
+            emit failure(error);
+            return false;
+        }
+        if (!sameLibraryContent(own, payload)) {
+            emit failure("项目已有不同版本的此资产，请切换到项目资产使用已有版本；未覆盖文件");
+            return false;
+        }
+        return true;
+    }
+    auto folders = dest.catalog["folders"].toArray();
+    QString f;
+    for (const auto &part : row["folder"].toString().split('/', Qt::SkipEmptyParts)) {
+        f = f.isEmpty() ? part : f + '/' + part;
+        if (!folders.contains(f))
+            folders.append(f);
+    }
+    dest.catalog["folders"] = folders;
+    if (!dest.put(row, payload, {}, error) || !dest.commit(error)) {
+        emit failure(error);
+        return false;
+    }
+    m_status = "已连同内嵌依赖复制资产，源文件保留";
+    emit changed();
+    return true;
+}
+QString Editor::defaultProjectsPath() const {
+    return QSettings()
+        .value("projects/parent", QDir(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation))
+                                      .filePath("Worldbench Projects"))
+        .toString();
+}
+QVariantList Editor::recentProjects() const {
+    auto array = QJsonDocument::fromJson(QSettings().value("projects/recent").toByteArray()).array();
+    QVariantList result;
+    for (auto value : array) {
+        auto row = value.toObject();
+        row["exists"] = QFileInfo::exists(row["path"].toString());
+        result.append(row.toVariantMap());
+    }
+    return result;
+}
+void Editor::rememberProject(const QString &path) {
+    auto values = recentProjects();
+    QJsonArray list;
+    list.append(QJsonObject{{"path", path},
+                            {"name", QFileInfo(path).completeBaseName()},
+                            {"opened", QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm")}});
+    for (auto row : values) {
+        auto object = QJsonObject::fromVariantMap(row.toMap());
+        if (object["path"].toString().compare(path, Qt::CaseInsensitive) != 0 && list.size() < 20) {
+            object.remove("exists");
+            list.append(object);
+        }
+    }
+    QSettings().setValue("projects/recent", QJsonDocument(list).toJson(QJsonDocument::Compact));
+}
+void Editor::forgetRecentProject(const QString &path) {
+    QJsonArray list;
+    for (auto row : recentProjects())
+        if (row.toMap()["path"] != path)
+            list.append(QJsonObject::fromVariantMap(row.toMap()));
+    QSettings().setValue("projects/recent", QJsonDocument(list).toJson(QJsonDocument::Compact));
+    emit changed();
+}
+bool Editor::adoptProjectLibrary(const QString &path) {
+    QFile marker(QFileInfo(path).dir().filePath(".worldbench-project.json"));
+    QString contentPath;
+    if (marker.open(QIODevice::ReadOnly)) {
+        auto meta = QJsonDocument::fromJson(marker.readAll()).object();
+        if (meta["schema"] == 1 &&
+            meta["project"].toString().compare(QFileInfo(path).fileName(), Qt::CaseInsensitive) == 0)
+            contentPath = QFileInfo(path).dir().filePath("Content");
+    }
+    const auto libraryPath = contentPath.isEmpty() ? m_globalLibraryPath : contentPath;
+    wb::SharedLibrary store(libraryPath);
+    QString error;
+    if (!store.read(error)) {
+        emit failure(error);
+        return false;
+    }
+    m_projectContentPath = contentPath;
+    m_sharedLibraryPath = libraryPath;
+    m_sharedCatalog = store.catalog;
+    m_libraryRevision = 0;
+    return true;
+}
+bool Editor::writeDirectoryProject(const QUrl &parent, const QString &name, const wb::World &world,
+                                   bool copyContent) {
+    if (!parent.isLocalFile() || !wb::SharedLibrary::validName(name) || commandBusy() || exportBusy()) {
+        emit failure("项目名称无效，或当前操作尚未完成");
+        return false;
+    }
+    const auto parentPath = wb::ProjectSession::canonicalPath(parent.toLocalFile());
+    const auto folder = QDir(parentPath).filePath(name);
+    if (QFileInfo::exists(folder)) {
+        emit failure("目标项目目录已存在，请使用其他名称");
+        return false;
+    }
+    if (!QDir().mkpath(parentPath) || !QDir().mkdir(folder)) {
+        emit failure("无法创建项目目录，请选择可写位置");
+        return false;
+    }
+    QString error;
+    const auto file = QDir(folder).filePath(name + ".wbench");
+    // This folder was created exclusively by this operation. Failures retain it for inspection.
+    auto fail = [&](const QString &message) {
+        emit failure(message + "；当前工程保持打开，新目录保留在 " + folder);
+        return false;
+    };
+    if (!QDir().mkpath(folder + "/Content") || !QDir().mkpath(folder + "/Saved"))
+        return fail("创建项目子目录失败");
+    wb::SharedLibrary content(folder + "/Content");
+    if (copyContent && !m_projectContentPath.isEmpty()) {
+        wb::SharedLibrary source(m_projectContentPath);
+        if (!source.copyTo(content, error))
+            return fail(error);
+    }
+    if (!content.begin(error))
+        return fail(error);
+    auto sources = world;
+    for (const auto &terrain : world.heights.instances) {
+        if (terrain.librarySourceId.isEmpty())
+            continue;
+        const auto sourceId = terrain.librarySourceId;
+        if (std::none_of(sources.heights.instances.begin(), sources.heights.instances.end(),
+                         [&](const auto &t) { return t.id == sourceId; })) {
+            auto source = terrain;
+            source.id = sourceId;
+            source.librarySourceId.clear();
+            source.libraryOnly = true;
+            source.edits.reset();
+            sources.heights.instances.push_back(source);
+        }
+    }
+    QStringList ids;
+    for (const auto &a : world.creation.assets)
+        ids << a.id;
+    for (const auto &a : world.creation.graphs)
+        ids << a.id;
+    for (const auto &a : world.creation.pcgAssets)
+        ids << a.id;
+    for (const auto &a : sources.heights.instances)
+        if (a.librarySourceId.isEmpty())
+            ids << a.id;
+    auto folders = content.catalog["folders"].toArray();
+    for (const auto &id : ids) {
+        if (content.entries().contains(id))
+            continue;
+        auto row = libraryRow(sources, id);
+        row["thumbnail"] = renderLibraryThumbnail(sources, id);
+        auto f = row["folder"].toString();
+        QString prefix;
+        for (auto part : f.split('/', Qt::SkipEmptyParts)) {
+            prefix = prefix.isEmpty() ? part : prefix + '/' + part;
+            if (!folders.contains(prefix))
+                folders.append(prefix);
+        }
+        if (!content.put(row, libraryPayload(sources, id), {}, error))
+            return fail(error);
+    }
+    content.catalog["folders"] = folders;
+    if (!content.commit(error))
+        return fail(error);
+    auto snapshot = world;
+    std::erase_if(snapshot.heights.instances, [](const auto &t) { return t.libraryOnly; });
+    if (!wb::saveProject(file, snapshot, error))
+        return fail(error);
+    QSaveFile marker(folder + "/.worldbench-project.json");
+    auto data = QJsonDocument(QJsonObject{{"schema", 1}, {"project", name + ".wbench"}}).toJson();
+    if (!marker.open(QIODevice::WriteOnly) || marker.write(data) != data.size() || !marker.commit())
+        return fail("写入项目入口失败");
+    QSettings().setValue("projects/parent", parentPath);
+    return open(QUrl::fromLocalFile(file));
+}
+bool Editor::createProject(const QUrl &parent, const QString &name, int width, int depth, int seed,
+                           int baseHeight, int variation, int seaLevel, bool flat) {
+    try {
+        auto w =
+            wb::World::create(wb::WorldOptions{width, seed, seaLevel, baseHeight, variation, flat, depth});
+        return writeDirectoryProject(parent, name, w, false);
+    } catch (const std::exception &e) {
+        emit failure(QString::fromUtf8(e.what()));
+        return false;
+    }
+}
+bool Editor::copyProject(const QUrl &parent, const QString &name) {
+    return writeDirectoryProject(parent, name, m_world, true);
 }
