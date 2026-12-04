@@ -341,6 +341,11 @@ bool SharedLibrary::read(QString &error) {
     };
     if (!walk(walk, ""))
         return false;
+    // A file explicitly restored from .trash is authoritative again. Keep
+    // tombstones only for absent assets so their future edits can be saved.
+    for (int i = removed.size() - 1; i >= 0; --i)
+        if (rows.contains(removed[i].toString()))
+            removed.removeAt(i);
     catalog = {{"schema", 2}, {"entries", rows}, {"folders", sortedFolders(folders)}, {"removed", removed}};
     return true;
 }
@@ -595,6 +600,12 @@ bool SharedLibrary::copyTo(SharedLibrary &to, QString &error) {
         if (!folders.contains(f))
             folders.append(f);
     to.catalog["folders"] = folders;
+    auto deleted = to.catalog.value("removed").toArray();
+    for (const auto &id : catalog.value("removed").toArray())
+        if (!to.entries().contains(id.toString()) && !deleted.contains(id))
+            deleted.append(id);
+    to.catalog["removed"] = deleted;
+
     SharedLibrary current(root);
     if (!current.read(error) || current.catalog != snapshot) {
         error = "复制期间源资产库变化，原库保留";

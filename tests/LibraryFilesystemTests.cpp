@@ -143,6 +143,36 @@ int main(int argc, char **argv) {
                       loaded.creation.assets.front().blocks == a.blocks,
                   "legacy wbasset remains readable");
         }
+        {
+            auto erase = [&] {
+                wb::SharedLibrary store(root);
+                check(store.begin(error), "delete transaction");
+                auto rows = store.entries();
+                rows.remove(a.id);
+                store.catalog["entries"] = rows;
+                store.catalog["removed"] = QJsonArray{a.id};
+                check(store.commit(error), "delete native asset into trash");
+            };
+            erase();
+            check(!QFileInfo::exists(root + "/石柱.wbasset"), "deleted native file absent");
+            write(root + "/石柱.wbasset", original);
+            wb::SharedLibrary restored(root);
+            check(restored.read(error) && !restored.catalog["removed"].toArray().contains(a.id),
+                  "manual restoration clears obsolete deletion marker");
+            auto edited = world;
+            edited.creation.assets.front().height = 3;
+            check(restored.begin(error) &&
+                      restored.put(row, edited, restored.entries()[a.id].toObject()["record"].toString(),
+                                   error) &&
+                      restored.commit(error),
+                  "restored asset remains editable and persistent");
+            check(bytes(root + "/石柱.wbasset") != original, "restored edit saved to native file");
+            erase();
+            wb::SharedLibrary source(root), destination(tmp.filePath("relocated"));
+            check(source.copyTo(destination, error) &&
+                      destination.catalog["removed"].toArray().contains(a.id),
+                  "relocation preserves deletion markers without reviving missing assets");
+        }
         check(!wb::SharedLibrary::validName("NUL") && !wb::SharedLibrary::validFolder("../outside") &&
                   !wb::SharedLibrary::validName("a:b"),
               "Windows filenames and containment");
