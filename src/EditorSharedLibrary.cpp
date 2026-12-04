@@ -243,6 +243,10 @@ bool Editor::publishLibraryChanges(const wb::World &before, const wb::World &aft
     for (const auto &t : after.heights.instances) {
         if (!t.librarySourceId.isEmpty())
             continue;
+        // Restoring a legacy directly imported scene instance must not rewrite
+        // its independently stored source asset (which can be a newer version).
+        if (!t.libraryOnly && m_sharedCatalog["entries"].toObject().contains(t.id))
+            continue;
         const auto old = std::find_if(before.heights.instances.begin(), before.heights.instances.end(),
                                       [&](const auto &a) { return a.id == t.id; });
         if (migrate || old == before.heights.instances.end() || (t.libraryOnly && *old != t))

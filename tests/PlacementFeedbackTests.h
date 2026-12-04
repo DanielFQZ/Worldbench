@@ -19,6 +19,9 @@ static void runPlacementFeedbackChecks(Editor &editor, QQuickWindow *window) {
         if(p->objectName()==name)return p;for(auto *c:p->childItems())if(auto *r=find(c,name))return r;return nullptr;};
     auto *toggle=find(window->contentItem(),"assetShelfToggle");check(toggle,"library toggle");
     QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,toggle->mapToScene({toggle->width()/2,toggle->height()/2}).toPoint());settle();
+    auto *folderCard=find(window->contentItem(),"libraryCard-folder:Terrain");
+    check(folderCard&&folderCard->isVisible(),"terrain folder visible at library root");
+    QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,folderCard->mapToScene({folderCard->width()/2,folderCard->height()/2}).toPoint());settle();
     editor.setMcpEnabled(true); StabilityBridge bridge(editor);
     bool stableLibrary=true;
     for(int repeat=0;repeat<2;++repeat){
