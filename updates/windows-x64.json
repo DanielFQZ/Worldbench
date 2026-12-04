@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v0.26.4-pre.13",
+      "tag_name": "v0.26.4-pre.14",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v0.26.4-pre.13",
-      "body": "本版修复高度图合集只能导入32项、满库后无法拖入场景的问题，并将资产库改为跨工程共享的磁盘资产库。\n\n- 默认保存在软件目录的 WorldbenchLibrary，导入时转换为自包含的 .wblib 原生素材；浏览只读取目录和缩略图，放置/编辑时按需加载。\n- 在“偏好设置 → 资源与诊断 → 共享资产库”可选择其他磁盘。迁移会复制并核验，成功后切换，原目录保留。\n- 已放置的素材保存在工程里，删除库素材或原始PNG不会破坏已保存工程。旧工程打开时补迁移缺失素材，不覆盖已有共享版本。\n- 修复库素材拖入场景时重复创建库卡片的问题；库导入和整理独立于工程撤销，场景放置继续支持撤销/重做。\n- 更新器和安装包排除资产库数据；包含库文件的异常更新载荷会在覆盖程序前拒绝。\n\n磁盘库不再受32项限制。实际工程仍有512项地形和64M像素/256MiB资源预算；默认目录无写权限时请设置可写位置，无需以管理员运行编辑器。各资产编辑器改版和建筑工具本轮未展开。\n\n本轮验收项见仓库唯一 TESTING.md（UR01–UR07），自动验证结果见 DEVELOPMENT.md §12.7；用户验收尚未开始。\n",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v0.26.4-pre.14",
+      "body": "修复平滑、整平后精确网格在远处持续驻留的问题，并完善资产库位置初始化。\n\n- 普通地表编辑回到远景网格，纯材质差异不再永久保留整块精确网格；整平/平滑抬高地表不再生成自然空气夹层。精确半径与工作预算未扩大。\n- 移除体积挖除/填充工具、快捷键和MCP笔刷选项；保留旧工程体素数据及通用方块接口。\n- 启动实际检查资产库写权限；不可写时直接引导选择可写专用目录。迁移复制并核验，保存新位置，原库保留；支持读取受保护的旧库并迁移。\n\n旧工程已经保存的空气体素无法可靠区分是用户洞穴还是旧笔刷生成，因此不自动删除；测试新笔划请使用干净地形。受保护Program Files里的程序更新仍需要Windows授权，资产库导入不请求UAC。\n\n测试步骤见唯一TESTING.md（US01–US05），验证证据见DEVELOPMENT.md §12.8。用户验收尚未开始。\n",
       "assets": [
         {
-          "name": "Worldbench-0.26.4-pre.13-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v0.26.4-pre.13/Worldbench-0.26.4-pre.13-setup.exe",
-          "size": 41485384,
-          "digest": "sha256:748dc086b915e0f54c952980be2b54050a42bf7938645764a34786d3e19716ed"
+          "name": "Worldbench-0.26.4-pre.14-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v0.26.4-pre.14/Worldbench-0.26.4-pre.14-setup.exe",
+          "size": 41489888,
+          "digest": "sha256:f0529d96fc28fc3db68e9564d26b9e83064151fa270114236bbff04a032272d1"
         },
         {
-          "name": "Worldbench-0.26.4-pre.13-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v0.26.4-pre.13/Worldbench-0.26.4-pre.13-win-x64.zip",
-          "size": 52721005,
-          "digest": "sha256:5b3afba4cf81fb6c4255bda16d0c7a2fcea4bb038223d2e0f063bcc77a941b88"
+          "name": "Worldbench-0.26.4-pre.14-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v0.26.4-pre.14/Worldbench-0.26.4-pre.14-win-x64.zip",
+          "size": 52723349,
+          "digest": "sha256:9e012f94df5882821e59cc8100f6420ae90dfcc82a5b1cca543f8ae883dafa78"
         }
       ]
     }
