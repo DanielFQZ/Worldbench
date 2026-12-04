@@ -91,8 +91,11 @@ QJsonArray toolList() {
         "radius "
         "1..16, strength 1..4. material_id is a read_region palette index (default stone). reverse flips the "
         "tool. Flatten preserves cavities and caps the surface; fill_holes optionally fills air to "
-        "fill_depth below it.",
+        "fill_depth below it. target_id selects a terrain instance or terrain-foundation; omitted uses "
+        "world_info.active_terrain_target. Brush radius is in target-local blocks; edits follow transforms. "
+        "Legacy sculpt-layer IDs remain valid explicit targets.",
         {{"position", position},
+         {"target_id", str},
          {"tool", QJsonObject{{"type", "integer"}, {"minimum", 0}, {"maximum", 5}}},
          {"radius", QJsonObject{{"type", "integer"}, {"minimum", 1}, {"maximum", 16}}},
          {"strength", QJsonObject{{"type", "integer"}, {"minimum", 1}, {"maximum", 4}}},
@@ -106,6 +109,11 @@ QJsonArray toolList() {
          {"flatten_mode", QJsonObject{{"type", "integer"}, {"minimum", 0}, {"maximum", 2}}},
          {"expected_revision", revision}},
         {"position", "tool", "radius", "strength", "expected_revision"}, false);
+    add("terrain_target",
+        "Select a scene terrain instance, terrain-foundation, or a legacy sculpt layer as the brush/region target. "
+        "Optional solo isolates it for viewport inspection only; save and export always retain the complete project. "
+        "Inspect world_info.active_terrain_target. One stroke keeps its captured target.",
+        {{"id", str}, {"solo", boolean}, {"expected_revision", revision}}, {"id", "expected_revision"}, false);
     add("terrain_instance",
         "Atomically adjust an existing heightmap instance. Inspect world_info.terrain_instances first. "
         "changes may contain x,y,z,rotationX/Y/Z (-180..180),scaleX/Y/Z (1..1600 "
@@ -173,9 +181,17 @@ QJsonArray toolList() {
          {"reset", boolean}},
         {}, false);
     add("screenshot",
-        "Capture the editor window as PNG for visual feedback. Wait until world_info.mesh_busy=false. No "
+        "Capture the editor window as PNG for visual feedback. Wait until world_info.mesh_busy=false and "
+        "world_info.rendering.upload_pending=false; upload_failed must also be false. No "
         "files are written.",
         {}, {}, true);
+    add("render_full_map",
+        "Render a frozen full scene from the current camera using native block/model geometry, independent of viewport LOD. "
+        "action=start requires expected_revision and a new absolute local PNG path (existing files are refused). "
+        "width/height=64..4096, samples=1 or 4. Returns asynchronous job_id; poll status or cancel with that ID. "
+        "Lighting/water are an offline approximation, not Minecraft shader-pack output. Solo preview is ignored.",
+        {{"action",str},{"job_id",str},{"path",str},{"width",integer},{"height",integer},{"samples",integer},
+         {"expected_revision",revision}}, {"action"}, false);
     return tools;
 }
 } // namespace

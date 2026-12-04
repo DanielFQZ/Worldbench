@@ -42,6 +42,12 @@ Rectangle {
             VoxelViewport {id:viewport;objectName:"voxelViewport";anchors.fill:parent;editor:root.controller;focus:true}
             CreationBoundsOverlay {anchors.fill:parent;viewport:viewport}
             GizmoOverlay {anchors.fill:parent;viewport:viewport}
+            Button {
+                objectName:"retryTerrainUpload";visible:viewport.uploadFailed
+                anchors.top:parent.top;anchors.horizontalCenter:parent.horizontalCenter;anchors.topMargin:10
+                text:"画面更新失败，已保留上一画面 · 重试上传"
+                onClicked:viewport.retryTerrainUpload()
+            }
             Rectangle {
                 id:diagnostics;objectName:"viewportDiagnostics";visible:false
                 anchors.bottom:parent.bottom;anchors.left:parent.left;anchors.right:parent.right

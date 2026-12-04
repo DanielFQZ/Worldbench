@@ -11,6 +11,10 @@ SpinBox {
  signal scrubStarted()
  signal scrubFinished(bool cancelled)
  property bool scrubbing:false
+ Shortcut {
+  sequence:"Escape";context:Qt.WindowShortcut;enabled:control.scrubbing
+  onActivated:mouse.finish(true)
+ }
  function commitDrag(v){var n=Math.max(from,Math.min(to,Math.round(v)));if(n!==value){var oldStep=stepSize;stepSize=Math.abs(n-value);if(n>value)increase();else decrease();stepSize=oldStep;valueModified()}}
  editable:true
  textFromValue:function(value,locale){return String(value)}

@@ -228,6 +228,7 @@ ApplicationWindow {
         }
         WorkbenchMenu {
             title: "视图"
+            Action { text: "全图高精度渲染…"; enabled: win.inScene && !editor.commandBusy && !editor.fullRender.busy; onTriggered: fullRenderDialog.open() }
             Action { text: "场景大纲 / 详细信息"; onTriggered: { win.activate(""); worldDock.open(); win.restoreSceneDock=true } }
             Action { text: "跳转至坐标…"; onTriggered: jumpDialog.open() }
             Action { text: "矩形选区"; onTriggered: editor.tool=6 }
@@ -460,6 +461,8 @@ ApplicationWindow {
         height: 27; color: Theme.window
         RowLayout {
             anchors.fill: parent; anchors.leftMargin: 16; anchors.rightMargin: 14; spacing: 12
+            Label { visible: editor.fullRender.busy; text: "全图渲染 " + editor.fullRender.progress + "%"; color: Theme.accent }
+            WorkbenchButton { visible: editor.fullRender.busy; text: "取消渲染"; implicitHeight: 28; onClicked: editor.cancelFullRender() }
             Rectangle { width: 6; height: 6; radius: 3; color: editor.meshBusy ? "#e4b763" : Theme.accent }
             Label { text: editor.creationBusy ? "正在更新创作对象" : editor.regionBusy ? editor.regionStatus : editor.status; color: Theme.secondary; font.pixelSize: 11; Layout.fillWidth: true; elide: Text.ElideMiddle }
             ProgressBar {objectName:"creationProgressBar";visible:editor.creationBusy;from:0;to:100;value:editor.creationProgress;Layout.preferredWidth:140}
@@ -480,6 +483,23 @@ ApplicationWindow {
         nameFilters: ["Worldbench 工程 (*.wbench)"]; defaultSuffix: "wbench"
         onAccepted: { editor.rememberDialogFolder("saveProject",selectedFile); if (editor.save(selectedFile)) win.finishAction() }
         onRejected: { editor.rememberDialogFolder("saveProject",currentFolder,true); win.pendingAction = "" }
+    }
+    Dialog {
+        id: fullRenderDialog; objectName: "fullRenderDialog"; title: "全图高精度渲染"; modal: true
+        anchors.centerIn: parent; width: 480; standardButtons: Dialog.Ok | Dialog.Cancel
+        contentItem: ColumnLayout {
+            spacing: 12
+            Label { text: "从当前相机输出完整场景 PNG，不受实时精确范围限制。"; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+            ComboBox { id: fullRenderSize; Layout.fillWidth: true; model: ["1280 × 720", "1920 × 1080", "2560 × 1440", "3840 × 2160"] }
+            WorkbenchCheckBox { id: fullRenderAA; text: "4 次采样抗锯齿（耗时更长）"; checked: true }
+            Label { text: "采用原生方块和资源模型，包含视野外阴影与反射。光照和水面为离线预览，与实时视口或游戏光影效果可能不同。\n独显不会隐藏渲染中的其他实例。运行中可继续编辑，图片使用开始时的工程快照。请使用新文件名，已有图片不会被覆盖。"; color: Theme.secondary; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+        }
+        onAccepted: Qt.callLater(function() { fullRenderFile.open() })
+    }
+    FileDialog {
+        id: fullRenderFile; title: "保存高精度 PNG（请使用新文件名）"; fileMode: FileDialog.SaveFile
+        nameFilters: ["PNG 图片 (*.png)"]; defaultSuffix: "png"
+        onAccepted: editor.renderFullMap(selectedFile, [1280,1920,2560,3840][fullRenderSize.currentIndex], [720,1080,1440,2160][fullRenderSize.currentIndex], fullRenderAA.checked ? 4 : 1)
     }
     FileDialog { id: openDialog; title: "打开 Worldbench 工程"; fileMode: FileDialog.OpenFile; nameFilters: ["Worldbench 工程 (*.wbench)"]; onAccepted: { editor.rememberDialogFolder("openProject",selectedFile); editor.open(selectedFile) } onRejected: editor.rememberDialogFolder("openProject",currentFolder,true) }
     MessageDialog {
@@ -521,5 +541,8 @@ ApplicationWindow {
         function onResourceLoadFinished(success) { if(success) resourceCloseTimer.restart(); else win.autoCloseResources=false }
         function onFailure(message) { errorBox.text = message; errorBox.open() }
         function onExported(path) { errorBox.text = "导出完成：\n" + path + "\n\n请在 Minecraft Java 1.20.1 中测试。"; errorBox.open() }
+        function onFullRenderChanged() {
+            if (editor.fullRender.state === "completed") { errorBox.text = "全图高精度 PNG 已保存：\n" + editor.fullRender.path; errorBox.open() }
+        }
     }
 }

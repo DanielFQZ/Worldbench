@@ -32,11 +32,12 @@ ColumnLayout {
   WorkbenchButton {text:"上移";enabled:panel.instance.canUp||false;Layout.fillWidth:true;onClicked:editor.moveTerrain(1)}
   WorkbenchButton {text:"下移";enabled:panel.instance.canDown||false;Layout.fillWidth:true;onClicked:editor.moveTerrain(-1)}
  }
+ WorkbenchCheckBox {visible:!panel.instance.libraryOnly;text:"独显此绘制目标";checked:editor.terrainSolo;Layout.leftMargin:12;onToggled:editor.terrainSolo=checked}
  WorkbenchButton {visible:!panel.instance.libraryOnly;text:"定位到实例中心";Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;onClicked:editor.focusTerrain()}
  WorkbenchButton {text:"导入 / 替换蒙版 PNG…";Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;onClicked:{maskDialog.currentFolder=editor.dialogFolder("terrainMask");maskDialog.open()}}
  Label{text:panel.instance.mask?"蒙版："+panel.instance.mask:"未设置蒙版";Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;wrapMode:Text.WrapAnywhere;color:Theme.secondary}
  WorkbenchButton {text:"移除蒙版";enabled:!!panel.instance.mask;Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;onClicked:editor.clearTerrainMask()}
  WorkbenchButton {objectName:"removeTerrainButton";text:panel.instance.libraryOnly?"移除库资产":"移除实例";Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;onClicked:editor.removeTerrain()}
- Label{text:"雕刻层记录相对高度；实例关闭后重新组合。旋转仍生成地表顶面，不产生悬空体。独立方块保持世界坐标。源图为8/16位灰度PNG；侵蚀与噪波后续加入。";Layout.fillWidth:true;Layout.margins:12;wrapMode:Text.WordWrap;color:Theme.secondary}
+ Label{text:"选中此场景实例后，笔刷修改保存在实例本地并随变换移动；源 PNG 和库资产不改变。笔刷半径按实例局部格计。被其他地形覆盖时，可独显绘制目标检查。旧全局修改仍保留为兼容层。";Layout.fillWidth:true;Layout.margins:12;wrapMode:Text.WordWrap;color:Theme.secondary}
  FileDialog{id:maskDialog;title:"选择灰度蒙版（白色影响、黑色保留）";fileMode:FileDialog.OpenFile;nameFilters:["灰度 PNG (*.png)"];onAccepted:{editor.rememberDialogFolder("terrainMask",selectedFile);editor.importHeightmap(selectedFile,true)}onRejected:editor.rememberDialogFolder("terrainMask",currentFolder,true)}
 }

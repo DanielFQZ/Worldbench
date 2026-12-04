@@ -77,7 +77,7 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             configuration = json.loads((profile / "mcp.json").read_text(encoding="utf-8"))["mcpServers"]["worldbench"]
             bridge = Bridge(configuration)
             tools = bridge.request("tools/list", {})["result"]["tools"]
-            check(len(tools) == 16, "all 16 MCP tools discoverable")
+            check(len(tools) == 18, "all 18 MCP tools discoverable")
             environment_description = next(t["description"] for t in tools if t["name"] == "environment")
             check("DDS and KTX2 are not supported" in environment_description, "sky format description matches implementation")
             def ready(mesh=False):
@@ -133,6 +133,28 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             capture = bridge.call("screenshot")
             png = base64.b64decode(capture["data"], validate=True)
             check(png.startswith(b"\x89PNG\r\n\x1a\n") and len(png) > 1000, "real executable viewport screenshot")
+            render_path = base / "full-map.png"
+            render_revision = ready()["revision"]
+            render_job = mutate("render_full_map", {"action": "start", "path": str(render_path), "width": 256, "height": 192, "samples": 4})
+            deadline = time.monotonic() + 60
+            while render_job["busy"]:
+                if time.monotonic() > deadline: raise TimeoutError("full-map render")
+                time.sleep(.1)
+                render_job = bridge.call("render_full_map", {"action": "status", "job_id": render_job["job_id"]})
+            full_png = render_path.read_bytes()
+            check(render_job["state"] == "completed" and full_png.startswith(b"\x89PNG\r\n\x1a\n"), "real executable full-map PNG")
+            check(ready()["revision"] == render_revision, "render snapshot does not edit world")
+            mutate("render_full_map", {"action": "start", "path": str(render_path)}, error=True)
+            check(render_path.read_bytes() == full_png, "existing full-map image is protected")
+            cancelled_path = base / "cancelled-full-map.png"
+            render_job = mutate("render_full_map", {"action": "start", "path": str(cancelled_path), "width": 4096, "height": 4096})
+            bridge.call("render_full_map", {"action": "cancel", "job_id": render_job["job_id"]})
+            deadline = time.monotonic() + 15
+            while render_job["busy"]:
+                if time.monotonic() > deadline: raise TimeoutError("full-map cancellation")
+                time.sleep(.05)
+                render_job = bridge.call("render_full_map", {"action": "status", "job_id": render_job["job_id"]})
+            check(render_job["state"] == "cancelled" and not cancelled_path.exists(), "real executable cancels without partial output")
             bridge.stop()
             check(application.poll() is None, "disconnect does not terminate executable")
             bridge = Bridge(configuration)
@@ -145,6 +167,7 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
                 args.output.parent.mkdir(parents=True, exist_ok=True)
                 args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
                 args.output.with_suffix(".png").write_bytes(png)
+                args.output.with_suffix(".full-map.png").write_bytes(full_png)
             print(json.dumps(report, ensure_ascii=False))
         except Exception:
             log.flush()

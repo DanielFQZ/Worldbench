@@ -4,6 +4,8 @@
 #include "core/RegionEdit.h"
 #include "core/World.h"
 #include "core/ProjectSession.h"
+#include "core/FullMapRender.h"
+#include <QTemporaryDir>
 #include <QCache>
 #include <QFutureWatcher>
 #include <QJsonObject>
@@ -30,6 +32,7 @@ class Editor : public QObject {
     Q_PROPERTY(bool meshBusy READ meshBusy NOTIFY placementChanged)
     Q_PROPERTY(QString terrainUpdateStatus READ terrainUpdateStatus NOTIFY placementChanged)
     Q_PROPERTY(bool exportBusy READ exportBusy NOTIFY changed)
+    Q_PROPERTY(QVariantMap fullRender READ fullRender NOTIFY fullRenderChanged)
     Q_PROPERTY(int exportProgress READ exportProgress NOTIFY changed)
     Q_PROPERTY(QString projectName READ projectName NOTIFY changed)
     Q_PROPERTY(QString projectPath READ projectPath NOTIFY changed)
@@ -68,6 +71,7 @@ class Editor : public QObject {
     Q_PROPERTY(QString mcpConfiguration READ mcpConfiguration NOTIFY changed)
     Q_PROPERTY(QString mcpActivity READ mcpActivity NOTIFY changed)
     Q_PROPERTY(QString selectedNode READ selectedNode WRITE setSelectedNode NOTIFY changed)
+    Q_PROPERTY(bool terrainSolo READ terrainSolo WRITE setTerrainSolo NOTIFY changed)
     Q_PROPERTY(QObject *cameraController READ cameraController NOTIFY changed)
     Q_PROPERTY(int exactRadiusChunks READ exactRadiusChunks WRITE setExactRadiusChunks NOTIFY changed)
     Q_PROPERTY(bool exactPreviewEnabled READ exactPreviewEnabled NOTIFY changed)
@@ -284,6 +288,10 @@ class Editor : public QObject {
     QString status() const { return m_status; }
     QString sceneStats() const;
     const wb::World &world() const { return m_world; }
+    const wb::World &pickWorld() const { return m_soloWorld ? *m_soloWorld : m_world; }
+    bool terrainSolo() const { return m_terrainSolo; }
+    void setTerrainSolo(bool enabled);
+    void refreshTerrainSolo();
     std::shared_ptr<const wb::MeshScene> scene() const { return m_scene; }
     void beginStroke();
     void stamp(const wb::Hit &hit, bool reverse);
@@ -297,6 +305,9 @@ class Editor : public QObject {
     Q_INVOKABLE bool open(const QUrl &url);
     Q_INVOKABLE void exportWorld(const QUrl &parent, const QString &name, bool selectedArea = false);
     Q_INVOKABLE void cancelExport();
+    QVariantMap fullRender() const;
+    Q_INVOKABLE bool renderFullMap(const QUrl &path, int width = 1280, int height = 720, int samples = 4);
+    Q_INVOKABLE void cancelFullRender();
   signals:
     void changed();
     void placementChanged();
@@ -313,9 +324,23 @@ class Editor : public QObject {
     void resourceLoadFinished(bool success);
     void resourceSetupRequested();
     void regionProgressChanged();
+    void fullRenderChanged();
+    void strokeFinishing();
 
   private:
+    void initializeFullRender();
+    bool startFullRender(const QUrl &path, int width, int height, int samples, QString &error);
+    struct FullRenderControl {
+        std::atomic_bool cancel{false};
+        std::atomic_int progress{0};
+        std::unique_ptr<QTemporaryDir> temporary;
+    };
+    std::shared_ptr<FullRenderControl> m_fullRenderControl;
+    QFutureWatcher<wb::FullMapRenderResult> m_fullRenderWatcher;
+    QTimer m_fullRenderTimer;
+    QVariantMap m_fullRenderInfo{{"state", "idle"}, {"busy", false}, {"progress", 0}};
     bool m_shortcutRecording = false;
+    bool m_finishingStroke = false;
     bool startHeightRegion(const QRect &area, int offset, QString &error);
     QJsonObject regionJobInfo() const;
     void dirtyAll();
@@ -357,7 +382,7 @@ class Editor : public QObject {
     std::shared_ptr<CreationControl> m_creationControl;
     bool m_creationBusy = false, m_creationCancellable = false;
     bool prepareCreation(wb::World &candidate, QString &error, bool cancellable = true,
-                         bool reuseMaterials = false, bool reuseScatter = false);
+                         bool reuseMaterials = false, bool reuseScatter = false, QRect terrainDirty = {});
     static wb::TerrainInstance importedTerrain(const wb::World &world, const QString &fileName,
                                                std::shared_ptr<const wb::HeightmapData> image);
     bool commitCreation(wb::CreationState next, const QString &label,
@@ -374,7 +399,9 @@ class Editor : public QObject {
     wb::BrushOptions m_brushOptions;
     wb::World m_world;
     std::shared_ptr<const wb::MeshScene> m_scene;
-    std::unique_ptr<wb::Stroke> m_stroke;
+    std::unique_ptr<wb::TerrainStroke> m_stroke;
+    bool m_terrainSolo = false;
+    std::shared_ptr<const wb::World> m_soloWorld;
     struct Entry {
         wb::Command command;
         uint64_t before, after;
@@ -435,7 +462,7 @@ class Editor : public QObject {
     bool m_heightmapLoading = false;
     std::unique_ptr<McpServer> m_mcp;
     uint64_t m_revision = 1, m_resourceRevision = 0, m_savedResourceRevision = 0;
-    QString m_selectedNode = "terrain-base-1";
+    QString m_selectedNode = "terrain-foundation";
     QPointer<QObject> m_cameraController;
     bool m_restoringAssets = false;
     bool m_rememberDefault = false;

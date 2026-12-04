@@ -21,7 +21,7 @@ void Editor::setSelectedNode(const QString &id) {
     for (auto value : sceneNodes())
         if (value.toMap()["id"].toString() == id)
             creationNode = true;
-    if (!id.isEmpty() && !creationNode && !id.startsWith("environment") &&
+    if (!id.isEmpty() && id != "terrain-foundation" && !creationNode && !id.startsWith("environment") &&
         m_world.heights.layerIndex(id) < 0 &&
         std::none_of(m_world.heights.instances.begin(), m_world.heights.instances.end(),
                      [&](const auto &i) { return i.id == id; }))
@@ -32,11 +32,36 @@ void Editor::setSelectedNode(const QString &id) {
     endStroke();
     endEnvironmentEdit();
     m_selectedNode = id;
+    const int targetIndex = selectedTerrainIndex();
+    if (id == "terrain-foundation" || m_world.heights.layerIndex(id) >= 0 ||
+        (targetIndex >= 0 && !m_world.heights.instances[targetIndex].libraryOnly)) {
+        if (m_world.heights.activeTarget != id) { m_world.heights.activeTarget = id; ++m_revision; }
+        if (m_terrainSolo) { refreshTerrainSolo(); ++m_epoch; dirtyAll(); }
+    }
     if (m_world.heights.layerIndex(id) >= 0 && m_world.heights.activeLayer != id) {
         m_world.heights.activeLayer = id;
         ++m_revision; // A pending implicit-layer MCP sculpt must not silently change its target.
     }
     emit changed();
+}
+void Editor::setTerrainSolo(bool enabled) {
+    if (enabled == m_terrainSolo || assetBusy()) return;
+    endStroke(); endTerrainEdit();
+    m_terrainSolo = enabled;
+    refreshTerrainSolo();
+    ++m_epoch;
+    if (m_meshCancel) m_meshCancel->store(true);
+    dirtyAll();
+    emit changed();
+}
+void Editor::refreshTerrainSolo() {
+    if (!m_terrainSolo) { m_soloWorld.reset(); return; }
+    auto solo = std::make_shared<wb::World>(m_world);
+    solo->heights.soloTarget = m_world.heights.activeTarget;
+    solo->generated.reset(); solo->creation = {};
+    solo->overrides.clear(); solo->terrainOverrideKeys.clear();
+    solo->refreshTerrainCells();
+    m_soloWorld = std::move(solo);
 }
 QVariantMap Editor::terrainDetails() const {
     const int index = selectedTerrainIndex();
@@ -72,6 +97,8 @@ QVariantMap Editor::terrainDetails() const {
             {"blendSmoothness", i.blendSmoothness},
             {"blendEdge", i.blendEdge},
             {"enabled", i.enabled},
+            {"editedColumns", i.edits ? int(i.edits->heights.size()) : 0},
+            {"editedCells", i.edits ? int(i.edits->cells.size()) : 0},
             {"canUp", !i.libraryOnly && std::any_of(m_world.heights.instances.begin() + index + 1,
                 m_world.heights.instances.end(), [](const auto &t) { return !t.libraryOnly; })},
             {"canDown", !i.libraryOnly && std::any_of(m_world.heights.instances.begin(),
@@ -116,7 +143,8 @@ void Editor::commitTerrain(std::vector<wb::TerrainInstance> next, const QString 
         command.creationBefore = std::make_shared<const wb::CreationState>(m_world.creation);
         command.creationAfter = std::make_shared<const wb::CreationState>(std::move(creationNames));
     }
-    m_world.apply(command, true);
+    try { m_world.apply(command, true); }
+    catch (const std::exception &e) { emit failure(QString::fromUtf8(e.what())); return; }
     ++m_revision;
     if (!dirtyCommand(command))
         return;
@@ -293,6 +321,9 @@ void Editor::setTerrainOptions(const QVariantMap &values) {
     }
     const auto bounds = m_world.heights.instances[index].bounds();
     m_world.heights.instances.swap(next);
+    try { m_world.refreshTerrainCells(); }
+    catch (const std::exception &e) { m_world.heights.instances.swap(next); emit failure(QString::fromUtf8(e.what())); return; }
+    refreshTerrainSolo();
     ++m_revision;
     if (m_world.heights.instances[index].libraryOnly) {
         emit changed();
@@ -388,7 +419,8 @@ void Editor::commitLayers(std::vector<wb::SculptLayer> next, const QString &labe
     c.layersAfter = std::make_shared<const std::vector<wb::SculptLayer>>(std::move(next));
     if (*c.layersBefore == *c.layersAfter)
         return;
-    m_world.apply(c, true);
+    try { m_world.apply(c, true); }
+    catch (const std::exception &e) { emit failure(QString::fromUtf8(e.what())); return; }
     ++m_revision;
     if (!dirtyCommand(c))
         return;

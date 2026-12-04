@@ -74,6 +74,7 @@ Editor::Editor(QObject *parent)
     QSettings settings;
     m_exactRadiusChunks = std::clamp(settings.value("performance/exactRadiusChunks", 4).toInt(), 1, 12);
     initializeTerrainImporter();
+    initializeFullRender();
     m_regionTimer.setInterval(50);
     connect(&m_regionTimer, &QTimer::timeout, this, &Editor::regionProgressChanged);
     connect(&m_regionWatcher, &QFutureWatcherBase::finished, this, [this] {
@@ -103,7 +104,11 @@ Editor::Editor(QObject *parent)
         }
         const int count = result.changed;
         if (count) {
-            m_world.apply(result.command, true);
+            try { m_world.apply(result.command, true); }
+            catch (const std::exception &e) {
+                m_regionState = "failed"; m_regionError = QString::fromUtf8(e.what());
+                emit failure(m_regionError); emit changed(); return;
+            }
             ++m_revision;
             if (!dirtyCommand(result.command)) {
                 m_regionState = "failed";
@@ -206,6 +211,7 @@ Editor::Editor(QObject *parent)
         m_world.resourcePaths = result.library->sources;
         m_world.resourceVersion = result.library->version;
         m_world.models = result.models;
+        refreshTerrainSolo();
         restoreBrushProfile();
         if (m_rememberDefault) {
             QSettings().setValue("resources/defaultSources", m_world.resourcePaths);
@@ -475,6 +481,8 @@ bool Editor::eventFilter(QObject *object, QEvent *event) {
     return QObject::eventFilter(object, event);
 }
 Editor::~Editor() {
+    cancelFullRender();
+    m_fullRenderWatcher.waitForFinished();
     if (m_shortcutRecording) qApp->removeEventFilter(this);
     if (m_meshCancel)
         m_meshCancel->store(true);
@@ -503,7 +511,7 @@ bool Editor::startHeightRegion(const QRect &area, int offset, QString &error) {
         error = "当前操作尚未结束";
         return false;
     }
-    if (!wb::validateHeightRegion(m_world.heights, area, offset, error))
+    if (!wb::validateTerrainHeightRegion(m_world.heights, area, offset, error))
         return false;
     auto snapshot = m_world.heights;
     m_regionLoading = true;
@@ -518,7 +526,7 @@ bool Editor::startHeightRegion(const QRect &area, int offset, QString &error) {
     m_regionTimer.start();
     m_regionWatcher.setFuture(
         QtConcurrent::run([snapshot = std::move(snapshot), area, offset, control = m_regionControl]() {
-            return wb::prepareHeightRegion(snapshot, area, offset, [control](int done, int total) {
+            return wb::prepareTerrainHeightRegion(snapshot, area, offset, [control](int done, int total) {
                 control->total = total;
                 control->done = done;
                 return !control->cancelled.load();
@@ -597,7 +605,8 @@ QString Editor::sceneStats() const {
 }
 void Editor::beginStroke() {
     if (!m_stroke && !assetBusy()) {
-        m_stroke = std::make_unique<wb::Stroke>(m_world);
+        try { m_stroke = std::make_unique<wb::TerrainStroke>(m_world, m_world.heights.activeTarget); }
+        catch (const std::exception &e) { emit failure(QString::fromUtf8(e.what())); return; }
         m_strokeChanged = false;
     }
 }
@@ -607,17 +616,22 @@ void Editor::stamp(const wb::Hit &hit, bool reverse) {
     // Height brushes edit authoritative columns at any distance. Residency
     // follows camera navigation, never the brush: keep the far surface stable.
     beginStroke();
+    if (!m_stroke) return;
     auto options = m_brushOptions;
+    options.isolatedTarget = m_terrainSolo;
     options.selectionEnabled = m_selectionOnly && m_selection.isValid();
     options.selectionMinX = m_selection.left();
     options.selectionMaxX = m_selection.right();
     options.selectionMinZ = m_selection.top();
     options.selectionMaxZ = m_selection.bottom();
-    if (!m_stroke->stamp(hit, m_tool, m_radius, m_strength, wb::Block(m_material), reverse, options))
-        return;
+    try {
+        if (!m_stroke->stamp(hit, m_tool, m_radius, m_strength, wb::Block(m_material), reverse, options)) return;
+    } catch (const std::exception &e) { endStroke(); emit failure(QString::fromUtf8(e.what())); return; }
+    refreshTerrainSolo();
     m_strokeChanged = true;
     m_farDirty = true;
     m_farRegions.emplace_back(hit.x - m_radius - 2, hit.z - m_radius - 2, m_radius * 2 + 5, m_radius * 2 + 5);
+    if (m_stroke->changedArea().isValid()) invalidateTerrainBounds(m_stroke->changedArea());
     ++m_revision;
     const int n = m_world.chunksX();
     for (int z = wb::floorDiv(hit.z - m_radius - 2 - m_world.originZ, 16);
@@ -631,12 +645,15 @@ void Editor::stamp(const wb::Hit &hit, bool reverse) {
     emit changed();
 }
 void Editor::endStroke() {
-    if (!m_stroke)
+    if (!m_stroke || m_finishingStroke)
         return;
+    m_finishingStroke = true;
+    emit strokeFinishing();
     auto c = m_stroke->finish("雕刻笔划");
     m_stroke.reset();
+    m_finishingStroke = false;
     m_strokeChanged = false;
-    if ((!c.cells.empty() || !c.heights.empty()) &&
+    if ((!c.cells.empty() || !c.heights.empty() || c.editsAfter) &&
         (!m_world.creation.volumes.empty() || !m_world.creation.presets.empty() ||
          !m_world.creation.roadEdges.empty()) &&
         !dirtyCommand(c))
@@ -644,7 +661,7 @@ void Editor::endStroke() {
     pushCommand(std::move(c));
 }
 void Editor::pushCommand(wb::Command c, bool notify) {
-    if (!c.cells.empty() || !c.heights.empty() || c.terrainAfter || c.layersAfter || c.themeAfter ||
+    if (!c.cells.empty() || !c.heights.empty() || c.editsAfter || c.terrainAfter || c.layersAfter || c.themeAfter ||
         c.environmentAfter || c.deltaAfter || c.creationAfter) {
         m_history.erase(m_history.begin() + m_cursor, m_history.end());
         const auto next = m_nextState++;
@@ -665,6 +682,8 @@ void Editor::pushCommand(wb::Command c, bool notify) {
                     if (image)
                         images.insert(image.get());
             for (const auto &e : m_history) {
+                for (const auto &edits : {e.command.editsBefore, e.command.editsAfter})
+                    if (edits) b += edits->heights.uniqueBytes(layerMaps) + edits->cells.size() * 48;
                 for (const auto &state : {e.command.creationBefore, e.command.creationAfter})
                     if (state) {
                         b += state->graphs.size() * 1024 + state->volumes.size() * 256 +
@@ -761,7 +780,9 @@ void Editor::resetHistory() {
     m_regionError.clear();
     m_regionChanged = m_regionClipped = 0;
     m_regionRevision = m_regionResultRevision = 0;
-    m_selectedNode = m_world.heights.activeLayer;
+    m_selectedNode = m_world.heights.activeTarget;
+    m_terrainSolo = false;
+    m_soloWorld.reset();
     m_terrainStart.reset();
     m_environmentStart.reset();
     m_stroke.reset();
@@ -788,6 +809,7 @@ bool Editor::createWorld(int width, int seed, int baseHeight, int variation, int
         emit failure(QString::fromUtf8(e.what()));
         return false;
     }
+    cancelFullRender();
     endStroke();
     m_world = std::move(next);
     m_previewX = m_world.originX + m_world.width / 2;
@@ -865,6 +887,7 @@ bool Editor::save(const QUrl &url) {
 bool Editor::open(const QUrl &url) {
     if (exportBusy() || assetBusy())
         return false;
+    cancelFullRender();
     endCreationParameterEdit();
     endCreationTransform();
     endEnvironmentEdit();
@@ -957,42 +980,50 @@ void Editor::invalidateTerrainBounds(QRectF bounds) {
     }
 }
 bool Editor::dirtyCommand(const wb::Command &command, bool forward) {
+    refreshTerrainSolo();
     const bool terrainMetadataOnly = !command.terrainAfter || (command.terrainBefore &&
         wb::sameSceneTerrain(*command.terrainBefore, *command.terrainAfter));
     if ((command.creationAfter || command.terrainAfter) && terrainMetadataOnly &&
         (!command.creationAfter || (command.creationBefore &&
          creationMetadataOnly(*command.creationBefore, *command.creationAfter))) &&
         command.cells.empty() && command.heights.empty() && !command.layersAfter &&
-        !command.deltaAfter && !command.environmentAfter && !command.themeAfter)
+        !command.deltaAfter && !command.editsAfter && !command.environmentAfter && !command.themeAfter)
         return true;
-    if (command.creationAfter || (!m_world.creation.volumes.empty() || !m_world.creation.presets.empty() ||
+    if (command.creationAfter || ((!m_world.creation.volumes.empty() || !m_world.creation.presets.empty() ||
                                   !m_world.creation.roadEdges.empty()) &&
-                                     !command.environmentAfter) {
+                                     wb::creationAffectedByTerrain(m_world, command))) {
         QString error;
         auto candidate = m_world;
-        m_world.apply(command, !forward);
+        auto before = m_world;
+        before.apply(command, !forward);
         const auto committedRevision = m_revision;
-        --m_revision;
         const bool isolated = command.creationBefore && !command.terrainAfter &&
-                              independentTransform(m_world, m_world.creation, candidate.creation);
+                              independentTransform(before, before.creation, candidate.creation);
         const bool reuseScatter = isolated || (command.creationBefore && !command.terrainAfter &&
-                              independentTransform(m_world, m_world.creation, candidate.creation, false));
+                              independentTransform(before, before.creation, candidate.creation, false));
         const auto previousGenerated = m_world.generated;
+        // Keep the edited terrain visible while derived PCG/roads run in the
+        // worker. prepareCreation blocks conflicting commands, not rendering or
+        // camera input. Restore the prior world only if generation actually fails.
         if (!(isolated ? candidate.rebuildCreation(error, {}, true, true)
-                       : prepareCreation(candidate, error, false, false, reuseScatter))) {
+                       : prepareCreation(candidate, error, false, false, reuseScatter,
+                            !command.creationAfter && !command.themeAfter && !command.terrainAfter && !command.layersAfter
+                                ? command.heightArea : QRect{}))) {
+            m_world = std::move(before);
+            --m_revision;
             dirtyAll();
             emit failure(error + "；本次修改已回滚");
             return false;
         }
         m_world = std::move(candidate);
         m_revision = committedRevision;
-        if (reuseScatter)
+        if (reuseScatter || (!command.creationAfter && !command.themeAfter))
             dirtyCreation(previousGenerated);
         else
             dirtyAll();
-        return true;
+        if (command.creationAfter || command.themeAfter) return true;
     }
-    if (command.deltaAfter) {
+    if (command.deltaAfter || command.editsAfter) {
         // Avoid scanning a million deltas on the UI thread at commit/undo.
         // Only resident exact chunks and intersecting far tiles are invalidated.
         const auto area = command.heightArea.adjusted(-1, -1, 1, 1);
@@ -1023,9 +1054,9 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward) {
         return true;
     }
     if (command.terrainAfter || command.layersAfter) {
-        if (selectedTerrainIndex() < 0 && m_world.heights.layerIndex(m_selectedNode) < 0 &&
+        if (m_selectedNode != "terrain-foundation" && selectedTerrainIndex() < 0 && m_world.heights.layerIndex(m_selectedNode) < 0 &&
             !m_selectedNode.startsWith("environment"))
-            m_selectedNode = "terrain-base-1";
+            m_selectedNode = m_world.heights.activeTarget = "terrain-foundation";
         if (command.terrainBefore && command.terrainAfter) {
             // Index changes also matter because replace/min/max composition is ordered.
             const auto &a = *command.terrainBefore, &b = *command.terrainAfter;
@@ -1186,11 +1217,11 @@ bool refreshPlacementScene(wb::MeshScene &scene, const wb::World &w, const std::
         bool exact = scene.exactArea.contains(cx * 16, cz * 16);
         const int slotId = exact ? id : -id - 1;
         auto it = std::find(scene.chunkIds.begin(), scene.chunkIds.end(), slotId);
-        const bool required = exact;
+        const bool required = exact || scene.editedChunkIds.contains(id);
         if (!required && it == scene.chunkIds.end())
             continue;
         const auto mesh =
-            required ? wb::buildChunkMesh(w, cx, cz, serial, !exact, false, true) : wb::MeshPtr{};
+            required ? wb::buildChunkMesh(w, cx, cz, serial, false, false, true) : wb::MeshPtr{};
         if (it != scene.chunkIds.end()) {
             const size_t index = it - scene.chunkIds.begin();
             replace(scene.chunks[index], mesh, false);
@@ -1423,7 +1454,7 @@ void Editor::startMesh() {
     auto regions = std::move(m_farRegions);
     m_farRegions.clear();
     m_farDirty = m_farAllDirty = false;
-    auto snapshot = m_world;
+    auto snapshot = pickWorld();
     if (m_creationStart)
         snapshot.creation = *m_creationStart;
     auto old = m_scene;
@@ -1446,9 +1477,10 @@ void Editor::startMesh() {
     m_surfaceProgressTimer.start();
     const auto completed = m_surfaceCompleted;
     const auto sourceRevision = m_revision;
+    const auto sourceEpoch = m_epoch;
     const auto cancel = m_meshCancel;
     auto *surfaceWorkers = &m_surfaceWorkers;
-    m_meshWatcher.setFuture(QtConcurrent::run([snapshot = std::move(snapshot), old, serial, sourceRevision,
+    m_meshWatcher.setFuture(QtConcurrent::run([snapshot = std::move(snapshot), old, serial, sourceRevision, sourceEpoch,
                                                allFar, wanted, dirty = std::move(dirty),
                                                regions = std::move(regions), cancel, completed, patchSize,
                                                interactive, inspection, surfaceWorkers]() {
@@ -1457,10 +1489,15 @@ void Editor::startMesh() {
         auto next = std::make_shared<wb::MeshScene>();
         next->revision = serial;
         next->sourceRevision = sourceRevision;
+        next->epoch = sourceEpoch;
         next->provisional = interactive;
         next->assets = snapshot.assets;
         next->generated = snapshot.generated;
         next->creation = snapshot.creation;
+        next->editedCells = snapshot.overrides;
+        next->instanceCells = snapshot.layerCells;
+        next->editedChunkIds = old->editedCells == snapshot.overrides && old->instanceCells == snapshot.layerCells
+                                  ? old->editedChunkIds : wb::editedTerrainChunks(snapshot);
         next->worldArea = QRect(snapshot.originX, snapshot.originZ, snapshot.width, snapshot.depth);
         next->seaSurface = float(snapshot.seaLevel + 1);
         try {
@@ -1523,6 +1560,35 @@ void Editor::startMesh() {
                     }
             }
             next->updatedChunks = int(exactJobs.size());
+            std::vector<QRect> editAreas;
+            if (!inspection)
+                for (int id : next->editedChunkIds) {
+                    if (wanted.contains(id)) continue;
+                    const int cacheId = -id - 1;
+                    auto found = exactCache.find(cacheId);
+                    const QRect area(snapshot.originX + id % snapshot.chunksX() * 16,
+                                     snapshot.originZ + id / snapshot.chunksX() * 16, 16, 16);
+                    const bool changed = allFar || dirty.contains(id) ||
+                        std::any_of(regions.begin(), regions.end(), [&](const auto &r) {
+                            return area.adjusted(-1, -1, 1, 1).intersects(r);
+                        });
+                    const bool reuse = !changed && found != exactCache.end();
+                    auto mesh = reuse
+                                    ? found->second
+                                    : wb::buildChunkMesh(snapshot, snapshot.originX / 16 + id % snapshot.chunksX(),
+                                                         snapshot.originZ / 16 + id / snapshot.chunksX(), serial,
+                                                         false, false, true);
+                    next->chunkIds.push_back(cacheId);
+                    next->chunks.push_back(mesh);
+                    next->updatedChunks += !reuse;
+                    editAreas.push_back(area);
+                }
+            auto tileEditAreas = [&](const QRect &tile) {
+                std::vector<QRect> result;
+                for (const auto &area : editAreas)
+                    if (tile.adjusted(0, 0, 1, 1).intersects(area)) result.push_back(area);
+                return result;
+            };
             if (inspection) {
                 for (auto &mesh : next->chunks) {
                     next->vertices += mesh->opaque.size() + mesh->transparent.size();
@@ -1533,13 +1599,14 @@ void Editor::startMesh() {
                 return next;
             }
             if (old->generated == snapshot.generated && old->assets == snapshot.assets &&
-                (interactive || (!allFar && old->sourceRevision == sourceRevision))) {
+                old->editedCells == snapshot.overrides && old->instanceCells == snapshot.layerCells && !allFar) {
                 next->objects = old->objects;
                 next->clusters = old->clusters;
                 next->editedBounds = old->editedBounds;
             } else {
                 next->objects = wb::buildCreationMeshes(snapshot, serial, &next->clusters, old.get());
-                for (auto [key, block] : snapshot.overrides) {
+                for (const auto *store : {&snapshot.overrides, &snapshot.layerCells})
+                  for (auto [key, block] : *store) {
                     if (snapshot.isAir(block))
                         continue;
                     int x, y, z;
@@ -1572,6 +1639,7 @@ void Editor::startMesh() {
                     return tile.area.adjusted(-2, -2, 3, 3).intersects(r);
                 });
                 if (found != cache.end() && !changed && found->second->surfaceCutout == cutout &&
+                    found->second->editCutouts == tileEditAreas(tile.area) &&
                     (interactive || !found->second->provisional)) {
                     tile.mesh = found->second;
                     ++(*completed);
@@ -1614,10 +1682,11 @@ void Editor::startMesh() {
                     const QRect cutout = tile.area.adjusted(0, 0, 1, 1).intersects(next->exactArea)
                                              ? next->exactArea
                                              : QRect{};
-                    auto mesh = interactive ? wb::buildInteractiveSurfaceMesh(snapshot, tile, inputs, serial,
+                    const auto edits = tileEditAreas(tile.area);
+                    auto mesh = interactive && edits.empty() ? wb::buildInteractiveSurfaceMesh(snapshot, tile, inputs, serial,
                                                                               cancel.get(), previewStride)
                                             : wb::buildSurfaceMesh(snapshot, tile, inputs, serial, 1.f,
-                                                                   cancel.get(), cutout);
+                                                                   cancel.get(), cutout, edits);
                     if (mesh) {
                         if (bytes.fetch_add(cost(*mesh)) + cost(*mesh) > limit) {
                             overBudget = true;

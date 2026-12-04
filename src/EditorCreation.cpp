@@ -1007,6 +1007,7 @@ bool Editor::placeAssetInstance(const QString &id, int x, int y, int z) {
         if (t.id == id) {
             if (t.librarySourceId.isEmpty()) t.librarySourceId = t.id;
             t.libraryOnly = false;
+            t.edits.reset(); // A library placement starts from the immutable source, never a scene copy's brush history.
             t.id = fresh("heightmap");
             t.x = x - (t.width - 1) / 2;
             t.z = z - (t.depth - 1) / 2;
@@ -1015,6 +1016,7 @@ bool Editor::placeAssetInstance(const QString &id, int x, int y, int z) {
             commitTerrain(std::move(instances), "放置地貌副本");
             if (m_world.heights.instances.back().id != t.id)
                 return false;
+            m_world.heights.activeTarget = t.id; // Placement and its default target are one revision.
             setSelectedNode(t.id);
             return true;
         }
@@ -1240,7 +1242,7 @@ void Editor::endCreationTransform(bool cancel) {
 // The snapshot is computed on a worker. A guarded event loop keeps the native
 // synchronous GUI/MCP command contract while allowing progress and cancellation.
 // All mutating entry points see assetBusy; revision is checked again at publish.
-bool Editor::prepareCreation(wb::World &candidate, QString &error, bool cancellable, bool reuseMaterials, bool reuseScatter) {
+bool Editor::prepareCreation(wb::World &candidate, QString &error, bool cancellable, bool reuseMaterials, bool reuseScatter, QRect terrainDirty) {
     if (candidate.creation.volumes.empty() && candidate.creation.presets.empty() &&
         candidate.creation.roadEdges.empty())
         return candidate.rebuildCreation(error);
@@ -1256,7 +1258,7 @@ bool Editor::prepareCreation(wb::World &candidate, QString &error, bool cancella
     timer.setInterval(80);
     connect(&timer, &QTimer::timeout, this, &Editor::changed);
     connect(&watcher, &QFutureWatcherBase::finished, &loop, &QEventLoop::quit);
-    watcher.setFuture(QtConcurrent::run([&candidate, &error, control, reuseMaterials, reuseScatter] {
+    watcher.setFuture(QtConcurrent::run([&candidate, &error, control, reuseMaterials, reuseScatter, terrainDirty] {
         if (reuseScatter && !wb::validateCreation(candidate.creation, error)) return false;
         return candidate.rebuildCreation(
             error,
@@ -1264,7 +1266,7 @@ bool Editor::prepareCreation(wb::World &candidate, QString &error, bool cancella
                 control->progress = percent;
                 return !control->cancelled.load();
             },
-            reuseMaterials, reuseScatter);
+            reuseMaterials, reuseScatter, terrainDirty);
     }));
     timer.start();
     loop.exec();

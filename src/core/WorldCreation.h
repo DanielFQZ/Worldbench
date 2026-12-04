@@ -239,6 +239,9 @@ struct GeneratedCreation {
         uint32_t surface, under;
     };
     std::shared_ptr<const std::vector<MaterialRun>> materialRuns;
+    using ScatterSamples = std::unordered_map<int, PcgSample>;
+    QHash<QString, std::shared_ptr<const ScatterSamples>> scatterSamples;
+    uint64_t evaluatedSurfaceColumns = 0, sampledScatterColumns = 0;
     std::vector<Object> objects;
     // Ownership is derived only. Export still uses the complete cells map.
     VoxelPages<size_t> objectCells;
@@ -257,7 +260,7 @@ using CreationProgress = std::function<bool(int, const QString &)>;
 std::shared_ptr<const GeneratedCreation> generateCreation(World &world, QString &error,
                                                           const CreationProgress &progress = {},
                                                           bool reuseMaterials = false,
-                                                          bool reuseScatter = false);
+                                                          bool reuseScatter = false, QRect terrainDirty = {});
 bool canReuseScatter(const World &, const AssetPreset &, const AssetPreset &);
 bool importStructure(const QString &path, StructureAsset &asset, QString &error);
 bool parseCreationBlock(const QString &text, struct BlockState &state, QString &error);

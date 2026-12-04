@@ -178,7 +178,8 @@ void cutExactArea(ChunkMesh &mesh, const World &w, const QRect &area) {
 // overrides. Merge identical row runs instead of emitting two triangles per
 // submerged column. The exact region owns its own water faces at every height.
 bool appendSeaSurface(ChunkMesh &mesh, const World &w, const FarTile &tile, const SurfaceGrid &grid,
-                      const QVector4D &color, const QRect &exactArea, const std::atomic_bool *cancelled) {
+                      const QVector4D &color, const QRect &exactArea, const std::atomic_bool *cancelled,
+                      const std::vector<QRect> &editCutouts = {}) {
     const auto r = tile.area;
     const int width = r.width() + (r.x() + r.width() == w.originX + w.width - 1);
     const int depth = r.height() + (r.y() + r.height() == w.originZ + w.depth - 1);
@@ -217,7 +218,8 @@ bool appendSeaSurface(ChunkMesh &mesh, const World &w, const FarTile &tile, cons
         std::map<Run, QRect> current;
         auto wet = [&](int x) {
             const int wx = r.x() + x, wz = r.y() + z;
-            if (exactArea.contains(wx, wz))
+            if (exactArea.contains(wx, wz) || std::any_of(editCutouts.begin(), editCutouts.end(),
+                                                         [&](const auto &r) { return r.contains(wx, wz); }))
                 return false;
             const int h = int(grid.heights[size_t(z) * side + x]) - 1;
             const auto above = w.blockAtHeight(wx, w.seaLevel + 1, wz, h);
@@ -445,6 +447,9 @@ void clipHoles(ChunkMesh &mesh, const World &w, const QRect &area, const QRect &
 } // namespace
 MeshPtr refreshPlacementSurface(const World &w, const FarTile &tile, const SurfaceMaterials &materials,
                                 const std::set<int> &columns, uint64_t revision) {
+    if (!tile.mesh->editCutouts.empty())
+        return buildSurfaceMesh(w, tile, materials, revision, 1.f, nullptr,
+                                tile.mesh->surfaceCutout, tile.mesh->editCutouts);
     auto mesh = std::make_shared<ChunkMesh>(*tile.mesh);
     mesh->revision = revision;
     const auto r = tile.area;
@@ -498,7 +503,8 @@ MeshPtr refreshPlacementSurface(const World &w, const FarTile &tile, const Surfa
     return mesh;
 }
 MeshPtr buildSurfaceMesh(const World &w, const FarTile &tile, const SurfaceMaterials &in, uint64_t revision,
-                         float tolerance, const std::atomic_bool *cancelled, const QRect &exactArea) {
+                         float tolerance, const std::atomic_bool *cancelled, const QRect &exactArea,
+                         const std::vector<QRect> &editCutouts) {
     const auto r = tile.area;
     const int n = tile.step, side = n + 1;
     SurfaceGrid grid{n, std::vector<float>(size_t(side) * side)};
@@ -655,8 +661,13 @@ MeshPtr buildSurfaceMesh(const World &w, const FarTile &tile, const SurfaceMater
             mesh->opaqueIndices.insert(mesh->opaqueIndices.end(), {a, a + 1, a + 2, a, a + 2, a + 3});
         }
     cutExactArea(*mesh, w, exactArea);
+    const auto referenceVertices = mesh->referenceVertices;
+    for (const auto &area : editCutouts) cutExactArea(*mesh, w, area);
+    mesh->surfaceCutout = exactArea;
+    mesh->editCutouts = editCutouts;
     clipHoles(*mesh, w, tile.area, exactArea);
-    if (!appendSeaSurface(*mesh, w, tile, grid, in.colors.at(Water), exactArea, cancelled))
+    mesh->referenceVertices = std::min(referenceVertices, mesh->opaque.size());
+    if (!appendSeaSurface(*mesh, w, tile, grid, in.colors.at(Water), exactArea, cancelled, editCutouts))
         return {};
     mesh->lower = {float(r.x()), float(World::MaxY), float(r.y())};
     mesh->upper = {float(r.x() + r.width() + 1), float(World::MinY), float(r.y() + r.height() + 1)};

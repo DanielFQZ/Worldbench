@@ -11,12 +11,13 @@ ColumnLayout {
  function refresh(){catalog=editor.blockCatalog(search.text)}
  Component.onCompleted:refresh()
  Connections{target:editor;function onCatalogChanged(){panel.refresh()}}
- Label{text:"雕刻层："+editor.layerDetails.activeName;Layout.fillWidth:true;Layout.margins:12;color:Theme.accent}
+ Label{text:"绘制目标："+editor.layerDetails.activeName;Layout.fillWidth:true;Layout.margins:12;color:Theme.accent}
+ WorkbenchCheckBox {objectName:"terrainSoloBrush";text:"独显绘制目标（不改变保存/导出）";checked:editor.terrainSolo;Layout.leftMargin:12;onToggled:editor.terrainSolo=checked}
  Label{text:"笔刷设置";font.pixelSize:14;font.bold:true;Layout.leftMargin:12;Layout.topMargin:2}
  Label{text:editor.tool<0?"选择模式 · 左键不修改地形":["抬升 / 降低","整平地表","体积挖除","体积填充","材质涂绘","平滑地形","矩形选区"][editor.tool];color:Theme.muted;Layout.leftMargin:12}
  RowLayout{
   Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
-  Label{text:"半径";color:Theme.secondary}
+  Label{text:"局部半径";color:Theme.secondary}
   WorkbenchSlider {Layout.fillWidth:true;from:1;to:16;stepSize:1;value:editor.radius;onMoved:editor.radius=value}
   Label{text:editor.radius;Layout.preferredWidth:22}
  }

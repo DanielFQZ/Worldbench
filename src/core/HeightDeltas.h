@@ -22,6 +22,8 @@ class HeightDeltas {
     const Groups &groups() const { return m_groups; }
     size_t size() const { return m_size; }
     bool empty() const { return m_size == 0; }
+    int minimum() const { return empty() ? 0 : m_minimum; }
+    int maximum() const { return empty() ? 0 : m_maximum; }
     size_t pageCount() const { return m_pages; }
     int get(int index) const;
     void set(int index, int value);
@@ -50,5 +52,6 @@ class HeightDeltas {
   private:
     Groups m_groups;
     size_t m_size = 0, m_pages = 0;
+    int m_minimum = 0, m_maximum = 0; // Conservative bounds, maintained without scanning untouched pages.
 };
 } // namespace wb

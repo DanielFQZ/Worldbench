@@ -65,6 +65,9 @@ World World::create(int n, int randomSeed) {
         throw std::invalid_argument("P0 world creation requires size 32..256, aligned to 32");
     World w;
     w.width = w.depth = n;
+    w.overrides = VoxelPages<Block>(n, n);
+    w.terrainOverrideKeys = VoxelPages<uint8_t>(n, n);
+    w.layerCells = VoxelPages<Block>(n, n);
     w.originX = w.originZ = -n / 2;
     w.seed = randomSeed;
     w.heights.configure(WorldOptions{n, randomSeed}, w.originX, w.originZ);
@@ -95,6 +98,9 @@ World World::create(const WorldOptions &o) {
     World w;
     w.width = o.width;
     w.depth = depth;
+    w.overrides = VoxelPages<Block>(w.width, w.depth);
+    w.terrainOverrideKeys = VoxelPages<uint8_t>(w.width, w.depth);
+    w.layerCells = VoxelPages<Block>(w.width, w.depth);
     w.originX = -(w.width / 32) * 16;
     w.originZ = -(w.depth / 32) * 16;
     w.seed = o.seed;
@@ -113,7 +119,7 @@ bool World::isAir(Block b) const {
 std::set<int> affectedChunks(const World &w, const Command &command) {
     std::set<int> chunks;
     const int n = w.chunksX();
-    if (command.deltaAfter && command.heightArea.isValid()) {
+    if ((command.deltaAfter || command.editsAfter) && command.heightArea.isValid()) {
         const auto area = command.heightArea.adjusted(-1, -1, 1, 1)
                               .intersected(QRect(w.originX, w.originZ, w.width, w.depth));
         for (int z = (area.top() - w.originZ) / 16; z <= (area.bottom() - w.originZ) / 16; ++z)
@@ -157,8 +163,8 @@ int World::height(int x, int z) const {
     return heights[c];
 }
 bool World::rebuildCreation(QString &error, const CreationProgress &progress, bool reuseMaterials,
-                            bool reuseScatter) {
-    auto next = generateCreation(*this, error, progress, reuseMaterials, reuseScatter);
+                            bool reuseScatter, QRect terrainDirty) {
+    auto next = generateCreation(*this, error, progress, reuseMaterials, reuseScatter, terrainDirty);
     if (!next)
         return false;
     generated = std::move(next);
@@ -182,6 +188,7 @@ Block World::baseBlock(int x, int y, int z) const {
         if (const auto *cell = generated->cells.get(key(x, y, z)))
             return *cell;
     }
+    if (const auto *cell = layerCells.get(key(x, y, z))) return *cell;
     const int h = height(x, z);
     return naturalBlock(x, y, z, h);
 }
@@ -200,7 +207,9 @@ Block World::block(int x, int y, int z) const {
         if (const auto *cell = generated->cells.get(k))
             return *cell;
     }
-    return edit != overrides.end() ? edit->second : naturalBlock(x, y, z, height(x, z));
+    if (edit != overrides.end()) return edit->second;
+    if (const auto *cell = layerCells.get(k)) return *cell;
+    return naturalBlock(x, y, z, height(x, z));
 }
 Block World::blockAtHeight(int x, int y, int z, int h) const {
     return blockAtHeight(x, y, z, h, generated.get());
@@ -218,7 +227,9 @@ Block World::blockAtHeight(int x, int y, int z, int h, const GeneratedCreation *
         if (const auto *cell = layer->cells.get(k))
             return *cell;
     }
-    return edit == overrides.end() ? naturalBlock(x, y, z, h) : edit->second;
+    if (edit != overrides.end()) return edit->second;
+    if (const auto *cell = layerCells.get(k)) return *cell;
+    return naturalBlock(x, y, z, h);
 }
 Block World::terrainBlock(int x, int y, int z, int h) const {
     if (!contains(x, y, z))
@@ -226,7 +237,9 @@ Block World::terrainBlock(int x, int y, int z, int h) const {
     if (y == MinY)
         return Bedrock;
     auto edit = overrides.find(key(x, y, z));
-    return edit == overrides.end() ? naturalBlock(x, y, z, h) : edit->second;
+    if (edit != overrides.end()) return edit->second;
+    if (const auto *cell = layerCells.get(key(x, y, z))) return *cell;
+    return naturalBlock(x, y, z, h);
 }
 Block World::naturalBlock(int x, int y, int z, int h) const {
     if (y > h)
@@ -358,6 +371,12 @@ Hit World::raycast(QVector3D o, QVector3D d, float maxDistance, bool terrainOnly
     return {};
 }
 void World::apply(const Command &cmd, bool forward) {
+    const bool changesTerrain = cmd.editsAfter || cmd.terrainAfter || cmd.layersAfter || cmd.deltaAfter || !cmd.heights.empty();
+    const auto previousHeights = heights;
+    const auto previousCreation = cmd.creationAfter ? std::make_shared<CreationState>(creation) : nullptr;
+    try {
+    if (cmd.editsAfter)
+        setTerrainEdits(cmd.terrainEditTarget, forward ? cmd.editsAfter : cmd.editsBefore);
     if (cmd.deltaBefore && cmd.deltaAfter) {
         const int index = heights.layerIndex(cmd.heightLayer);
         if (index >= 0)
@@ -374,6 +393,10 @@ void World::apply(const Command &cmd, bool forward) {
         if (heights.layerIndex(heights.activeLayer) < 0)
             heights.activeLayer = heights.layers.front().id;
     }
+    if (heights.activeTarget != "terrain-foundation" && heights.layerIndex(heights.activeTarget) < 0 &&
+        std::none_of(heights.instances.begin(), heights.instances.end(), [&](const auto &i) {
+            return !i.libraryOnly && i.id == heights.activeTarget;
+        })) heights.activeTarget = "terrain-foundation";
     if (cmd.creationBefore && cmd.creationAfter)
         creation = *(forward ? cmd.creationAfter : cmd.creationBefore);
     for (auto c : cmd.heights)
@@ -390,11 +413,30 @@ void World::apply(const Command &cmd, bool forward) {
         else
             terrainOverrideKeys.erase(c.key);
     }
+    if (changesTerrain) {
+        QRect dirty = cmd.heightArea;
+        if (!cmd.terrainAfter && !cmd.layersAfter)
+            for (const auto &h : cmd.heights) {
+                const QRect point(originX + h.index % width, originZ + h.index / width, 1, 1);
+                dirty = dirty.isEmpty() ? point : dirty.united(point);
+            }
+        refreshTerrainCells(cmd.terrainAfter || cmd.layersAfter ? QRect{} : dirty);
+    }
+    } catch (...) {
+        heights = previousHeights;
+        if (previousCreation) creation = *previousCreation;
+        for (const auto &c : cmd.cells) {
+            const int v = forward ? c.before : c.after;
+            if (v < 0) overrides.erase(c.key); else overrides[c.key] = Block(v);
+            if (forward ? c.terrainBefore : c.terrainAfter) terrainOverrideKeys.insert(c.key); else terrainOverrideKeys.erase(c.key);
+        }
+        throw;
+    }
 }
-void Stroke::changeCell(int x, int y, int z, Block b) {
+void Stroke::changeCell(int x, int y, int z, Block b, int h) {
     if (!world.contains(x, y, z) || y == World::MinY)
         return;
-    const int h = world.heights[world.column(x, z)];
+    if (h == -9999) h = world.heights[world.column(x, z)];
     if (world.terrainBlock(x, y, z, h) == b)
         return;
     const auto k = world.key(x, y, z);
@@ -431,7 +473,14 @@ void Stroke::reshapeSurface(int x, int z, int target, const BrushOptions &o) {
     std::array<Block, World::MaxY - World::MinY> original;
     std::array<bool, World::MaxY - World::MinY> pinned;
     int upper = std::max(oldHeight, target);
-    for (int y = World::MinY; y < World::MaxY; ++y) {
+    if (const auto found = m_columnUpper.find(world.column(x, z)); found != m_columnUpper.end())
+        upper = std::max(upper, found->second);
+    // Below both soil bands, natural material remains stone and existing edits
+    // remain pinned. Only an explicit fill-holes request can touch deeper air.
+    int lower = std::min(oldHeight, target) - (world.theme.enabled ? 31 : 3);
+    if (o.fillHoles) lower = std::min(lower, target - std::clamp(o.fillDepth, 1, 383));
+    lower = std::max(World::MinY + 1, lower);
+    for (int y = lower; y <= upper; ++y) {
         const auto b = world.terrainBlock(x, y, z, oldHeight);
         original[y - World::MinY] = b;
         pinned[y - World::MinY] = world.overrides.contains(world.key(x, y, z));
@@ -444,9 +493,10 @@ void Stroke::reshapeSurface(int x, int z, int target, const BrushOptions &o) {
     if (world.theme.enabled && !pinned[oldHeight - World::MinY])
         cap = world.theme.block(x, target, z, target, world.seaLevel);
     changeHeight(world.column(x, z), target);
-    for (int y = World::MinY + 1; y <= upper; ++y) {
+    const int currentHeight = world.heights[world.column(x, z)];
+    for (int y = lower; y <= upper; ++y) {
         if (y == target)
-            changeCell(x, y, z, cap);
+            changeCell(x, y, z, cap, currentHeight);
         else if (y < target) {
             const auto b = original[y - World::MinY];
             // Generated solid soil follows the new theme; explicit material and air stay pinned.
@@ -454,9 +504,10 @@ void Stroke::reshapeSurface(int x, int z, int target, const BrushOptions &o) {
                 continue;
             changeCell(x, y, z,
                        o.fillHoles && target - y <= std::clamp(o.fillDepth, 1, 383) && world.isAir(b) ? Stone
-                                                                                                      : b);
+                                                                                                      : b, currentHeight);
         } else
-            changeCell(x, y, z, world.isAir(original[y - World::MinY]) ? original[y - World::MinY] : Air);
+            changeCell(x, y, z, world.isAir(original[y - World::MinY]) ? original[y - World::MinY] : Air,
+                       currentHeight);
     }
 }
 bool Stroke::stamp(const Hit &hit, int tool, int radius, int strength, Block mat, bool reverse,
@@ -472,7 +523,30 @@ bool Stroke::stamp(const Hit &hit, int tool, int radius, int strength, Block mat
     strength = std::clamp(strength, 1, 4);
     ++stampIndex;
     const auto heights = world.heights; // Stable slopes and smooth kernel, independent of iteration order.
+    const int cacheX = hit.x - radius - 2, cacheZ = hit.z - radius - 2, cacheSide = radius * 2 + 5;
+    m_columnUpper.clear();
+    if (tool == 1 || tool == 5)
+        for (int cz = std::max(0, floorDiv(cacheZ - world.originZ, 16));
+             cz <= std::min(world.chunksZ() - 1, floorDiv(cacheZ + cacheSide - 1 - world.originZ, 16)); ++cz)
+            for (int cx = std::max(0, floorDiv(cacheX - world.originX, 16));
+                 cx <= std::min(world.chunksX() - 1, floorDiv(cacheX + cacheSide - 1 - world.originX, 16)); ++cx)
+                if (const auto *page = world.overrides.page(cz * world.chunksX() + cx))
+                    for (const auto &[key, block] : *page) {
+                        if (world.isAir(block) || block == Water) continue;
+                        int x, y, z; world.decode(key, x, y, z);
+                        const int column = world.column(x, z);
+                        auto [at, added] = m_columnUpper.try_emplace(column, y);
+                        if (!added) at->second = std::max(at->second, y);
+                    }
+    std::vector<int> cachedHeights(size_t(cacheSide) * cacheSide);
+    for (int z = 0; z < cacheSide; ++z)
+        for (int x = 0; x < cacheSide; ++x)
+            cachedHeights[size_t(z) * cacheSide + x] = heights[world.column(
+                std::clamp(cacheX + x, world.originX, world.originX + world.width - 1),
+                std::clamp(cacheZ + z, world.originZ, world.originZ + world.depth - 1))];
     auto height = [&](int x, int z) {
+        if (x >= cacheX && z >= cacheZ && x < cacheX + cacheSide && z < cacheZ + cacheSide)
+            return cachedHeights[size_t(z - cacheZ) * cacheSide + x - cacheX];
         x = std::clamp(x, world.originX, world.originX + world.width - 1);
         z = std::clamp(z, world.originZ, world.originZ + world.depth - 1);
         return int(heights[world.column(x, z)]);
@@ -480,6 +554,7 @@ bool Stroke::stamp(const Hit &hit, int tool, int radius, int strength, Block mat
     auto allows = [&](int x, int y, int z) {
         if (!world.contains(x, y, z))
             return false;
+        if (o.targetFilter && !o.targetFilter(x, y, z)) return false;
         if (o.selectionEnabled &&
             (x < o.selectionMinX || x > o.selectionMaxX || z < o.selectionMinZ || z > o.selectionMaxZ))
             return false;
@@ -505,7 +580,7 @@ bool Stroke::stamp(const Hit &hit, int tool, int radius, int strength, Block mat
                                            : std::hypot(float(x - hit.x), float(z - hit.z));
                 if (distance > radius)
                     continue;
-                const int i = world.column(x, z), h = heights[i];
+                const int i = world.column(x, z), h = height(x, z);
                 if (!allows(x, h, z))
                     continue;
                 const double inner = radius * (1.0 - std::clamp(o.decay, 0.0, 1.0));
@@ -571,9 +646,9 @@ bool Stroke::stamp(const Hit &hit, int tool, int radius, int strength, Block mat
                     }
                     if (tool == 4) {
                         if (!world.isAir(world.terrainBlock(x, y, z, height(x, z))))
-                            changeCell(x, y, z, mat);
+                            changeCell(x, y, z, mat, height(x, z));
                     } else
-                        changeCell(x, y, z, add ? mat : Air);
+                        changeCell(x, y, z, add ? mat : Air, height(x, z));
                 }
     }
     return changes != serial;

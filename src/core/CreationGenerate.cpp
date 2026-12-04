@@ -366,10 +366,16 @@ bool canReuseScatter(const World &w, const AssetPreset &before, const AssetPrese
 }
 std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &error,
                                                           const CreationProgress &progress,
-                                                          bool reuseMaterials, bool reuseScatter) {
+                                                          bool reuseMaterials, bool reuseScatter, QRect terrainDirty) {
     if (!reuseScatter && !validateCreation(w.creation, error))
         return {};
     auto out = std::make_shared<GeneratedCreation>(w.width, w.depth);
+    // Road grading can propagate along the entire polyline. Keep its full
+    // dependency path until a road-specific incremental solver is available.
+    if (std::any_of(w.creation.roadEdges.begin(), w.creation.roadEdges.end(), [](const auto &e) { return e.enabled; }))
+        terrainDirty = {};
+    if (!terrainDirty.isEmpty()) terrainDirty.adjust(-1, -1, 1, 1); // Slope reads neighbours.
+    const bool localMaterials = !terrainDirty.isEmpty() && w.generated && w.generated->materialRuns;
     bool placingManual = false;
     if (w.creation.volumes.empty() && w.creation.presets.empty() && w.creation.roadEdges.empty())
         return out;
@@ -692,14 +698,17 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                             }
                     }
                 }
-            size_t columns = 0;
+            size_t columns = 0, cachedSamples = 0;
             auto runs = std::make_shared<std::vector<GeneratedCreation::MaterialRun>>();
-            const auto cached = reuseMaterials && w.generated ? w.generated->materialRuns : nullptr;
-            out->materialRuns = cached ? cached : runs;
+            const auto cached = (reuseMaterials || localMaterials) && w.generated ? w.generated->materialRuns : nullptr;
+            out->materialRuns = cached && !localMaterials ? cached : runs;
             if (cached)
-                for (const auto &run : *cached)
+                for (const auto &run : *cached) {
+                    if (localMaterials && terrainDirty.contains(run.x, run.z)) continue;
+                    if (localMaterials) runs->push_back(run);
                     for (int i = 0; i < run.depth; ++i)
                         put(run.x, run.y - i, run.z, i ? run.under : run.surface);
+                }
             for (int phase = 0; phase < 2; ++phase)
                 for (auto &volume : w.creation.volumes)
                     if (volume.enabled && volume.visible) {
@@ -730,10 +739,14 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                         }
                         const auto inverse = volume.orientation().inverted();
                         const auto footprint = volume.footprint();
-                        const int x0 = std::max(w.originX, int(std::floor(footprint.left()))),
+                        int x0 = std::max(w.originX, int(std::floor(footprint.left()))),
                                   z0 = std::max(w.originZ, int(std::floor(footprint.top()))),
                                   x1 = std::min(w.originX + w.width, int(std::ceil(footprint.right()))),
                                   z1 = std::min(w.originZ + w.depth, int(std::ceil(footprint.bottom())));
+                        if (phase == 0 && localMaterials) {
+                            x0 = std::max(x0, terrainDirty.left()); z0 = std::max(z0, terrainDirty.top());
+                            x1 = std::min(x1, terrainDirty.right() + 1); z1 = std::min(z1, terrainDirty.bottom() + 1);
+                        }
                         if (x0 >= x1 || z0 >= z1)
                             continue;
                         if (phase == 0) {
@@ -741,7 +754,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                             if (columns > 1000000)
                                 throw std::runtime_error("PCG本次求值超过100万列预算，请将范围分拆或缩小");
                         }
-                        if (outputs.empty() || (phase == 0 && cached))
+                        if (outputs.empty() || (phase == 0 && cached && !localMaterials))
                             continue;
                         std::vector<std::vector<int>> candidates;
                         if (phase == 1) {
@@ -777,18 +790,27 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                             if (!sourceEnabled)
                                 continue;
                         }
+                        auto sampleCache = std::make_shared<GeneratedCreation::ScatterSamples>();
+                        if (phase == 1 && !terrainDirty.isEmpty() && w.generated) {
+                            const auto old = w.generated->scatterSamples.value(volume.id);
+                            if (old) *sampleCache = *old;
+                        }
+                        cachedSamples += sampleCache->size();
                         for (int z = z0; z < z1; ++z) {
                             checkpoint(10 + (z - z0) * 70 / std::max(1, z1 - z0),
                                        phase == 0 ? "计算地表字段" : "计算植被分布");
                             const int count = phase == 1 ? int(candidates[z - z0].size()) : x1 - x0;
                             for (int k = 0; k < count; ++k) {
                                 const int x = phase == 1 ? candidates[z - z0][k] : x0 + k;
-                                int h = height(x, z);
+                                const int index = w.column(x, z);
+                                auto computeSample = [&]() -> PcgSample {
+                                if (phase == 0) ++out->evaluatedSurfaceColumns; else ++out->sampledScatterColumns;
+                                const int h = height(x, z);
                                 const auto local = inverse.map(QVector3D(x + .5f, h, z + .5f));
                                 if (local.x() < volume.min.x() || local.x() >= volume.max.x() ||
                                     local.z() < volume.min.z() || local.z() >= volume.max.z() ||
                                     local.y() < volume.min.y() || local.y() >= volume.max.y())
-                                    continue;
+                                    return {double(x), double(z), double(h), 0, 0, 0, 0, 0};
                                 double mask =
                                     volume.transition > 0
                                         ? std::clamp(std::min({local.x() - double(volume.min.x()),
@@ -805,7 +827,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                     mask *= std::clamp(change, 0., 1.);
                                 }
                                 if (mask <= 0)
-                                    continue;
+                                    return {double(x), double(z), double(h), 0, 0, 0, 0, 0};
                                 double slope = std::atan(std::hypot(
                                                    (baseHeight(std::min(x + 1, w.originX + w.width - 1), z) -
                                                     baseHeight(std::max(x - 1, w.originX), z)) *
@@ -814,10 +836,21 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                                     baseHeight(x, std::max(z - 1, w.originZ))) *
                                                        .5)) *
                                                180 / 3.141592653589793;
-                                auto values = plan.evaluateValues(
-                                    {double(x), double(z), double(h), double(w.heights.base(w.column(x, z))),
+                                return {double(x), double(z), double(h), double(w.heights.base(index)),
                                      slope, local.x() - .5 - volume.min.x(), local.z() - .5 - volume.min.z(),
-                                     mask, volume.seed, 1, &volume.overrides});
+                                     mask, volume.seed, 1, nullptr};
+                                };
+                                const auto oldSample = sampleCache->find(index);
+                                auto sample = phase == 1 && !terrainDirty.contains(x,z) && oldSample != sampleCache->end()
+                                    ? oldSample->second : computeSample();
+                                if (phase == 1 && (oldSample != sampleCache->end() || cachedSamples < 200000)) {
+                                    if (oldSample == sampleCache->end()) ++cachedSamples;
+                                    (*sampleCache)[index] = sample;
+                                }
+                                const int h = int(sample.height); const double mask = sample.mask;
+                                if (mask <= 0) continue;
+                                sample.parameters = &volume.overrides;
+                                auto values = plan.evaluateValues(sample);
                                 for (const auto &output : outputs) {
                                     auto &n = plan.instructions[output.index];
                                     auto &p = n.parameters;
@@ -910,6 +943,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 }
                             }
                         }
+                        if (phase == 1) out->scatterSamples[volume.id] = std::move(sampleCache);
                     }
             for (const auto &[id, page] : out->cells.pages())
                 collectHoles(w, *out, id);

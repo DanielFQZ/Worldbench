@@ -1,0 +1,158 @@
+#include "core/TerrainSurface.h"
+#include "core/Project.h"
+#include <QCoreApplication>
+#include <QTemporaryDir>
+#include <iostream>
+#include <stdexcept>
+#include <array>
+static int checks = 0;
+static void check(bool value, const char *message) {
+    ++checks;
+    if (!value) throw std::runtime_error(message);
+}
+#include "TerrainLayerTests.h"
+#include "FullMapRenderTests.h"
+static bool covers(const wb::ChunkMesh &mesh, float x, float z, bool water = false) {
+    const auto &vertices = water ? mesh.water : mesh.opaque;
+    const size_t size = water ? vertices.size() : mesh.opaqueIndices.size();
+    for (size_t i = 0; i < size; i += 3) {
+        const auto &a = vertices[water ? i : mesh.opaqueIndices[i]];
+        const auto &b = vertices[water ? i + 1 : mesh.opaqueIndices[i + 1]];
+        const auto &c = vertices[water ? i + 2 : mesh.opaqueIndices[i + 2]];
+        const float det = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
+        if (std::abs(det) < 1e-7f) continue;
+        const float u = ((b.z - c.z) * (x - c.x) + (c.x - b.x) * (z - c.z)) / det;
+        const float v = ((c.z - a.z) * (x - c.x) + (a.x - c.x) * (z - c.z)) / det;
+        if (u >= 0 && v >= 0 && u + v <= 1) return true;
+    }
+    return false;
+}
+// Reference contract: preserve every old voxel below the new cap (except an
+// explicit fill-holes request). Deliberately scan the entire original column.
+static void referenceFlatten(wb::World &w, int x, int z, int target, const wb::BrushOptions &o) {
+    const int old = w.heights[w.column(x, z)];
+    std::array<wb::Block, 384> blocks;
+    std::array<bool, 384> pinned;
+    int upper = std::max(old, target);
+    for (int y = wb::World::MinY; y < wb::World::MaxY; ++y) {
+        blocks[y + 64] = w.terrainBlock(x, y, z, old);
+        pinned[y + 64] = w.overrides.contains(w.key(x, y, z));
+        if (!w.isAir(blocks[y + 64]) && blocks[y + 64] != wb::Water) upper = std::max(upper, y);
+    }
+    auto cap = blocks[old + 64];
+    if (w.isAir(cap) || cap == wb::Water || !w.models[cap]->full) cap = target <= w.seaLevel + 1 ? wb::Sand : wb::Grass;
+    if (w.theme.enabled && !pinned[old + 64]) cap = w.theme.block(x, target, z, target, w.seaLevel);
+    w.heights.set(w.column(x, z), target);
+    for (int y = wb::World::MinY + 1; y <= upper; ++y) {
+        const auto oldBlock = blocks[y + 64];
+        if (y < target && w.theme.enabled && !pinned[y + 64] && !w.isAir(oldBlock) && oldBlock != wb::Water) continue;
+        auto block = y == target ? cap : y < target ?
+            (o.fillHoles && target - y <= o.fillDepth && w.isAir(oldBlock) ? wb::Stone : oldBlock) :
+            (w.isAir(oldBlock) ? oldBlock : wb::Air);
+        if (w.terrainBlock(x, y, z, target) == block) continue;
+        const auto key = w.key(x, y, z);
+        if (w.naturalBlock(x, y, z, target) == block) {
+            w.overrides.erase(key); w.terrainOverrideKeys.erase(key);
+        } else { w.overrides[key] = block; w.terrainOverrideKeys.insert(key); }
+    }
+}
+int main(int argc, char **argv) {
+    QCoreApplication app(argc, argv);
+    try {
+        terrainLayerChecks();
+        wb::WorldOptions options; options.width = 512; options.baseHeight = 24; options.flat = true;
+        auto w = wb::World::create(options);
+        w.setBlock(100, 30, 10, wb::Glass);
+        const auto original = w;
+        const int page = (10 - w.originZ) / 16 * w.chunksX() + (100 - w.originX) / 16;
+        check(w.overrides.page(page) == original.overrides.page(page), "snapshot shares voxel pages");
+        w.setBlock(100, 30, 10, wb::Stone);
+        check(w.overrides.page(page) != original.overrides.page(page) && original.block(100, 30, 10) == wb::Glass,
+              "write detaches only modified page and preserves old snapshot");
+        w.setBlock(111, 24, 10, wb::Air);
+        const auto patches = wb::editedTerrainChunks(w);
+        check(patches.contains(page) && patches.contains(page + 1), "boundary edit includes neighbour faces");
+        const auto tiles = wb::planSurfaceTiles(w);
+        const auto found = std::find_if(tiles.begin(), tiles.end(), [](const auto &t) { return t.area.contains(100, 10); });
+        check(found != tiles.end(), "fixture contains edited surface tile");
+        const auto tile = *found;
+        const auto materials = wb::surfaceMaterials(w);
+        auto before = wb::buildSurfaceMesh(w, tile, materials, 1);
+        check(covers(*before, 100.25f, 10.25f), "fixture surface covers edited column");
+        const std::vector<QRect> cuts{{96, 0, 16, 16}};
+        auto after = wb::buildSurfaceMesh(w, tile, materials, 2, 1.f, nullptr, {}, cuts);
+        check(!covers(*after, 100.25f, 10.25f) && after->editCutouts == cuts,
+              "far height surface cannot cover authoritative edited chunk");
+        auto exact = wb::buildChunkMesh(w, 6, 0, 2, false, false, true);
+        check(!exact->opaque.empty(), "replacement chunk contains edited block geometry");
+        w.seaLevel = 40;
+        auto wet = wb::buildSurfaceMesh(w, tile, materials, 3, 1.f, nullptr, {}, cuts);
+        check(!covers(*wet, 100.25f, 10.25f, true), "water belongs to replacement chunk without double cover");
+        wb::PcgGraph graph; graph.id = "material"; graph.nodes = {{"out", "output_surface", {}}};
+        wb::PcgVolume volume; volume.id = "volume"; volume.graphId = graph.id;
+        volume.min = {-32, -64, -32}; volume.max = {32, 200, 32};
+        w.creation.graphs = {graph}; w.creation.volumes = {volume};
+        wb::Command distant; distant.heights = {{w.column(100, 10), 0, 3}};
+        check(!wb::creationAffectedByTerrain(w, distant), "distant height edit preserves unrelated PCG");
+        wb::Command inside; inside.heights = {{w.column(0, 0), 0, 3}};
+        check(wb::creationAffectedByTerrain(w, inside), "intersecting height edit invalidates PCG");
+        wb::Command paint; paint.cells = {{w.key(0, 24, 0), -1, wb::Stone, false, true}};
+        check(!wb::creationAffectedByTerrain(w, paint), "terrain paint beneath generated material needs no regeneration");
+        paint.cells[0].terrainAfter = false;
+        check(wb::creationAffectedByTerrain(w, paint), "explicit placement can invalidate scatter occupancy");
+        QString error; check(w.rebuildCreation(error), "creation fixture builds");
+        const auto oldGenerated = w.generated;
+        w.heights.set(w.column(100, 10), 27);
+        auto oracle = w; check(oracle.rebuildCreation(error), "full regeneration oracle builds");
+        check(oracle.generated->cells == oldGenerated->cells && oracle.generated->heights == oldGenerated->heights,
+              "dependency skip equals independent full regeneration");
+        wb::StructureAsset tree; tree.id = "tree"; tree.name = "tree"; tree.category = "open";
+        tree.width = tree.depth = 7; tree.height = 10; tree.pivot = {3, 0, 3};
+        tree.blocks.push_back({3, 0, 3, "minecraft:stone"});
+        w.creation.assets = {tree};
+        w.creation.graphs[0].nodes = {{"trees", "output_scatter", {{"assetId", tree.id}}}};
+        wb::Command halo; halo.heights = {{w.column(65, 0), 0, 2}};
+        check(!wb::creationAffectedByTerrain(w, halo), "default scale does not invalidate theoretical eightfold footprint");
+        w.creation.graphs[0].nodes[0].parameters["maxScale"] = 8;
+        check(wb::creationAffectedByTerrain(w, halo), "configured large scatter footprint remains dependent");
+        w.creation.graphs[0].nodes[0].parameters["maxScale"] = 1;
+        check(w.rebuildCreation(error), "scatter oracle fixture builds");
+        const auto scatter = w.generated;
+        w.heights.set(w.column(100, 10), 28);
+        auto scatterOracle = w; check(scatterOracle.rebuildCreation(error), "scatter full regeneration builds");
+        check(scatterOracle.generated->cells == scatter->cells && scatterOracle.generated->scatterPoints == scatter->scatterPoints,
+              "default-scale dependency skip matches full scatter regeneration");
+        QTemporaryDir temp; const auto path = temp.filePath("pages.wbench");
+        check(wb::saveProject(path, w, error), "paged edits save");
+        wb::World loaded; check(wb::loadProject(path, loaded, error), "paged edits reopen");
+        check(loaded.overrides == w.overrides && loaded.heights == w.heights, "paged edits retain legacy file semantics");
+        for (bool theme : {false, true}) for (bool fill : {false, true}) for (int sea : {-60, 30}) {
+            auto original = wb::World::create(options); original.seaLevel = sea; original.theme.enabled = theme;
+            original.theme.bands = {{-63, "deep soil", wb::Grass, wb::Sand, 32}};
+            for (int z = -1; z <= 1; ++z) for (int x = -1; x <= 1; ++x) {
+                original.heights.set(original.column(x, z), 24 + 4 * x + z);
+                original.setBlock(x, -20, z, wb::Air); // A deep cave must remain empty.
+                original.setBlock(x, 16, z, wb::Air);
+                original.setBlock(x, 22, z, wb::Glass);
+                original.setBlock(x, 38, z, wb::Planks); // Floating geometry must be lowered.
+            }
+            auto actual = original, expected = original;
+            wb::BrushOptions brush; brush.fillHoles = fill; brush.fillDepth = 40;
+            wb::Stroke stroke(actual);
+            stroke.stamp({true, 0, 21, 0, {0, 21, 0}, {0, 1, 0}, wb::Grass}, 1, 1, 4, wb::Stone, false, brush);
+            for (auto p : {QPoint(0, 0), QPoint(-1, 0), QPoint(1, 0), QPoint(0, -1), QPoint(0, 1)}) {
+                const int h = original.heights[original.column(p.x(), p.y())];
+                referenceFlatten(expected, p.x(), p.y(), h + std::clamp(21 - h, -4, 4), brush);
+            }
+            check(actual.heights == expected.heights && actual.overrides == expected.overrides &&
+                  actual.terrainOverrideKeys == expected.terrainOverrideKeys,
+                  "bounded reshape matches full-column oracle with cave, water, theme, material and floating blocks");
+            actual.apply(stroke.finish("flatten oracle"), false);
+            check(actual.heights == original.heights && actual.overrides == original.overrides,
+                  "optimized reshape preserves exact undo");
+        }
+        fullMapRenderChecks();
+        std::cout << "PASS " << checks << " terrain editing checks\n";
+        return 0;
+    } catch (const std::exception &e) { std::cerr << "FAIL " << e.what() << " after " << checks << " checks\n"; return 1; }
+}

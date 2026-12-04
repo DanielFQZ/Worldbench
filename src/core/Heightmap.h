@@ -3,6 +3,8 @@
 #include <QRectF>
 #include <QString>
 #include <QVector3D>
+#include <QMatrix4x4>
+#include "TerrainEdits.h"
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -19,7 +21,7 @@ struct HeightmapData {
     std::vector<Bounds> bounds;
     void buildBounds();
     bool raySample(const std::array<double, 3> &origin, const std::array<double, 3> &direction, double &t,
-                   double &u, double &v) const;
+                   double &u, double &v, double heightScale = 1, const TerrainEdits *edits = nullptr) const;
     double sample(double u, double v) const;
     bool operator==(const HeightmapData &o) const {
         return width == o.width && depth == o.depth && values == o.values;
@@ -33,10 +35,13 @@ struct TerrainInstance {
     // the scene height field until a copy is placed.
     bool libraryOnly = false;
     std::shared_ptr<const HeightmapData> image, mask;
+    std::shared_ptr<const TerrainEdits> edits;
     int x = 0, z = 0, width = 128, depth = 128;
     int y = 0, rotationX = 0, rotationY = 0, rotationZ = 0;
     int scaleX = 100, scaleY = 100, scaleZ = 100;
     QVector3D pivot() const;
+    QMatrix4x4 localToWorld() const;
+    bool surface(int worldX, int worldZ, double &value, double &u, double &v, double &alpha) const;
     QRectF bounds() const;
     int low = 24, high = 80, blend = 0, opacity = 100, feather = 10;
     // Smart maximum: vertical smoothing range and local surface edge distance, in blocks.

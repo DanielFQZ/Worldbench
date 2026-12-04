@@ -1,6 +1,8 @@
 #pragma once
 #include <cstdint>
 #include <memory>
+#include <iterator>
+#include <utility>
 #include <unordered_map>
 
 // Immutable snapshots share 16x16 horizontal pages. A write detaches only its page.
@@ -33,6 +35,7 @@ template <class T> class VoxelPages {
     }
     size_t size() const { return count_; }
     bool empty() const { return !count_; }
+    void clear() { pages_.clear(); count_ = 0; }
     const T *get(uint64_t key) const {
         auto p = page(pageId(key));
         if (!p)
@@ -57,7 +60,7 @@ template <class T> class VoxelPages {
             pages_.erase(it);
     }
     bool operator==(const VoxelPages &o) const {
-        if (count_ != o.count_ || pages_.size() != o.pages_.size())
+        if (width_ != o.width_ || depth_ != o.depth_ || count_ != o.count_ || pages_.size() != o.pages_.size())
             return false;
         for (const auto &[id, p] : pages_) {
             const auto peer = o.page(id);
@@ -71,21 +74,43 @@ template <class T> class VoxelPages {
         typename Page::const_iterator inner;
 
       public:
+        using iterator_category = std::forward_iterator_tag;
+        using value_type = std::pair<const uint64_t, T>;
+        using difference_type = std::ptrdiff_t;
+        using pointer = const value_type *;
+        using reference = const value_type &;
+        Cursor() = default;
         Cursor(typename Index::const_iterator i, typename Index::const_iterator end) : outer(i), last(end) {
             if (outer != last)
                 inner = outer->second->begin();
         }
+        Cursor(typename Index::const_iterator i, typename Index::const_iterator end,
+               typename Page::const_iterator entry) : outer(i), last(end), inner(entry) {}
         const auto &operator*() const { return *inner; }
+        const auto *operator->() const { return &*inner; }
         Cursor &operator++() {
             if (++inner == outer->second->end() && ++outer != last)
                 inner = outer->second->begin();
             return *this;
         }
+        Cursor operator++(int) { auto previous = *this; ++*this; return previous; }
         bool operator==(const Cursor &o) const {
             return outer == o.outer && (outer == last || inner == o.inner);
         }
     };
     Cursor begin() const { return {pages_.begin(), pages_.end()}; }
     Cursor end() const { return {pages_.end(), pages_.end()}; }
+    Cursor find(uint64_t key) const {
+        auto p = pages_.find(pageId(key));
+        if (p == pages_.end()) return end();
+        auto value = p->second->find(key);
+        return value == p->second->end() ? end() : Cursor(p, pages_.end(), value);
+    }
+    std::pair<Cursor, bool> emplace(uint64_t key, const T &value) {
+        if (contains(key)) return {find(key), false};
+        (*this)[key] = value;
+        return {find(key), true};
+    }
+    void insert(uint64_t key) { (*this)[key] = T(1); }
 };
 } // namespace wb

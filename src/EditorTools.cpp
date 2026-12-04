@@ -56,13 +56,16 @@ QVariantList Editor::sceneNodes() const {
             nodes << QVariantMap{{"id", it->id},
                              {"name", it->name + (it->enabled ? "" : "（隐藏）")},
                              {"kind", "heightmap"},
-                             {"visible", it->enabled}};
+                             {"visible", it->enabled},
+                             {"active", it->id == m_world.heights.activeTarget}};
     for (auto it = m_world.heights.layers.rbegin(); it != m_world.heights.layers.rend(); ++it)
         nodes << QVariantMap{{"id", it->id},
-                             {"name", it->name},
+                             {"name", it->id == "terrain-base-1" ? QString("兼容全局雕刻层") : it->name},
                              {"kind", "terrain"},
                              {"visible", it->enabled},
-                             {"active", it->id == m_world.heights.activeLayer}};
+                             {"active", it->id == m_world.heights.activeTarget}};
+    nodes << QVariantMap{{"id", "terrain-foundation"}, {"name", "基础地形实例"}, {"kind", "terrain"},
+                         {"visible", true}, {"active", m_world.heights.activeTarget == "terrain-foundation"}};
     for (auto it = m_world.creation.volumes.rbegin(); it != m_world.creation.volumes.rend(); ++it)
         nodes << QVariantMap{{"id", it->id},
                              {"name", it->name},
@@ -93,17 +96,23 @@ QVariantList Editor::sceneNodes() const {
 }
 
 QVariantMap Editor::layerDetails() const {
+    QString activeName = "基础地形实例";
+    for (const auto &i : m_world.heights.instances) if (i.id == m_world.heights.activeTarget) activeName = i.name;
+    const int active = m_world.heights.layerIndex(m_world.heights.activeTarget);
+    if (active >= 0) activeName = m_world.heights.layers[active].name;
     int n = m_world.heights.layerIndex(m_selectedNode);
     if (n < 0)
         n = m_world.heights.layerIndex(m_world.heights.activeLayer);
     const auto &l = m_world.heights.layers[n];
+    const bool foundation = m_selectedNode == "terrain-foundation";
     return {
-        {"name", l.name},
-        {"id", l.id},
+        {"foundation", foundation},
+        {"name", foundation ? QString("基础地形实例") : l.name},
+        {"id", foundation ? QString("terrain-foundation") : l.id},
         {"enabled", l.enabled},
-        {"removable", n > 0},
-        {"activeName", m_world.heights.layers[m_world.heights.layerIndex(m_world.heights.activeLayer)].name},
-        {"editedColumns", int(l.deltas->size())},
+        {"removable", !foundation && n > 0},
+        {"activeName", activeName},
+        {"editedColumns", foundation ? (m_world.heights.foundation ? int(m_world.heights.foundation->heights.size()) : 0) : int(l.deltas->size())},
         {"size", m_world.width},
         {"width", m_world.width},
         {"depth", m_world.depth},
@@ -113,7 +122,7 @@ QVariantMap Editor::layerDetails() const {
         {"maxY", wb::World::MaxY - 1},
         {"seaLevel", m_world.seaLevel},
         {"seed", double(m_world.seed)},
-        {"overrideCells", int(m_world.overrides.size())}};
+        {"overrideCells", foundation ? (m_world.heights.foundation ? int(m_world.heights.foundation->cells.size()) : 0) : int(m_world.overrides.size())}};
 }
 QString Editor::materialLabel() const {
     return m_world.palette[m_material].label();
@@ -421,6 +430,8 @@ QJsonObject Editor::worldInfo() const {
                                    {"blendSmoothness", i.blendSmoothness},
                                    {"blendEdge", i.blendEdge},
                                    {"enabled", i.enabled},
+                                   {"edited_columns", i.edits ? int(i.edits->heights.size()) : 0},
+                                   {"edited_cells", i.edits ? int(i.edits->cells.size()) : 0},
                                    {"source", i.sourceName},
                                    {"mask", i.maskName}});
     QJsonArray sculptLayers;
@@ -432,6 +443,11 @@ QJsonObject Editor::worldInfo() const {
     if (auto *viewport = qobject_cast<Viewport *>(m_cameraController.data())) {
         auto m = viewport->renderMetrics();
         rendering = {{"cpu_submit_ms", m->submitMicros.load() / 1000.},
+                     {"upload_pending", m->renderedMeshRevision.load() != m_scene->revision},
+                     {"upload_failed", m->uploadFailed.load()},
+                     {"geometry_resident_mib", m->residentKiB.load() / 1024.},
+                     {"effects_resident_mib", m->effectKiB.load() / 1024.},
+                     {"rendered_mesh_revision", double(m->renderedMeshRevision.load())},
                      {"gpu_ms", m->gpuMicros.load() / 1000.},
                      {"pixel_width", m->pixelWidth.load()},
                      {"pixel_height", m->pixelHeight.load()},
@@ -444,8 +460,17 @@ QJsonObject Editor::worldInfo() const {
     return {
         {"revision", double(m_revision)},
         {"rendering", rendering},
+        {"full_render", QJsonObject::fromVariantMap(fullRender())},
+        {"terrain_dependencies", QJsonObject{
+            {"evaluated_material_columns", double(m_world.generated ? m_world.generated->evaluatedSurfaceColumns : 0)},
+            {"sampled_scatter_columns", double(m_world.generated ? m_world.generated->sampledScatterColumns : 0)}}},
         {"sculpt_layers", sculptLayers},
         {"active_sculpt_layer", m_world.heights.activeLayer},
+        {"active_terrain_target", m_world.heights.activeTarget},
+        {"terrain_solo", m_terrainSolo},
+        {"foundation_terrain", QJsonObject{{"id", "terrain-foundation"}, {"fixed_transform", true},
+            {"edited_columns", m_world.heights.foundation ? int(m_world.heights.foundation->heights.size()) : 0},
+            {"edited_cells", m_world.heights.foundation ? int(m_world.heights.foundation->cells.size()) : 0}}},
         {"terrain_instances", terrain},
         {"creation", creation},
         {"size", m_world.width},
@@ -509,6 +534,25 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
     };
     if (name == "world_info")
         return worldInfo();
+    if (name == "render_full_map") {
+        const auto action = args.value("action").toString("status");
+        if (action == "start") {
+            if (args["expected_revision"].toDouble(-1) != double(m_revision))
+                throw std::runtime_error("revision 已过期，请重新读取工程状态");
+            QString error;
+            if (!startFullRender(QUrl::fromLocalFile(args["path"].toString()),
+                args.contains("width") ? integer(args["width"], 64, 4096) : 1280,
+                args.contains("height") ? integer(args["height"], 64, 4096) : 720,
+                args.contains("samples") ? integer(args["samples"], 1, 4) : 4, error))
+                throw std::runtime_error(error.toStdString());
+        } else {
+            if (args.contains("job_id") && args["job_id"].toString() != m_fullRenderInfo["job_id"].toString())
+                throw std::runtime_error("渲染任务已被新任务替换");
+            if (action == "cancel") cancelFullRender();
+            else if (action != "status") throw std::runtime_error("action 必须为 start/status/cancel");
+        }
+        return QJsonObject::fromVariantMap(fullRender());
+    }
     if (name == "creation" && args["action"].toString() == "cancel") {
         cancelCreation();
         return {{"cancel_requested", creationBusy()}};
@@ -600,6 +644,10 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
         if (meshBusy())
             throw std::runtime_error("网格仍在更新，请等待 world_info.mesh_busy=false 再截图");
         auto img = v->window()->grabWindow();
+        if (v->renderMetrics()->uploadFailed.load())
+            throw std::runtime_error("显存上传失败，当前仍是上一完整画面；请重试上传后再截图");
+        if (v->renderMetrics()->renderedMeshRevision.load() != m_scene->revision)
+            throw std::runtime_error("画面仍在分批上传，请等待 world_info.rendering.upload_pending=false 再截图");
         if (img.isNull())
             throw std::runtime_error("窗口截图不可用");
         img = img.scaled(1280, 900, Qt::KeepAspectRatio, Qt::SmoothTransformation);
@@ -681,6 +729,17 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
     }
     if (name == "undo") {
         undo();
+        return worldInfo();
+    }
+    if (name == "terrain_target") {
+        const auto id = args["id"].toString();
+        if (id != "terrain-foundation" && m_world.heights.layerIndex(id) < 0 &&
+            std::none_of(m_world.heights.instances.begin(), m_world.heights.instances.end(),
+                [&](const auto &i) { return i.id == id && !i.libraryOnly; }))
+            throw std::runtime_error("绘制目标不存在或仅属于资产库");
+        if (args.contains("solo") && !args["solo"].isBool()) throw std::runtime_error("solo 必须是布尔值");
+        setSelectedNode(id);
+        if (args.contains("solo")) setTerrainSolo(args["solo"].toBool());
         return worldInfo();
     }
     if (name == "sculpt_layer") {
@@ -785,15 +844,14 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
         return worldInfo();
     }
     if (name == "sculpt") {
-        if (!m_world.heights.layers[m_world.heights.layerIndex(m_world.heights.activeLayer)].enabled)
-            throw std::runtime_error("当前雕刻层隐藏，请先启用或选择其他层");
         auto p = coord(args["position"], true);
         int tool = integer(args["tool"], 0, 5), radius = integer(args["radius"], 1, 16),
             strength = integer(args["strength"], 1, 4);
         int material = args.contains("material_id")
                            ? integer(args["material_id"], 0, int(m_world.palette.size()) - 1)
                            : int(wb::Stone);
-        wb::Stroke stroke(m_world);
+        const QString target = args.contains("target_id") ? args["target_id"].toString() : m_world.heights.activeTarget;
+        wb::TerrainStroke stroke(m_world, target);
         wb::Hit hit{true,
                     p[0],
                     p[1],
@@ -823,7 +881,7 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
             options.flattenMode = integer(args["flatten_mode"], 0, 2);
         stroke.stamp(hit, tool, radius, strength, wb::Block(material), args["reverse"].toBool(), options);
         auto command = stroke.finish("MCP 雕刻");
-        if (!command.cells.empty() || !command.heights.empty()) {
+        if (!command.cells.empty() || !command.heights.empty() || command.editsAfter) {
             ++m_revision;
             if (!dirtyCommand(command))
                 throw std::runtime_error("创作生成失败，修改已回滚");

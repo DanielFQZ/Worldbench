@@ -47,7 +47,7 @@ int main(int argc, char **argv) {
                   "scene settles");
             const int frames = v->frameCounter()->load();
             v->update();
-            check(QTest::qWaitFor([&] { return v->frameCounter()->load() > frames; }, 10000),
+            check(QTest::qWaitFor([&] { return v->frameCounter()->load() > frames && v->renderMetrics()->renderedMeshRevision.load() == editor.scene()->revision; }, 10000),
                   "updated frame renders");
             QTest::qWait(60);
         };

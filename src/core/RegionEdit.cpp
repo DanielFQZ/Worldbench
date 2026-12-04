@@ -2,6 +2,96 @@
 #include <new>
 
 namespace wb {
+bool validateTerrainHeightRegion(const HeightField &field, QRect area, int offset, QString &error) {
+    if (field.layerIndex(field.activeTarget) >= 0) {
+        auto local = field; local.activeLayer = field.activeTarget;
+        return validateHeightRegion(local, area, offset, error);
+    }
+    if (!area.isValid() || !QRect(field.originX, field.originZ, field.width, field.depth).contains(area) ||
+        int64_t(area.width()) * area.height() > MaxHeightRegionColumns || offset == 0 || offset < -381 || offset > 381) {
+        error = "请选择世界范围内不超过1048576列的区域和非零高度偏移（−381…381）"; return false;
+    }
+    if (field.activeTarget == "terrain-foundation") return true;
+    for (const auto &i : field.instances)
+        if (i.id == field.activeTarget && !i.libraryOnly && i.enabled && i.opacity > 0) return true;
+    error = "请先选择可见的场景地形实例"; return false;
+}
+HeightRegionResult prepareTerrainHeightRegion(const HeightField &field, QRect area, int offset,
+                                               const std::function<bool(int, int)> &progress) {
+    HeightRegionResult result;
+    if (!validateTerrainHeightRegion(field, area, offset, result.error)) return result;
+    if (field.layerIndex(field.activeTarget) >= 0) {
+        auto local = field; local.activeLayer = field.activeTarget;
+        return prepareHeightRegion(local, area, offset, progress);
+    }
+    try {
+        const bool foundation = field.activeTarget == "terrain-foundation";
+        const TerrainInstance *instance = nullptr;
+        for (const auto &i : field.instances) if (i.id == field.activeTarget) instance = &i;
+        const auto before = foundation ? field.foundation : instance->edits;
+        const int width = before ? before->width : foundation ? field.width : instance->width;
+        const int depth = before ? before->depth : foundation ? field.depth : instance->depth;
+        const auto after = before ? std::make_shared<TerrainEdits>(*before) : std::make_shared<TerrainEdits>(width, depth);
+        QRect scan = area;
+        QMatrix4x4 matrix;
+        if (!foundation) {
+            matrix = instance->localToWorld();
+            matrix.scale(std::max(1,instance->width-1)/float(std::max(1,width-1)),1,
+                         std::max(1,instance->depth-1)/float(std::max(1,depth-1)));
+            const auto inverse = matrix.inverted();
+            float x0=1e30f,z0=1e30f,x1=-1e30f,z1=-1e30f;
+            for(int c=0;c<8;++c){
+                const auto p=inverse.map(QVector3D(c&1?area.right()+.5f:area.left()-.5f,c&2?320.f:-64.f,
+                                                    c&4?area.bottom()+.5f:area.top()-.5f));
+                x0=std::min(x0,p.x());x1=std::max(x1,p.x());z0=std::min(z0,p.z());z1=std::max(z1,p.z());
+            }
+            scan=QRect(QPoint(int(std::floor(x0))-1,int(std::floor(z0))-1),
+                       QPoint(int(std::ceil(x1))+1,int(std::ceil(z1))+1)).intersected(QRect(0,0,width,depth));
+            if(int64_t(scan.width())*scan.height()>MaxHeightRegionColumns){
+                result.error="选区投影超过1048576个实例局部采样格，请缩小选区";return result;
+            }
+        }
+        auto keepGoing = [&](int n) { return !progress || progress(n, std::max(1,scan.width() * scan.height())); };
+        if (!keepGoing(0)) { result.cancelled = true; return result; }
+        // Visit native edit samples, not only world-grid intersections: small
+        // scaled instances can have many editable samples within one world cell.
+        int done = 0;
+        for (int z = scan.top(); z <= scan.bottom(); ++z) {
+            for (int x = scan.left(); x <= scan.right(); ++x) {
+                ++done;
+                int index; double base;
+                if (foundation) { index = (z - field.originZ) * width + x - field.originX; base = field.rawBase(index); }
+                else {
+                    index = z * width + x;
+                    base = instance->low + (instance->high - instance->low) *
+                        instance->image->sample(width > 1 ? double(x) / (width - 1) : .5, depth > 1 ? double(z) / (depth - 1) : .5);
+                    const auto p = matrix.map(QVector3D(float(x),float(base+after->heights.get(index)),float(z)));
+                    if(p.y() < -63 || p.y() >= 320 || !area.contains(int(std::lround(p.x())),int(std::lround(p.z())))) continue;
+                }
+                const int old = std::clamp(int(std::lround(base)) + after->heights.get(index), -63, 318);
+                const int target = std::clamp(old + offset, -63, 318);
+                result.clipped += old + offset != target;
+                if (target != old) { after->heights.set(index, target - int(std::lround(base))); ++result.changed; }
+            }
+            if (after->heights.allocatedBytes() + (before ? before->heights.allocatedBytes() : 0) > HeightRegionBudget) {
+                result.error = "区域高度修改超出256 MiB快照预算，未修改工程"; return result;
+            }
+            if (!keepGoing(done)) { result.cancelled = true; return result; }
+        }
+        if (result.changed) {
+            after->updateBounds();
+            result.command.label = "实例选区高度偏移";
+            result.command.terrainEditTarget = field.activeTarget;
+            result.command.editsBefore = before; result.command.editsAfter = after;
+            result.command.heightArea = area;
+            if (!foundation) {
+                auto next = *instance; next.edits = after;
+                result.command.heightArea = instance->bounds().united(next.bounds()).toAlignedRect();
+            }
+        }
+    } catch (const std::bad_alloc &) { result.command = {}; result.error = "区域修改内存不足，未修改工程"; }
+    return result;
+}
 uint64_t heightRegionWorkspaceBytes(uint64_t residentBytes, QRect area) {
     // Worst-case alignment and group copies; unchanged value pages stay shared.
     const uint64_t pages = (uint64_t(area.width() + 255) / 256 + 1) * area.height();

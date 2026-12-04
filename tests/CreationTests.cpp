@@ -701,6 +701,31 @@ int main(int argc, char **argv) {
         auto unchanged = loaded.creation;
         check(!loadProject(bulkPath, loaded, error) && loaded.creation == unchanged,
               "corrupt creation storage cannot replace current world");
+        {
+            auto local = World::create(WorldOptions{256, 42, -60, 24, 0, true});
+            auto graph = surface();
+            graph.nodes.push_back({"scatter", "output_scatter", {{"assetId", "tree"}, {"spacing", 6}, {"density", .8}}});
+            graph.connections.push_back({"constant", "value", "scatter", "value"});
+            local.creation.graphs.push_back(graph); local.creation.assets.push_back(tree());
+            PcgVolume volume; volume.id="cache-test";volume.graphId=graph.id;volume.min={-100,-63,-100};volume.max={100,319,100};
+            local.creation.volumes.push_back(volume);
+            check(local.rebuildCreation(error), "build local dependency cache fixture");
+            TerrainStroke stroke(local,"terrain-foundation");
+            check(stroke.stamp({true,0,24,0,{}, {0,1,0},Grass},0,4,8,Stone,false),"change terrain below PCG");
+            const auto change=stroke.finish("local pcg");
+            auto full=local;
+            check(local.rebuildCreation(error,{},false,false,change.heightArea)&&full.rebuildCreation(error),"local and full procedural regeneration complete");
+            check(local.generated->cells==full.generated->cells&&local.generated->heights==full.generated->heights&&
+                local.generated->scatterPoints==full.generated->scatterPoints&&local.generated->objectCells==full.generated->objectCells,
+                "local surface/scatter sampling exactly matches full generation including collisions");
+            check(local.generated->evaluatedSurfaceColumns<1000&&full.generated->evaluatedSurfaceColumns==40000&&
+                local.generated->sampledScatterColumns<full.generated->sampledScatterColumns/4,
+                "terrain dependency cache avoids unrelated material and scatter height sampling");
+            local.apply(change,false); full.apply(change,false);
+            check(local.rebuildCreation(error,{},false,false,change.heightArea)&&full.rebuildCreation(error)&&
+                local.generated->cells==full.generated->cells&&local.generated->scatterPoints==full.generated->scatterPoints,
+                "cached regeneration undo matches independent full rebuild");
+        }
         std::cout << "Creation tests passed: " << checks << "\n";
         return 0;
     } catch (const std::exception &e) {

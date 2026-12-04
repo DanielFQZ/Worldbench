@@ -1,4 +1,5 @@
 #pragma once
+#include <deque>
 #include "Editor.h"
 #include <QAbstractNativeEventFilter>
 #include <QElapsedTimer>
@@ -14,12 +15,15 @@ struct RenderMetrics {
     std::atomic_int gpuMicros{0}, pixelWidth{0}, pixelHeight{0}, objectTriangles{0}, objectLods{0},
         objectBatches{0};
     std::atomic_bool visibleWater{false};
+    std::atomic_bool uploadPending{false}, uploadFailed{false};
+    std::atomic_uint uploadRetry{0};
 };
 
 class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     Q_OBJECT
     Q_PROPERTY(Editor *editor READ editor WRITE setEditor NOTIFY editorChanged)
     Q_PROPERTY(QString renderText READ renderText NOTIFY metricsChanged)
+    Q_PROPERTY(bool uploadFailed READ uploadFailed NOTIFY metricsChanged)
     Q_PROPERTY(QString cameraText READ cameraText NOTIFY cameraChanged)
     Q_PROPERTY(QString hitText READ hitText NOTIFY cameraChanged)
     Q_PROPERTY(bool rawInput READ rawInput WRITE setRawInput NOTIFY cameraChanged)
@@ -83,8 +87,10 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     QString cameraText() const;
     QString hitText() const;
     Q_INVOKABLE void resetCamera();
+    Q_INVOKABLE void retryTerrainUpload() { ++m_metrics->uploadRetry; update(); }
     Q_INVOKABLE void frameWorld();
     QString renderText() const;
+    bool uploadFailed() const { return m_metrics->uploadFailed.load(); }
     std::shared_ptr<RenderMetrics> renderMetrics() const { return m_metrics; }
     Q_INVOKABLE void focusTarget();
     Q_INVOKABLE void jumpTo(int x, int z);
@@ -155,6 +161,12 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     QVector3D right() const;
     QString pickCreation(QPointF position) const;
     void pick(QPointF pos);
+    void paintTo(const wb::Hit &hit, bool endpoint = false);
+    void drainPaint(bool all = false);
+    std::deque<std::pair<wb::Hit, bool>> m_paintQueue;
+    bool m_releasePending = false, m_drainingPaint = false;
+    wb::Hit m_strokeAnchor;
+    double m_strokeTravel = 0;
     void stopInput();
     void tick();
     void changedCamera();

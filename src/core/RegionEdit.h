@@ -17,4 +17,7 @@ bool validateHeightRegion(const HeightField &field, QRect area, int offset, QStr
 // any world data. Work is processed in 16x16 tiles; callback is never a UI call.
 HeightRegionResult prepareHeightRegion(const HeightField &field, QRect area, int offset,
                                        const std::function<bool(int, int)> &progress = {});
+bool validateTerrainHeightRegion(const HeightField &field, QRect area, int offset, QString &error);
+HeightRegionResult prepareTerrainHeightRegion(const HeightField &field, QRect area, int offset,
+                                       const std::function<bool(int, int)> &progress = {});
 } // namespace wb

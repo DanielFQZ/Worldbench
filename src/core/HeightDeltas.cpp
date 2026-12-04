@@ -1,5 +1,6 @@
 #include "HeightDeltas.h"
 #include <cassert>
+#include <algorithm>
 
 namespace wb {
 int HeightDeltas::get(int index) const {
@@ -30,6 +31,8 @@ void HeightDeltas::set(int index, int value) {
     } else if (page.use_count() != 1)
         page = std::make_shared<Page>(*page);
     page->values[index % PageColumns] = value;
+    m_minimum = std::min(m_minimum, value);
+    m_maximum = std::max(m_maximum, value);
     if (!old) {
         ++page->count;
         ++m_size;

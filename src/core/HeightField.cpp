@@ -15,8 +15,11 @@ void HeightField::configure(const WorldOptions &o, int x, int z) {
     instances.clear();
     layers = {SculptLayer{}};
     activeLayer = "terrain-base-1";
+    activeTarget = "terrain-foundation";
+    foundation.reset();
+    soloTarget.clear();
 }
-int16_t HeightField::base(int i) const {
+int16_t HeightField::rawBase(int i) const {
     const double x = i % width + originX, z = i / width + originZ, phase = (seed % 997) * .009;
     double value = baseHeight;
     if (dense)
@@ -26,9 +29,19 @@ int16_t HeightField::base(int i) const {
                              .3 * std::cos(x * .09 + z * .04 + phase) + .15 * std::sin(z * .13 - phase);
         value = std::clamp(int(std::lround(baseHeight + variation * noise)), -63, 318);
     }
+    return int16_t(std::clamp(int(std::lround(value)), -63, 318));
+}
+int16_t HeightField::base(int i) const {
+    const int x = i % width + originX, z = i / width + originZ;
+    double value = rawBase(i) + (foundation ? foundation->heights.get(i) : 0);
+    if (!soloTarget.isEmpty() && soloTarget != "terrain-foundation") value = -63;
     for (const auto &instance : instances)
-        if (!instance.libraryOnly)
-            value = instance.apply(value, int(x), int(z));
+        if (!instance.libraryOnly && (soloTarget.isEmpty() || soloTarget == instance.id)) {
+            if (soloTarget == instance.id) {
+                double surface, u, v, alpha;
+                if (instance.surface(x, z, surface, u, v, alpha)) value = surface;
+            } else value = instance.apply(value, x, z);
+        }
     return int16_t(std::clamp(int(std::lround(value)), -63, 318));
 }
 int HeightField::layerIndex(const QString &id) const {
@@ -43,7 +56,7 @@ int HeightField::delta(int i) const {
 int16_t HeightField::operator[](int i) const {
     int value = base(i);
     for (const auto &layer : layers)
-        if (layer.enabled) {
+        if (layer.enabled && (soloTarget.isEmpty() || soloTarget == layer.id)) {
             value += layer.deltas->get(i);
         }
     return int16_t(std::clamp(value, -63, 318));
@@ -71,6 +84,8 @@ void HeightField::set(int i, int v) {
 void HeightField::fill(int v) {
     dense.reset();
     instances.clear();
+    foundation.reset();
+    soloTarget.clear();
     flat = true;
     baseHeight = v;
     variation = 0;
@@ -93,7 +108,8 @@ bool HeightField::operator==(const HeightField &o) const {
                               ? dense == o.dense || (dense && o.dense && *dense == *o.dense)
                               : originX == o.originX && originZ == o.originZ && seed == o.seed &&
                                     baseHeight == o.baseHeight && variation == o.variation && flat == o.flat;
-    if (sameBase && instances == o.instances)
+    if (sameBase && instances == o.instances && soloTarget == o.soloTarget &&
+        (foundation == o.foundation || (foundation && o.foundation && *foundation == *o.foundation)))
         return layers == o.layers;
     for (int i = 0; i < int(size()); ++i)
         if ((*this)[i] != o[i])

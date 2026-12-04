@@ -65,7 +65,14 @@ static void runInstanceGestureChecks(Editor &editor, QQmlApplicationEngine &engi
               "numeric drag defers authoritative edit and regeneration");
         check(editor.renderCreation() != before, "numeric drag previews transform or parameter");
         bridge.call("undo", {{"expected_revision", double(revision)}}, true);
-        if (cancel) QTest::keyClick(window, Qt::Key_Escape);
+        if (cancel) {
+            // Background preview/UI refresh may move keyboard focus while the
+            // MouseArea still owns the drag. Escape must cancel that transaction.
+            if (field == "position_0") window->findChild<Viewport *>("voxelViewport")->forceActiveFocus();
+            QTest::keyClick(window, Qt::Key_Escape);
+            check(QTest::qWaitFor([&] { return control && !control->property("scrubbing").toBool(); }, 1000),
+                  "Escape finishes scrub before mouse release even after focus changes");
+        }
         QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, point + QPoint(9*direction, 0));
         settle();
         check(failures.isEmpty(), "release/cancel must not show popup");

@@ -135,11 +135,18 @@ QQuickRhiItemRenderer *Viewport::createRenderer() {
 void Viewport::setEditor(Editor *e) {
     if (m_editor == e)
         return;
+    stopInput();
     if (m_editor)
         disconnect(m_editor, nullptr, this, nullptr);
     m_editor = e;
     if (e) {
         e->setCameraController(this);
+        connect(e, &Editor::strokeFinishing, this, [this] {
+            // Selection/tool changes finish the captured target before switching.
+            // A stamp failure can arrive while draining: discard remaining input.
+            if (!m_drainingPaint) drainPaint(true);
+            m_paintQueue.clear(); m_releasePending = false; m_sculpting = false;
+        });
         connect(e, &Editor::sceneChanged, this, [this] {
             if (m_ghostUntilRevision && m_editor->scene()->sourceRevision >= m_ghostUntilRevision)
                 clearAssetPreview();
@@ -178,7 +185,7 @@ void Viewport::setEditor(Editor *e) {
 void Viewport::refreshSelectionProxy() {
     if (!m_editor || m_proxyWatcher.isRunning())
         return;
-    const auto &world = m_editor->world();
+    const auto &world = m_editor->pickWorld();
     const wb::StructureAsset *source = nullptr;
     for (const auto &p : world.creation.presets)
         if (p.id == m_editor->selectedNode() && p.enabled)
@@ -242,7 +249,7 @@ QMatrix4x4 Viewport::viewProjection() const {
     return p * v;
 }
 QString Viewport::pickCreation(QPointF position) const {
-    const auto &world = m_editor->world();
+    const auto &world = m_editor->pickWorld();
     QString selected;
     float limit = std::numeric_limits<float>::max();
     if (m_hit.valid) {
@@ -324,18 +331,15 @@ void Viewport::pick(QPointF pos) {
     const auto inv = viewProjection().inverted();
     QVector4D farPoint =
         inv * QVector4D(float(pos.x() / width() * 2 - 1), float(1 - pos.y() / height() * 2), 1, 1);
-    const auto &world = m_editor->world();
+    const auto &world = m_editor->pickWorld();
     const QVector3D center(float(world.originX + world.width / 2), 128,
                            float(world.originZ + world.depth / 2));
     const float distance =
         (m_camera - center).length() + std::hypot(float(world.width), float(world.depth)) + 1024.f;
-    // Surface tools and selection query authoritative voxels over the entire
-    // map. Volume/material tools still need visible exact model geometry.
+    // All terrain brushes query authoritative voxels. Edited distant chunks
+    // publish their own geometry, so picking must not depend on camera residency.
     m_hit = world.raycast(m_camera, farPoint.toVector3DAffine() - m_camera, distance,
                           m_editor->tool() >= 0 && m_editor->tool() <= 5);
-    if (m_hit.valid && m_editor->tool() >= 2 && m_editor->tool() <= 4 &&
-        !m_editor->previewContains(m_hit.x, m_hit.z))
-        m_hit = {};
     update();
     emit cameraChanged();
 }
@@ -344,6 +348,67 @@ void Viewport::changedCamera() {
     updatePreviewDetail();
     pick(m_pointer);
     update();
+}
+void Viewport::paintTo(const wb::Hit &hit, bool endpoint) {
+    if (!m_editor || !m_sculpting) return;
+    if (!hit.valid) {
+        m_strokeAnchor = {};
+        m_strokeTravel = 0;
+        return;
+    }
+    if (!m_strokeAnchor.valid) {
+        m_paintQueue.emplace_back(hit, m_reverse);
+        m_strokeAnchor = hit;
+        m_strokeTravel = 0;
+        m_stampClock.restart();
+        drainPaint();
+        return;
+    }
+    const auto start = m_strokeAnchor;
+    const QVector3D from(start.x + .5f, start.y + .5f, start.z + .5f);
+    const QVector3D to(hit.x + .5f, hit.y + .5f, hit.z + .5f);
+    const bool surface = m_editor->tool() <= 1 || m_editor->tool() == 5;
+    const double length = surface ? std::hypot(to.x() - from.x(), to.z() - from.z()) : (to - from).length();
+    const double spacing = std::max(1., m_editor->radius() * .5);
+    for (double at = spacing - m_strokeTravel; at <= length + 1e-7 && length > 0; at += spacing) {
+        const auto point = from + (to - from) * float(std::clamp(at / length, 0., 1.));
+        auto sample = hit;
+        sample.x = int(std::floor(point.x()));
+        sample.z = int(std::floor(point.z()));
+        sample.y = int(std::floor(point.y())); // Resolve current surface only inside the paced consumer.
+        sample.position = {sample.x + .5f, sample.y + .5f, sample.z + .5f};
+        if (surface) sample.normal = {0, 1, 0};
+        m_paintQueue.emplace_back(sample, m_reverse);
+    }
+    m_strokeTravel = std::fmod(m_strokeTravel + length, spacing);
+    m_strokeAnchor = hit;
+    if (endpoint && m_strokeTravel > 1e-6) {
+        m_paintQueue.emplace_back(hit, m_reverse);
+        m_strokeTravel = 0;
+        m_stampClock.restart();
+    }
+    drainPaint();
+}
+void Viewport::drainPaint(bool all) {
+    if (m_drainingPaint || !m_editor) return;
+    m_drainingPaint = true;
+    QElapsedTimer budget; budget.start();
+    while (!m_paintQueue.empty()) {
+        auto [hit, reverse] = m_paintQueue.front(); m_paintQueue.pop_front();
+        if (m_editor->tool() <= 1 || m_editor->tool() == 5) {
+            const auto &world = m_editor->pickWorld();
+            hit.y = world.heights[world.column(hit.x, hit.z)];
+            hit.position.setY(hit.y + .5f);
+        }
+        m_editor->stamp(hit, reverse);
+        m_stampClock.restart();
+        if (!all && budget.elapsed() >= 4) break;
+    }
+    m_drainingPaint = false;
+    if (!all && m_paintQueue.empty() && m_releasePending) {
+        m_releasePending = false; m_sculpting = false;
+        m_editor->endStroke();
+    }
 }
 void Viewport::updatePreviewDetail() {
     if (m_editor && !m_editor->inspectionOnly()) {
@@ -441,7 +506,9 @@ void Viewport::resetCamera() {
     changedCamera();
 }
 QString Viewport::renderText() const {
-    return QString("CPU提交 %1 ms · 上传 %2 MiB · 网格/颜色 %3 MiB · %4 次绘制 · 光影目标 %5 MiB · GPU %6 ms "
+    const QString state = m_metrics->uploadFailed ? "显存上传失败，已保留上一画面 · " :
+                          m_metrics->uploadPending ? "分批上传中，保留完整画面 · " : "";
+    return state + QString("CPU提交 %1 ms · 上传 %2 MiB · 网格/颜色 %3 MiB · %4 次绘制 · 光影目标 %5 MiB · GPU %6 ms "
                    "· %7×%8 · 资产LOD %9")
         .arg(m_metrics->submitMicros.load() / 1000., 0, 'f', 2)
         .arg(m_metrics->uploadKiB.load() / 1024., 0, 'f', 1)
@@ -477,7 +544,7 @@ void Viewport::mouseDoubleClickEvent(QMouseEvent *e) {
         e->modifiers() == Qt::NoModifier && width() > 0 && height() > 0) {
         auto p = viewProjection().inverted() * QVector4D(float(e->position().x() / width() * 2 - 1),
                                                          float(1 - e->position().y() / height() * 2), 1, 1);
-        const auto hit = m_editor->world().raycast(m_camera, p.toVector3DAffine() - m_camera, 100000);
+        const auto hit = m_editor->pickWorld().raycast(m_camera, p.toVector3DAffine() - m_camera, 100000);
         if (hit.valid &&
             (!m_editor->previewContains(hit.x, hit.z) || (hit.position - m_camera).length() > 300)) {
             jumpTo(hit.x, hit.z);
@@ -557,7 +624,7 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
             // Freeze a pivot on the view axis for this gesture. Picking at the cursor
             // forces the camera to realign on the first orbit delta and causes a snap.
             const auto direction = forward();
-            const auto centerHit = m_editor->world().raycast(m_camera, direction, 100000);
+            const auto centerHit = m_editor->pickWorld().raycast(m_camera, direction, 100000);
             float depth = centerHit.valid ? QVector3D::dotProduct(centerHit.position - m_camera, direction)
                                           : QVector3D::dotProduct(m_pivot - m_camera, direction);
             if (depth <= .01f)
@@ -576,7 +643,10 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
         m_editor->setSelection(m_hit.x, m_hit.z, m_hit.x, m_hit.z);
     } else if (e->button() == Qt::LeftButton && m_editor && m_hit.valid && m_editor->tool() >= 0 &&
                m_editor->tool() <= 5 && !m_editor->assetBusy()) {
+        if (m_releasePending) m_editor->endStroke();
         m_sculpting = true;
+        m_strokeAnchor = m_hit;
+        m_strokeTravel = 0;
         m_editor->beginStroke();
         m_editor->stamp(m_hit, m_reverse);
         m_stampClock.restart();
@@ -596,9 +666,12 @@ void Viewport::mouseReleaseEvent(QMouseEvent *e) {
     if (e->button() == Qt::LeftButton)
         m_selecting = false;
     if (e->button() == Qt::LeftButton && m_sculpting) {
-        if (m_editor)
-            m_editor->endStroke();
-        m_sculpting = false;
+        if (m_editor) {
+            pick(e->position());
+            paintTo(m_hit, true);
+            m_releasePending = true;
+            drainPaint();
+        }
     }
     if (m_buttons == Qt::NoButton) {
         m_velocity = {};
@@ -629,10 +702,7 @@ void Viewport::mouseMoveEvent(QMouseEvent *e) {
         pick(e->position());
         if (m_selecting && m_hit.valid && m_editor)
             m_editor->setSelection(m_selectionStart.x(), m_selectionStart.y(), m_hit.x, m_hit.z);
-        if (m_sculpting && m_editor && m_stampClock.elapsed() > 60) {
-            m_editor->stamp(m_hit, m_reverse);
-            m_stampClock.restart();
-        }
+        if (m_sculpting && !m_releasePending && m_editor) paintTo(m_hit);
     }
     e->accept();
 }
@@ -773,6 +843,7 @@ void Viewport::focusOutEvent(QFocusEvent *e) {
     QQuickRhiItem::focusOutEvent(e);
 }
 void Viewport::mouseUngrabEvent() {
+    if (m_releasePending) return; // Normal release must not synchronously flush the remaining queue.
     stopInput();
 }
 void Viewport::tick() {
@@ -822,9 +893,12 @@ void Viewport::tick() {
         }
     } else
         m_velocity = {};
-    if (m_sculpting && m_editor && m_stampClock.elapsed() > 100) {
+    drainPaint();
+    if (m_sculpting && !m_releasePending && m_paintQueue.empty() && m_editor && m_stampClock.elapsed() > 100) {
         pick(m_pointer);
-        m_editor->stamp(m_hit, m_reverse);
+        if (m_hit.valid)
+            m_paintQueue.emplace_back(m_hit, m_reverse);
+        drainPaint();
         m_stampClock.restart();
     }
 }

@@ -11,6 +11,7 @@ struct ProjectPayload {
     std::vector<std::shared_ptr<HeightDeltas>> deltas;
     std::unordered_map<uint64_t, Block> overrides;
     std::unordered_set<uint64_t> terrainOverrideKeys;
+    QMap<QString, std::shared_ptr<TerrainEdits>> terrainEdits;
 };
 QJsonObject projectMetadata(const World &world, bool inlinePayload);
 bool decodeProjectMetadata(const QJsonObject &object, World &world, QString &error,

@@ -44,6 +44,7 @@ struct ChunkMesh {
     };
     std::vector<HeightRange> terrainRanges; // One range per 16x16 columns, before the exact cutout.
     QRect surfaceCutout;
+    std::vector<QRect> editCutouts;
     size_t referenceVertices = 0;
     QVector3D center;
     QVector3D lower, upper;
@@ -72,6 +73,8 @@ struct MeshScene {
     std::vector<Object> objects;
     std::shared_ptr<const GeneratedCreation> generated;
     CreationState creation;
+    VoxelPages<uint32_t> editedCells{128, 128}, instanceCells{128, 128};
+    std::set<int> editedChunkIds;
     std::shared_ptr<const SurfaceMaterials> surfaceMaterials;
     std::vector<MeshPtr> chunks;
     std::vector<int> chunkIds;
@@ -88,6 +91,7 @@ struct MeshScene {
     float seaSurface = 0;
     size_t waterVertices = 0;
     uint64_t sourceRevision = 0, sampleCount = 0, bufferBytes = 0;
+    uint64_t epoch = 0;
     uint64_t updatedSamples = 0, colorBytes = 0;
     float surfaceError = 0;
     // True while the scene is an interactive low-cost preview.  The world
@@ -97,6 +101,7 @@ struct MeshScene {
 };
 MeshPtr buildChunkMesh(const World &world, int chunkX, int chunkZ, uint64_t revision,
                        bool creationOnly = false, bool isolatedAsset = false, bool omitObjects = false);
+std::set<int> editedTerrainChunks(const World &world);
 std::vector<MeshScene::Object> buildCreationMeshes(const World &world, uint64_t revision,
                                                    std::vector<MeshScene::Cluster> *clusters = nullptr,
                                                    const MeshScene *previous = nullptr,

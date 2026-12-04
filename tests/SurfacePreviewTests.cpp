@@ -157,7 +157,14 @@ int main(int argc, char **argv) {
              {"clientInfo", QJsonObject{{"name", "Worldbench terrain verification"}, {"version", "1"}}}});
         check(init["protocolVersion"] == "2025-06-18", "MCP negotiated");
         bridge.write("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n");
-        check(request("tools/list", {})["tools"].toArray().size() == 16, "MCP discovers current tool schema");
+        const auto tools = request("tools/list", {})["tools"].toArray();
+        bool hasFullRender = false, hasTerrainTarget = false;
+        for (const auto &tool : tools) {
+            const auto name = tool.toObject()["name"].toString();
+            hasFullRender |= name == "render_full_map";
+            hasTerrainTarget |= name == "terrain_target";
+        }
+        check(hasFullRender && hasTerrainTarget, "MCP discovers terrain target and full render tools");
         const auto initialCamera = viewport->camera();
         auto rejected =
             request("tools/call", {{"name", "camera"},

@@ -38,6 +38,8 @@ static void check(bool b, const char *what) {
 #include "InstanceGestureTests.h"
 #include "PlacementFeedbackTests.h"
 #include "TerrainLibraryTests.h"
+#include "TerrainEditingUiTests.h"
+#include "TerrainPerformance.h"
 class UpdateServiceTests {
 public:
     static void run(QQuickWindow *win, UpdateService &updater) {
@@ -112,6 +114,16 @@ int main(int argc, char **argv) {
         check(win, "native Qt window");
         win->requestActivate();
         check(QTest::qWaitForWindowExposed(win), "window exposed");
+        if (app.arguments().contains("--terrain-performance")) {
+            const int at=app.arguments().indexOf("--terrain-performance");
+            terrainPerformance(editor,win,app.arguments().value(at+1),app.arguments().value(at+2));
+            return 0;
+        }
+        if (app.arguments().contains("--terrain-editing-only")) {
+            runTerrainEditingChecks(editor, win);
+            std::cout << "PASS " << checks << " terrain editing GUI/MCP checks\n";
+            return 0;
+        }
         if (app.arguments().contains("--terrain-library-only")) {
             runTerrainLibraryChecks(editor, win);
             std::cout << "PASS " << checks << " terrain library checks\n";
@@ -273,7 +285,7 @@ int main(int argc, char **argv) {
         check(brushPanel && brushPanel->isVisible() &&
                   brushPanel->mapToScene({0, 0}).x() < v->mapToScene({0, 0}).x(),
               "brush settings expand to left of viewport");
-        check(editor.sceneNodes().size() == 6 && editor.sceneNodes()[0].toMap()["name"] == "基础地形层1",
+        check(editor.sceneNodes().size() == 7 && editor.sceneNodes()[0].toMap()["name"] == "兼容全局雕刻层",
               "outliner contains terrain and environment scene components");
         editor.setTool(-1);
         QTest::qWait(40);
@@ -330,7 +342,7 @@ int main(int argc, char **argv) {
         check(editor.tool() == -1, "0 returns to navigation");
         editor.setTool(0);
         QTest::qWait(40);
-        check(editor.selectedNode() == "terrain-base-1", "tool selection preserves scene selection");
+        check(editor.selectedNode() == "terrain-foundation", "tool selection preserves scene selection");
         const auto baseline = editor.world().heights;
         QPoint point = v->mapToScene(QPointF(v->width() * .58, v->height() * .61)).toPoint();
         QTest::mouseMove(win, point);
@@ -466,11 +478,11 @@ int main(int argc, char **argv) {
         v->resetCamera();
         editor.setTool(2);
         point = v->mapToScene(QPointF(v->width() * .58, v->height() * .61)).toPoint();
-        const auto previous = editor.world().overrides;
+        const auto previous = editor.world().layerCells;
         QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, point);
-        check(editor.world().overrides != previous, "volume carve through viewport");
+        check(editor.world().layerCells != previous, "volume carve through viewport");
         editor.undo();
-        check(editor.world().overrides == previous, "volume undo");
+        check(editor.world().layerCells == previous, "volume undo");
         QElapsedTimer elapsed;
         elapsed.start();
         check(QTest::qWaitFor([&] { return !editor.meshBusy(); }, 15000), "dirty mesh drains");
@@ -529,7 +541,7 @@ int main(int argc, char **argv) {
         check(init["result"].toObject()["protocolVersion"] == "2025-06-18", "MCP negotiation");
         bridge.write("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n");
         auto tools = request("tools/list", {});
-        check(tools["result"].toObject()["tools"].toArray().size() == 16, "MCP discoverable tools");
+        check(tools["result"].toObject()["tools"].toArray().size() == 18, "MCP discoverable tools");
         auto call = [&](QString name, QJsonObject args) {
             return request("tools/call", {{"name", name}, {"arguments", args}})["result"].toObject();
         };
@@ -537,7 +549,7 @@ int main(int argc, char **argv) {
         auto sceneInfo = QJsonDocument::fromJson(
                              sceneResult["content"].toArray()[0].toObject()["text"].toString().toUtf8())
                              .object();
-        check(sceneInfo["scene_nodes"].toArray().size() == 6 &&
+        check(sceneInfo["scene_nodes"].toArray().size() == 7 &&
                   sceneInfo["scene_nodes"].toArray()[0].toObject()["id"] == "terrain-base-1",
               "MCP uses same actual scene nodes as outliner");
         check(QTest::qWaitFor([&] { return !editor.meshBusy(); }, 15000), "environment test mesh ready");
@@ -741,7 +753,7 @@ int main(int argc, char **argv) {
         const auto cameraBeforeImport = v->viewProjection();
         editor.importHeightmap(QUrl::fromLocalFile(tmp.filePath("hill.png")));
         check(QTest::qWaitFor([&] { return !editor.assetBusy() && !editor.meshBusy(); }, 15000) &&
-                  editor.sceneNodes().size() == 7 && editor.world().height(0, 0) > beforeImport,
+                  editor.sceneNodes().size() == 8 && editor.world().height(0, 0) > beforeImport,
               "heightmap imported as a composed scene component");
         auto instanceId = editor.selectedNode();
         auto *instancePanel = win->findChild<QQuickItem *>("terrainInstanceControls");
@@ -812,7 +824,7 @@ int main(int argc, char **argv) {
                                 instanceScene["content"].toArray()[0].toObject()["text"].toString().toUtf8())
                                 .object();
         check(instanceInfo["terrain_instances"].toArray().size() == 1 &&
-                  instanceInfo["scene_nodes"].toArray().size() == 7,
+                  instanceInfo["scene_nodes"].toArray().size() == 8,
               "MCP reports actual terrain instances");
         const int composed = editor.world().height(0, 0);
         result = call("terrain_instance", {{"id", instanceId},
@@ -879,7 +891,7 @@ int main(int argc, char **argv) {
         check(editor.world().height(0, 0) > beforeImport, "remove mask restores contribution");
         editor.importHeightmap(QUrl::fromLocalFile(tmp.filePath("hill.png")));
         check(QTest::qWaitFor([&] { return !editor.assetBusy() && !editor.meshBusy(); }, 15000) &&
-                  editor.sceneNodes().size() == 8,
+                  editor.sceneNodes().size() == 9,
               "multiple instances in outliner");
         check(v->viewProjection() == cameraBeforeImport, "heightmap imports preserve the current camera");
         const auto topId = editor.selectedNode();
@@ -888,14 +900,14 @@ int main(int argc, char **argv) {
         editor.undo();
         check(editor.world().heights.instances[1].id == topId, "instance ordering undo");
         editor.removeTerrain();
-        check(editor.sceneNodes().size() == 7, "remove instance");
+        check(editor.sceneNodes().size() == 8, "remove instance");
         editor.undo();
-        check(editor.sceneNodes().size() == 8, "undo removal restores instance");
+        check(editor.sceneNodes().size() == 9, "undo removal restores instance");
         check(editor.save(QUrl::fromLocalFile(tmp.filePath("terrain.wbench"))), "save instance project");
         QFile::remove(tmp.filePath("hill.png"));
         QFile::remove(tmp.filePath("mask.png"));
         check(editor.open(QUrl::fromLocalFile(tmp.filePath("terrain.wbench"))) &&
-                  editor.sceneNodes().size() == 8,
+                  editor.sceneNodes().size() == 9,
               "embedded terrain reopens without PNGs");
         editor.setSelectedNode(topId);
         editor.setTool(-1);
@@ -1404,6 +1416,8 @@ int main(int argc, char **argv) {
         v->forceActiveFocus();
         point = v->mapToScene(QPointF(v->width() * .5, v->height() * .6)).toPoint();
         QTest::mouseMove(win, point);
+        const auto preHeldHit = v->hit();
+        const int preHeldHeight = preHeldHit.valid ? editor.world().height(preHeldHit.x, preHeldHit.z) : 0;
         QTest::mousePress(win, Qt::LeftButton, Qt::NoModifier, point);
         const auto anchored = v->hit();
         QTest::qWait(550);
@@ -1415,6 +1429,8 @@ int main(int argc, char **argv) {
         check(anchored.valid && held.x == anchored.x && held.z == anchored.z && held.y > anchored.y,
               "stationary held brush raises fixed XZ instead of repicking slope");
         editor.undo();
+        check(preHeldHit.valid && editor.world().height(preHeldHit.x, preHeldHit.z) == preHeldHeight,
+              "stationary held brush is one undoable stroke");
         editor.setRadius(12);
         editor.setBrushOption("decay", .5);
         check(QTest::qWaitFor([&] { return !editor.meshBusy(); }, 15000), "brush preview ready");
@@ -1439,7 +1455,7 @@ int main(int argc, char **argv) {
         check(editor.world().heights == beforeRegion.heights, "batch is one undo");
         editor.redo();
         check(editor.world().height(0, 0) == beforeRegion.height(0, 0) + 6, "batch redo");
-        const std::weak_ptr<wb::HeightDeltas> publishedRegion = editor.world().heights.layers[0].deltas;
+        const std::weak_ptr<const wb::TerrainEdits> publishedRegion = editor.world().heights.foundation;
         editor.undo();
         check(editor.save(QUrl::fromLocalFile(tmp.filePath("drop-source.wbench"))),
               "save native drop fixture");
@@ -1735,15 +1751,22 @@ int main(int argc, char **argv) {
         QTest::keyClick(win, Qt::Key_Y, Qt::ControlModifier);
         check(editor.world().height(remoteHit.x, remoteHit.z) > remoteHeight, "remote stroke redo");
         editor.undo();
-        // Unloaded model geometry must still gate volume and material tools.
+        // Distant volume/material edits now use authoritative geometry and a
+        // replacement patch; they must remain reversible without moving residency.
         v->frameWorld();
         check(QTest::qWaitFor([&] { return !editor.meshBusy(); }, 20000), "reset exact residency");
         for (int tool : {2, 3, 4}) {
             editor.setTool(tool);
             const auto rev = editor.revision();
+            const auto payload = editor.world().heights.foundation;
+            const auto exact = editor.scene()->exactArea;
             QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, projectFar(6000, 4000));
-            check(editor.revision() == rev && !editor.commandBusy(),
-                  "remote volume and material clicks do not write or leave active strokes");
+            check(editor.revision() > rev && !editor.commandBusy(),
+                  "remote volume and material clicks write one completed stroke");
+            check(QTest::qWaitFor([&] { return !editor.meshBusy(); }, 20000) && editor.scene()->exactArea == exact,
+                  "remote volume and material results preserve precision residency");
+            editor.undo();
+            check(editor.world().heights.foundation == payload, "remote volume and material single undo restores payload");
         }
         editor.setTool(6);
         editor.setSelection(5000, 3000, 6023, 4023);
@@ -2050,7 +2073,7 @@ int main(int argc, char **argv) {
             editor.addSculptLayer();
         QTest::qWait(100);
         auto *list = win->findChild<QQuickItem *>("sceneNodeList");
-        check(list && list->property("count").toInt() == 28, "stable model contains all scene nodes");
+        check(list && list->property("count").toInt() == 29, "stable model contains all scene nodes");
         list->setProperty("contentY", 360);
         QTest::qWait(80);
         const auto nodeId = editor.sceneNodes()[12].toMap()["id"].toString();

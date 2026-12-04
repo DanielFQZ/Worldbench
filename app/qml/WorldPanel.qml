@@ -18,7 +18,7 @@ Pane {
    SplitView.preferredHeight:250;SplitView.minimumHeight:120;spacing:2
    RowLayout{Layout.fillWidth:true;Layout.margins:8
     Label{text:"场景大纲";font.bold:true;color:Theme.text;Layout.fillWidth:true}
-    WorkbenchButton {text:"+ 地形层";onClicked:editor.addSculptLayer();enabled:!editor.assetBusy}
+    WorkbenchButton {text:"+ 全局雕刻层";onClicked:editor.addSculptLayer();enabled:!editor.assetBusy}
    }
    ListView {
     id:sceneList;objectName:"sceneNodeList"
@@ -79,7 +79,7 @@ Pane {
       id:eyeButton
       objectName:"eye_"+node.nodeId
       anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;width:30;height:28
-      flat:true;leftPadding:0;rightPadding:0;topPadding:0;bottomPadding:0;enabled:!editor.assetBusy
+      flat:true;leftPadding:0;rightPadding:0;topPadding:0;bottomPadding:0;enabled:!editor.assetBusy && node.nodeId!=="terrain-foundation"
       property bool shown:node.nodeVisible
       onShownChanged:eyeDrawing.requestPaint()
       contentItem:Canvas {
@@ -105,8 +105,8 @@ Pane {
     Layout.fillWidth:true;visible:!editor.creationDetails.valid && !editor.terrainDetails.valid && editor.selectedNode.indexOf("environment")!==0;spacing:12
     property var selectedLayer:editor.layerDetails
     Label{text:"详细信息";font.bold:true;Layout.margins:12;color:Theme.text}
-    WorkbenchTextField {text:parent.selectedLayer.name;Layout.fillWidth:true;Layout.margins:12;onEditingFinished:editor.renameSculptLayer(text)}
-    Label{text:"类型   相对高度雕刻层";color:Theme.secondary;Layout.leftMargin:12}
+    WorkbenchTextField {readOnly:parent.selectedLayer.foundation; text:parent.selectedLayer.name;Layout.fillWidth:true;Layout.margins:12;onEditingFinished:editor.renameSculptLayer(text)}
+    Label{text:parent.selectedLayer.foundation?"类型   基础地形实例（固定工程范围）":"类型   兼容全局雕刻层";color:Theme.secondary;Layout.leftMargin:12}
     Label{text:"尺寸   "+parent.selectedLayer.width+" × "+parent.selectedLayer.depth+" 方块";color:Theme.secondary;Layout.leftMargin:12}
     Label{text:"原点   X "+parent.selectedLayer.originX+" / Z "+parent.selectedLayer.originZ;color:Theme.secondary;Layout.leftMargin:12}
     Label{text:"高度   Y "+parent.selectedLayer.minY+" … "+parent.selectedLayer.maxY;color:Theme.secondary;Layout.leftMargin:12}
@@ -115,7 +115,7 @@ Pane {
     Label{text:"雕刻列   "+parent.selectedLayer.editedColumns;color:Theme.secondary;Layout.leftMargin:12}
     WorkbenchButton {text:"移除此雕刻层";visible:parent.selectedLayer.removable;Layout.fillWidth:true;Layout.margins:12;onClicked:editor.removeSculptLayer()}
     Label{text:"体素修改   "+parent.selectedLayer.overrideCells+" 格";color:Theme.secondary;Layout.leftMargin:12}
-    Label{text:"当前雕刻层记录高度增量，实例隐藏后仍以相同增量叠加；隐藏的层不能雕刻。独立体素建筑/洞穴不随高度移动。";color:Theme.muted;Layout.fillWidth:true;Layout.margins:12;wrapMode:Text.WordWrap}
+    Label{text:parent.selectedLayer.foundation?"基础实例固定工程范围。选中后笔刷只修改基础地形；被上层遮挡时可独显检查。":"兼容层保留原有全局高度修改，不归属某个实例。需要修改随实例变换时，请在大纲选择该地形实例。";color:Theme.muted;Layout.fillWidth:true;Layout.margins:12;wrapMode:Text.WordWrap}
     }
    }
   }

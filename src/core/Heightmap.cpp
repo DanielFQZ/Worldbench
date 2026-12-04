@@ -16,34 +16,44 @@ double HeightmapData::sample(double u, double v) const {
 QVector3D TerrainInstance::pivot() const {
     return {float(x + (width - 1) * .5), float(low + y), float(z + (depth - 1) * .5)};
 }
+QMatrix4x4 TerrainInstance::localToWorld() const {
+    QMatrix4x4 m;
+    m.translate(pivot());
+    m.rotate(float(rotationY), 0, 1, 0);
+    m.rotate(float(rotationX), 1, 0, 0);
+    m.rotate(float(rotationZ), 0, 0, 1);
+    m.scale(scaleX / 100.f, scaleY / 100.f, scaleZ / 100.f);
+    m.translate(-(width - 1) * .5f, -float(low), -(depth - 1) * .5f);
+    return m;
+}
 QRectF TerrainInstance::bounds() const {
     const double pi = 3.14159265358979323846 / 180;
     const double c = std::cos(rotationY * pi), s = std::sin(rotationY * pi), ca = std::cos(rotationX * pi),
                  sa = std::sin(rotationX * pi), cb = std::cos(rotationZ * pi), sb = std::sin(rotationZ * pi);
     const double sx = std::max(1, width - 1) * scaleX / 200., sz = std::max(1, depth - 1) * scaleZ / 200.,
-                 sy = std::max(.0001, (high - low) * scaleY / 100.);
+                 sy = std::max(.0001, double(std::max(std::abs(edits ? edits->minimum : 0),
+                     std::abs(high - low + (edits ? edits->maximum : 0)))) * scaleY / 100.);
     const double rx = std::abs(c * cb + s * sa * sb) * sx + std::abs(-c * sb + s * sa * cb) * sy +
                       std::abs(s * ca) * sz,
                  rz = std::abs(-s * cb + c * sa * sb) * sx + std::abs(s * sb + c * sa * cb) * sy +
                       std::abs(c * ca) * sz;
     return {x + (width - 1) * .5 - rx, z + (depth - 1) * .5 - rz, 2 * rx, 2 * rz};
 }
-double TerrainInstance::apply(double base, int worldX, int worldZ) const {
+bool TerrainInstance::surface(int worldX, int worldZ, double &value, double &u, double &v, double &alpha) const {
     if (!enabled || !image || opacity == 0)
-        return base;
+        return false;
     const double sx = std::max(1, width - 1) * scaleX / 100., sz = std::max(1, depth - 1) * scaleZ / 100.;
     const double sy = (high - low) * scaleY / 100.;
     const double cx = x + (width - 1) * .5, cz = z + (depth - 1) * .5;
     const double pi = 3.14159265358979323846 / 180;
     const double ay = rotationY * pi, c = std::cos(ay), sn = std::sin(ay);
-    double u, v, value;
     if (rotationX == 0 && rotationZ == 0) {
         const double dx = worldX - cx, dz = worldZ - cz;
         u = (c * dx - sn * dz) / sx + .5;
         v = (sn * dx + c * dz) / sz + .5;
         if (u < -1e-8 || u > 1 + 1e-8 || v < -1e-8 || v > 1 + 1e-8)
-            return base;
-        value = low + y + sy * image->sample(u, v);
+            return false;
+        value = low + y + sy * image->sample(u, v) + (edits ? edits->sample(u, v) * scaleY / 100. : 0.);
     } else {
         const double ax = rotationX * pi, az = rotationZ * pi, ca = std::cos(ax), sa = std::sin(ax),
                      cb = std::cos(az), sb = std::sin(az);
@@ -51,9 +61,11 @@ double TerrainInstance::apply(double base, int worldX, int worldZ) const {
         const double r[3][3] = {{c * cb + sn * sa * sb, -c * sb + sn * sa * cb, sn * ca},
                                 {ca * sb, ca * cb, -sa},
                                 {-sn * cb + c * sa * sb, sn * sb + c * sa * cb, c * ca}};
-        const double vy = std::max(.0001, sy);
+        const double vy = scaleY / 100.;
+        const double verticalExtent = std::max(std::abs(edits ? edits->minimum : 0),
+                                              std::abs(high - low + (edits ? edits->maximum : 0))) * vy;
         const double top =
-            low + y + std::abs(r[1][0]) * sx * .5 + std::abs(r[1][2]) * sz * .5 + std::abs(r[1][1]) * vy + 1;
+            low + y + std::abs(r[1][0]) * sx * .5 + std::abs(r[1][2]) * sz * .5 + std::abs(r[1][1]) * verticalExtent + 1;
         const double delta[3] = {worldX - cx, top - low - y, worldZ - cz};
         std::array<double, 3> o{}, d{};
         const double scales[3] = {sx, vy, sz};
@@ -64,11 +76,11 @@ double TerrainInstance::apply(double base, int worldX, int worldZ) const {
         o[0] += .5;
         o[2] += .5;
         double t = 1e30;
-        if (!image->raySample(o, d, t, u, v))
-            return base;
+        if (!image->raySample(o, d, t, u, v, high - low, edits.get()))
+            return false;
         value = top - t;
     }
-    double alpha = opacity / 100.;
+    alpha = opacity / 100.;
     if (mask)
         alpha *= mask->sample(u, v);
     if (blend == 4 && blendEdge > 0) {
@@ -83,6 +95,11 @@ double TerrainInstance::apply(double base, int worldX, int worldZ) const {
         double t = std::clamp(std::min({u, v, 1 - u, 1 - v}) / (feather / 100.), 0., 1.);
         alpha *= t * t * (3 - 2 * t);
     }
+    return alpha > 0;
+}
+double TerrainInstance::apply(double base, int worldX, int worldZ) const {
+    double value, u, v, alpha;
+    if (!surface(worldX, worldZ, value, u, v, alpha)) return base;
     double target = blend == 1   ? base + value
                     : blend == 2 ? std::max(base, value)
                     : blend == 3 ? std::min(base, value)
@@ -102,7 +119,7 @@ bool TerrainInstance::operator==(const TerrainInstance &o) const {
            z == o.z && width == o.width && depth == o.depth && low == o.low && high == o.high &&
            blend == o.blend && opacity == o.opacity && feather == o.feather &&
            blendSmoothness == o.blendSmoothness && blendEdge == o.blendEdge && enabled == o.enabled &&
-           same(image, o.image) && same(mask, o.mask) && y == o.y && rotationX == o.rotationX &&
+           same(image, o.image) && same(mask, o.mask) && same(edits, o.edits) && y == o.y && rotationX == o.rotationX &&
            rotationY == o.rotationY && rotationZ == o.rotationZ && scaleX == o.scaleX && scaleY == o.scaleY &&
            scaleZ == o.scaleZ;
 }
@@ -192,7 +209,7 @@ bool validateTerrain(const std::vector<TerrainInstance> &instances, QString &err
         return false;
     }
     for (const auto &i : instances) {
-        if (i.id.isEmpty() || i.id.size() > 80 || i.id == "terrain-base-1" || ids.contains(i.id) ||
+        if (i.id.isEmpty() || i.id.size() > 80 || i.id == "terrain-base-1" || i.id == "terrain-foundation" || ids.contains(i.id) ||
             i.librarySourceId.size() > 80 || i.librarySourceId == "terrain-base-1" ||
             i.name.isEmpty() || i.name.size() > 128 || i.sourceName.size() > 256 || i.maskName.size() > 256 ||
             !i.image || i.x < -2000000 || i.x > 2000000 || i.z < -2000000 || i.z > 2000000 || i.width < 1 ||

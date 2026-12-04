@@ -313,8 +313,8 @@ ExportResult exportMinecraft(const World &w, const QString &directory, std::atom
             if (!w.assets || w.assets->version != "1.20.1" || !w.assets->validate(w.palette[b], error))
                 throw std::runtime_error(("动态方块需要对应的 1.20.1 客户端资源：" + error).toStdString());
         };
-        for (const auto &[key, b] : w.overrides)
-            validateMaterial(b);
+        for (const auto *store : {&w.overrides, &w.layerCells})
+            for (const auto &[key, b] : *store) validateMaterial(b);
         if (w.generated)
             for (auto &[key, b] : w.generated->cells)
                 validateMaterial(b);

@@ -19,7 +19,7 @@ bool integer(QJsonValue value, qint64 low, qint64 high) {
 QByteArray digest(const QByteArray &bytes) {
     return QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
 }
-bool backupLegacy(const QString &path, QString &error) {
+bool backupLegacy(const QString &path, QString &error, bool instanceFormat) {
     QFile original(path);
     if (!original.exists())
         return true;
@@ -27,13 +27,14 @@ bool backupLegacy(const QString &path, QString &error) {
         error = original.errorString();
         return false;
     }
-    if (original.read(8) != "WBENCH01")
+    const auto magic = original.read(8);
+    if (magic != "WBENCH01" && !(instanceFormat && magic == "WBENCH09"))
         return true;
     original.seek(0);
     QString backup;
     for (int n = 0; n < 100; ++n) {
         backup = path.left(path.endsWith(".wbench", Qt::CaseInsensitive) ? path.size() - 7 : path.size()) +
-                 ".pre-v9" + (n ? QString("-%1").arg(n) : QString()) + ".wbench";
+                 (instanceFormat ? ".pre-v13" : ".pre-v9") + (n ? QString("-%1").arg(n) : QString()) + ".wbench";
         if (!QFile::exists(backup))
             break;
         backup.clear();
@@ -176,6 +177,40 @@ bool saveProject(const QString &path, const World &world, QString &error,
         if (!flush(explicitCells, false) || !flush(terrainCells, true))
             return false;
         auto metadata = projectMetadata(world, false);
+        uint64_t instanceCells = 0, instanceBytes = 0;
+        auto writeEdits = [&](const QString &id, const std::shared_ptr<const TerrainEdits> &e) {
+            if (!e) return true;
+            if (e->width < 1 || e->depth < 1 || e->width > 16384 || e->depth > 16384)
+                return fail("实例修改尺寸无效");
+            instanceCells += e->cells.size(); instanceBytes += e->heights.allocatedBytes();
+            if (instanceCells > 4 * 1024 * 1024 || instanceBytes > 512ull * 1024 * 1024)
+                return fail("实例修改超过400万格/512 MiB高度页预算");
+            QByteArray raw;
+            auto flush = [&](const char *kind) {
+                if (raw.isEmpty()) return true;
+                const bool ok = write({{"kind", kind}, {"target", id}}, raw); raw.clear(); return ok;
+            };
+            for (const auto &[index, value] : e->heights) {
+                if (index < 0 || index >= e->width * e->depth || value < -1000000 || value > 1000000)
+                    return fail("实例高度修改越界");
+                const auto pos = raw.size(); raw.resize(pos + 8);
+                qToLittleEndian<uint32_t>(uint32_t(index), raw.data() + pos);
+                qToLittleEndian<int32_t>(value, raw.data() + pos + 4);
+                if (raw.size() >= 8192 * 8 && !flush("instanceHeights")) return false;
+            }
+            if (!flush("instanceHeights")) return false;
+            for (const auto &[key, block] : e->cells) {
+                if (key < uint64_t(e->width) * e->depth || key >= uint64_t(e->width) * e->depth * 384 || block >= world.palette.size())
+                    return fail("实例方块修改越界");
+                const auto pos = raw.size(); raw.resize(pos + 12);
+                qToLittleEndian<uint64_t>(key, raw.data() + pos);
+                qToLittleEndian<uint32_t>(block, raw.data() + pos + 8);
+                if (raw.size() >= 8192 * 12 && !flush("instanceCells")) return false;
+            }
+            return flush("instanceCells");
+        };
+        if (!writeEdits("terrain-foundation", world.heights.foundation)) return false;
+        for (const auto &i : world.heights.instances) if (!writeEdits(i.id, i.edits)) return false;
         const auto creationBytes =
             QJsonDocument(metadata["creation"].toObject()).toJson(QJsonDocument::Compact);
         if (creationBytes.size() > 256ll * 1024 * 1024)
@@ -199,14 +234,15 @@ bool saveProject(const QString &path, const World &world, QString &error,
             return fail("工程超过1 GiB文件预算");
         if (file.write(compressed) != compressed.size())
             return fail(file.errorString());
-        QByteArray header = QByteArray("WBENCH09", 8) + QByteArray(12, '\0') + digest(raw);
+        const bool instanceFormat = metadata["format"].toInt() == 13;
+        QByteArray header = QByteArray(instanceFormat ? "WBENCH13" : "WBENCH09", 8) + QByteArray(12, '\0') + digest(raw);
         qToLittleEndian<uint64_t>(uint64_t(offset), header.data() + 8);
         qToLittleEndian<uint32_t>(uint32_t(compressed.size()), header.data() + 16);
         if (!file.seek(0) || file.write(header) != header.size())
             return fail(file.errorString());
         if (beforeCommit && !beforeCommit(error))
             return false;
-        if (!backupLegacy(path, error))
+        if (!backupLegacy(path, error, instanceFormat))
             return false;
         if (!file.commit())
             return fail(file.errorString());
@@ -231,7 +267,7 @@ bool loadProject(const QString &path, World &world, QString &error) {
             file.close();
             return loadLegacyProject(path, world, error);
         }
-        if (header.size() != HeaderSize || header.left(8) != "WBENCH09" || file.size() > MaxFile)
+        if (header.size() != HeaderSize || (header.left(8) != "WBENCH09" && header.left(8) != "WBENCH13") || file.size() > MaxFile)
             return fail("不支持的工程格式或文件超过1 GiB预算");
         const auto offset = qFromLittleEndian<uint64_t>(header.constData() + 8);
         const auto stored = qFromLittleEndian<uint32_t>(header.constData() + 16);
@@ -251,7 +287,8 @@ bool loadProject(const QString &path, World &world, QString &error) {
             return fail("分块工程索引JSON错误");
         const auto manifest = doc.object();
         auto metadata = manifest["world"].toObject();
-        if ((!integer(metadata["format"], 9, 9) && !integer(metadata["format"], 11, 11)) ||
+        if ((!integer(metadata["format"], 9, 9) && !integer(metadata["format"], 11, 11) && !integer(metadata["format"], 13, 13)) ||
+            ((header.left(8) == "WBENCH13") != (metadata["format"].toInt() == 13)) ||
             !integer(metadata["width"], 32, 16384) ||
             !integer(metadata["depth"], 32, 16384) || !manifest["blocks"].isArray() ||
             !manifest["hasDense"].isBool() || manifest["blocks"].toArray().size() > MaxRecords)
@@ -265,6 +302,18 @@ bool loadProject(const QString &path, World &world, QString &error) {
             layerDefs.toArray().isEmpty() || layerDefs.toArray().size() > 32)
             return fail("资源或雕刻层列表错误");
         ProjectPayload payload;
+        if (metadata["format"].toInt() == 13) {
+            if (!metadata["terrainEditLayers"].isArray() || metadata["terrainEditLayers"].toArray().size() > 33)
+                return fail("实例修改索引错误");
+            for (const auto &value : metadata["terrainEditLayers"].toArray()) {
+                const auto entry = value.toObject(); const auto id = entry["id"].toString();
+                if (id.isEmpty() || id.size() > 80 || payload.terrainEdits.contains(id) ||
+                    !integer(entry["width"], 1, 16384) || !integer(entry["depth"], 1, 16384))
+                    return fail("实例修改目标重复或尺寸错误");
+                payload.terrainEdits[id] = std::make_shared<TerrainEdits>(entry["width"].toInt(), entry["depth"].toInt());
+            }
+        }
+        uint64_t instanceCellCount = 0, instanceDeltaBytes = 0;
         std::vector<std::shared_ptr<HeightmapData>> images;
         uint64_t pixels = 0;
         for (const auto &value : imageDefs.toArray()) {
@@ -379,6 +428,30 @@ bool loadProject(const QString &path, World &world, QString &error) {
                 deltaBytes += payload.deltas[layer]->allocatedBytes() - before;
                 if (deltaBytes > 512ull * 1024 * 1024)
                     return fail("雕刻驻留数据超过512 MiB预算");
+            } else if (kind == "instanceHeights" || kind == "instanceCells") {
+                const auto target = entry["target"].toString();
+                if (!payload.terrainEdits.contains(target)) return fail("未声明的实例修改目标");
+                auto &e = *payload.terrainEdits[target];
+                const bool heights = kind == "instanceHeights";
+                const int stride = heights ? 8 : 12;
+                if (rawSize % stride) return fail("实例修改分块长度错误");
+                const auto beforeBytes = e.heights.allocatedBytes();
+                for (int pos = 0; pos < rawSize; pos += stride) {
+                    if (heights) {
+                        const uint32_t index = qFromLittleEndian<uint32_t>(bytes.constData() + pos);
+                        const int delta = qFromLittleEndian<int32_t>(bytes.constData() + pos + 4);
+                        if (index >= uint64_t(e.width) * e.depth || delta == 0 || delta < -1000000 || delta > 1000000 ||
+                            !e.heights.insert(int(index), delta)) return fail("实例高度键重复或越界");
+                    } else {
+                        const uint64_t key = qFromLittleEndian<uint64_t>(bytes.constData() + pos);
+                        const auto block = qFromLittleEndian<uint32_t>(bytes.constData() + pos + 8);
+                        if (key < uint64_t(e.width) * e.depth || key >= uint64_t(e.width) * e.depth * 384 ||
+                            !e.cells.emplace(key, block).second || ++instanceCellCount > 4 * 1024 * 1024)
+                            return fail("实例方块键重复或超出范围/预算");
+                    }
+                }
+                instanceDeltaBytes += e.heights.allocatedBytes() - beforeBytes;
+                if (instanceDeltaBytes > 512ull * 1024 * 1024) return fail("实例高度修改超出512 MiB预算");
             } else if (kind == "creation") {
                 if (!integer(entry["part"], creationParts, creationParts) ||
                     creationBytes.size() + bytes.size() > 256ll * 1024 * 1024)
