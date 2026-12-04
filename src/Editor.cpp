@@ -73,6 +73,7 @@ Editor::Editor(QObject *parent)
     m_surfaceWorkers.setMaxThreadCount(std::clamp(QThread::idealThreadCount() - 2, 1, 4));
     QSettings settings;
     m_exactRadiusChunks = std::clamp(settings.value("performance/exactRadiusChunks", 4).toInt(), 1, 12);
+    m_terrainMemoryPercent = std::clamp(settings.value("performance/terrainMemoryPercent", 50).toInt(), 5, 80);
     initializeSharedLibrary();
     initializeTerrainImporter();
     initializeFullRender();
@@ -136,7 +137,7 @@ Editor::Editor(QObject *parent)
         m_surfaceProgressTimer.stop();
         const auto result = m_meshWatcher.result();
         if (result && !result->error.isEmpty() && m_jobEpoch == m_epoch &&
-            result->sourceRevision == m_revision) {
+            result->sourceRevision == m_revision && m_jobMemoryBudget == terrainMemoryBytes()) {
             m_surfaceFailure = result->error;
             m_dirty.clear();
             m_farDirty = false;
@@ -153,7 +154,7 @@ Editor::Editor(QObject *parent)
         const bool activePreview =
             result && result->provisional && m_interactiveMesh && m_jobGesture == m_gesture;
         const bool correctQuality = result && (m_interactiveMesh ? activePreview : !result->provisional);
-        const bool valid = result && result->error.isEmpty() && m_jobEpoch == m_epoch && correctQuality &&
+        const bool valid = result && result->error.isEmpty() && m_jobEpoch == m_epoch && m_jobMemoryBudget == terrainMemoryBytes() && correctQuality &&
                            (sameRevision || activePreview || !m_rejectStaleMeshes);
         if (valid) {
             m_scene = result;
@@ -245,6 +246,17 @@ Editor::Editor(QObject *parent)
         emit resourceLoadFinished(true);
     });
     restoreBrushProfile();
+    dirtyAll();
+}
+
+void Editor::setTerrainMemoryPercent(int percent) {
+    percent = std::clamp(percent, 5, 80);
+    if (percent == m_terrainMemoryPercent) return;
+    m_terrainMemoryPercent = percent;
+    QSettings().setValue("performance/terrainMemoryPercent", percent);
+    m_surfaceFailure.clear();
+    // Keep the last complete view while retrying with the new allowance.
+    // An in-flight result built against another allowance is discarded.
     dirtyAll();
 }
 
@@ -1197,10 +1209,9 @@ uint64_t placementMeshBytes(const wb::ChunkMesh &m) {
 }
 // Rigid placements preserve terrain heights. Refresh only contact geometry, cutouts and color texels.
 bool refreshPlacementScene(wb::MeshScene &scene, const wb::World &w, const std::set<int> &chunks,
-                           const std::set<int> &columns, uint64_t serial) {
+                           const std::set<int> &columns, uint64_t serial, uint64_t budget) {
     if (!scene.surfaceMaterials || columns.size() > 4096 || chunks.size() > 32)
         return false;
-    const uint64_t budget = 512ull * 1024 * 1024;
     auto replace = [&](wb::MeshPtr &slot, wb::MeshPtr next, bool surface) {
         auto count = [&](const wb::ChunkMesh &m) {
             return (surface ? m.opaqueIndices.size() : m.opaque.size()) + m.transparent.size() +
@@ -1432,7 +1443,7 @@ void Editor::dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &b
                     scene->updatedChunks = scene->updatedFarTiles = 0;
                     scene->updatedSamples = 0;
                     const auto serial = ++m_meshSerial;
-                    if (!waterChanged && refreshPlacementScene(*scene, m_world, changed, columns, serial)) {
+                    if (!waterChanged && refreshPlacementScene(*scene, m_world, changed, columns, serial, terrainMemoryBytes())) {
                         scene->revision = serial;
                         scene->buildMilliseconds = publishTimer.elapsed();
                         scene->farMilliseconds = 0;
@@ -1496,10 +1507,12 @@ void Editor::startMesh() {
     const auto completed = m_surfaceCompleted;
     const auto sourceRevision = m_revision;
     const auto sourceEpoch = m_epoch;
+    const auto memoryBudget = terrainMemoryBytes();
+    m_jobMemoryBudget = memoryBudget;
     const auto cancel = m_meshCancel;
     auto *surfaceWorkers = &m_surfaceWorkers;
     m_meshWatcher.setFuture(QtConcurrent::run([snapshot = std::move(snapshot), old, serial, sourceRevision, sourceEpoch,
-                                               allFar, wanted, dirty = std::move(dirty),
+                                               memoryBudget, allFar, wanted, dirty = std::move(dirty),
                                                regions = std::move(regions), cancel, completed, patchSize,
                                                interactive, inspection, surfaceWorkers]() {
         QElapsedTimer timer;
@@ -1674,7 +1687,7 @@ void Editor::startMesh() {
             const int previewStride = jobs.size() >= 64 ? 16 : 8;
             std::atomic_uint64_t bytes{0};
             std::atomic_bool overBudget{false};
-            constexpr uint64_t limit = 512ull * 1024 * 1024;
+            const uint64_t limit = memoryBudget;
             auto cost = [](const wb::ChunkMesh &m) {
                 return uint64_t(
                     (m.opaque.size() + m.transparent.size() + m.water.size()) * sizeof(wb::Vertex) +
@@ -1717,7 +1730,8 @@ void Editor::startMesh() {
                     return mesh;
                 });
             if (overBudget.load() || bytes.load() > limit) {
-                next->error = "地形网格与颜色页超过512 MiB工作预算；保留原画面，未降低地形精度";
+                next->error = QString("场景网格与颜色页超过 %1 GiB 工作预算（本次累计 %2 GiB）；保留原画面。可在偏好设置 → 性能中提高地形工作内存比例")
+                                  .arg(limit / 1073741824., 0, 'f', 2).arg(bytes.load() / 1073741824., 0, 'f', 2);
                 return next;
             }
             if (cancel->load())

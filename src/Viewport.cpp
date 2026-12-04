@@ -506,7 +506,9 @@ void Viewport::resetCamera() {
     changedCamera();
 }
 QString Viewport::renderText() const {
-    const QString state = m_metrics->uploadFailed ? "显存上传失败，已保留上一画面 · " :
+    const QString state = m_metrics->uploadFailed ? QString("显存上传未完成，保留上一画面（新旧网格峰值 %1 GiB / 额度 %2 GiB）· ")
+                              .arg(m_metrics->uploadPeakBytes.load() / 1073741824., 0, 'f', 2)
+                              .arg(m_metrics->gpuBudgetBytes.load() / 1073741824., 0, 'f', 2) :
                           m_metrics->uploadPending ? "分批上传中，保留完整画面 · " : "";
     return state + QString("CPU提交 %1 ms · 上传 %2 MiB · 网格/颜色 %3 MiB · %4 次绘制 · 光影目标 %5 MiB · GPU %6 ms "
                    "· %7×%8 · 资产LOD %9")

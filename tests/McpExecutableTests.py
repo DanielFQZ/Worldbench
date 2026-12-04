@@ -89,7 +89,11 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
                     time.sleep(.1)
             def mutate(name, values=None, error=False):
                 return bridge.call(name, {**(values or {}), "expected_revision": ready()["revision"]}, error)
-            ready(mesh=True)
+            initial_info = ready(mesh=True)
+            budget_info = initial_info["preview"]
+            check(budget_info["physical_memory_bytes"] > 0 and budget_info["terrain_memory_percent"] == 50 and
+                  abs(budget_info["terrain_memory_budget_bytes"] * 2 - budget_info["physical_memory_bytes"]) <= 1,
+                  "installed executable detects physical RAM and applies fifty-percent work budget")
             check(bridge.call("catalog", {"query": "stone", "limit": 10})["matches"] > 0, "block catalog query")
             before = ready()["revision"]
             mutate("set_blocks", {"blocks": [{"position": [0, 100, 0], "block": "minecraft:glass"}]})

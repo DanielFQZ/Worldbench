@@ -134,6 +134,40 @@ static void runTerrainLibraryChecks(Editor &editor, QQuickWindow *window) {
     check(editor.setLibraryPath(QUrl::fromLocalFile(moved)), "copy and verify library at custom location");
     check(QFileInfo::exists(oldLibrary + "/library.json") && editor.libraryPath() == moved,
           "migration preserves original and switches configured directory");
+    check(editor.createWorld(3072, 2026, 24, 0, 28, true), "3K shallow-water terrain with populated disk library");
+    editor.setTerrainMemoryPercent(45); editor.setTerrainMemoryPercent(50);
+    check(QTest::qWaitFor([&] {return !editor.meshBusy() && !editor.commandBusy();}, 120000), "3K terrain finishes at updated budget");
+    check(editor.scene()->worldArea.width() == 3072 && editor.scene()->sourceRevision == editor.revision() &&
+              editor.scene()->error.isEmpty() && editor.world().heights.instances.empty() &&
+              editor.scene()->objects.empty() && editor.libraryAssets().size() >= 72,
+          "3K scene builds without loading unused library terrain or objects");
+    check(QTest::qWaitFor([&] {return viewport->renderMetrics()->renderedMeshRevision.load() == editor.scene()->revision;}, 60000),
+          "3K result reaches actual GPU display, not only CPU build");
+    check(editor.scene()->bufferBytes + editor.scene()->colorBytes > 512ull * 1024 * 1024,
+          "3K regression exceeds retired 512 MiB ceiling without reducing detail");
+    const auto firstMesh = editor.scene()->revision;
+    editor.setTerrainMemoryPercent(55);
+    check(QTest::qWaitFor([&] {return !editor.meshBusy() && editor.scene()->revision > firstMesh;}, 120000), "changing budget retries an already visible 3K scene");
+    check(QTest::qWaitFor([&] {return viewport->renderMetrics()->renderedMeshRevision.load() == editor.scene()->revision;}, 60000),
+          "large scene replacement uploads both snapshots beyond old fixed 1 GiB cap");
+    check(!viewport->uploadFailed() && viewport->renderMetrics()->uploadPeakBytes.load() > 1024ull * 1024 * 1024,
+          "actual GPU upload verifies hardware budget above retired fixed cap");
+    editor.setTerrainMemoryPercent(50);
+    check(QTest::qWaitFor([&] {return !editor.meshBusy() && viewport->renderMetrics()->renderedMeshRevision.load() == editor.scene()->revision;}, 120000), "reset memory default renders full replacement");
+    std::cout << "GPU budget=" << viewport->renderMetrics()->gpuBudgetBytes.load() << " peak=" << viewport->renderMetrics()->uploadPeakBytes.load() << std::endl;
+    const auto memoryInfo = bridge.call("world_info")["preview"].toObject();
+    check(memoryInfo["terrain_memory_budget_bytes"].toDouble() == double(editor.terrainMemoryBytes()) &&
+              memoryInfo["terrain_memory_percent"].toInt() == 50 && memoryInfo["surface_failure"].toString().isEmpty(),
+          "real MCP reports current memory allowance and successful 3K build");
+    std::cout << "3K budget bytes=" << editor.terrainMemoryBytes() << " mesh=" << editor.scene()->bufferBytes
+              << " colors=" << editor.scene()->colorBytes << " physicalGiB=" << editor.physicalMemoryGiB() << std::endl;
+    if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE")) {
+        const auto folder = qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE");
+        QFile report(folder + "/3k-memory.json");
+        check(report.open(QIODevice::WriteOnly), "3K evidence output");
+        report.write(QJsonDocument(bridge.call("world_info")).toJson());
+        check(window->grabWindow().save(folder + "/3k-memory.png"), "3K library and scene screenshot");
+    }
     check(editor.createWorld(128, 42, 10, 0, -60, true), "new project keeps global library"); settle();
     check(editor.libraryAssets().size() >= 72 && editor.world().heights.instances.empty(), "new world shares catalog only");
     bridge.call("creation", {{"action", "place_asset"}, {"asset_id", lateId}, {"x", 0}, {"y", 0}, {"z", 0},

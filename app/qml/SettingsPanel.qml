@@ -145,6 +145,16 @@ Item {
                     Label {text:"只缩放3D像素缓冲，界面文字、命中位置和地形精度不变。大窗口GPU耗时较高时可试75%。这是空间缩放，不是DLSS/FSR或插帧。";Layout.fillWidth:true;Layout.leftMargin:20;Layout.rightMargin:20;wrapMode:Text.WordWrap;color:Theme.secondary}
                     Label {text:"太阳阴影质量 · 近景 / 全图";Layout.leftMargin:20;color:Theme.text}
                     WorkbenchComboBox {objectName:"shadowQuality";Layout.fillWidth:true;Layout.leftMargin:20;Layout.rightMargin:20;model:["节省 · 1024 / 512","均衡 · 2048 / 1024","精细 · 4096 / 2048"];currentIndex:editor.cameraController?editor.cameraController.shadowQuality:2;onActivated:if(editor.cameraController)editor.cameraController.shadowQuality=currentIndex}
+                    Label {text:"地形工作内存";font.pixelSize:15;color:Theme.text;Layout.leftMargin:20}
+                    Label {objectName:"terrainMemorySummary";text:editor.physicalMemoryGiB>0 ? "物理内存 " + editor.physicalMemoryGiB.toFixed(1) + " GiB · 工作预算 " + editor.terrainMemoryGiB.toFixed(2) + " GiB" : "未能读取物理内存，暂用 512 MiB 工作预算";wrapMode:Text.WordWrap;Layout.fillWidth:true;Layout.leftMargin:20;Layout.rightMargin:20;color:Theme.accent}
+                    RowLayout {
+                        Layout.fillWidth:true;Layout.leftMargin:20;Layout.rightMargin:20
+                        WorkbenchSpinBox {objectName:"terrainMemoryPercent";from:5;to:80;value:editor.terrainMemoryPercent;editable:true;enabled:editor.physicalMemoryGiB>0;onValueModified:editor.terrainMemoryPercent=value}
+                        Label {text:"% 的物理内存";color:Theme.secondary}
+                        Item {Layout.fillWidth:true}
+                        WorkbenchButton {objectName:"resetTerrainMemory";text:"恢复 50%";onClicked:editor.terrainMemoryPercent=50}
+                    }
+                    Label {text:"控制场景网格与颜色数据的工作额度，默认50%，可设5%–80%；修改后自动重新构建，不改变地形精度。撤销、原始地形、构建临时数据和显存另有开销，软件总占用可能高于此值。未放置的资产库素材不计入场景网格。显存上传另按显卡驱动报告的额度控制。";wrapMode:Text.WordWrap;Layout.fillWidth:true;Layout.leftMargin:20;Layout.rightMargin:20;color:Theme.secondary}
                     Label { text: "全精度区域半径（区块）"; color: Theme.text; Layout.leftMargin: 20 }
                     RowLayout { Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20
                         WorkbenchSlider { id: exactRadius; from: 1; to: 12; stepSize: 1; snapMode: Slider.SnapAlways; value: editor.exactRadiusChunks; Layout.fillWidth: true; onMoved: editor.exactRadiusChunks = Math.round(value) }

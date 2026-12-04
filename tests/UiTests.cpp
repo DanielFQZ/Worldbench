@@ -245,6 +245,21 @@ int main(int argc, char **argv) {
             auto *settings = win->findChild<QObject *>("settingsContent");
             auto *dialog = win->findChild<QObject *>("editorSettingsDialog");
             check(settings && dialog, "preferences window exists");
+            check(editor.physicalMemoryGiB() > 0 && editor.terrainMemoryPercent() == 50 &&
+                      std::abs(editor.terrainMemoryGiB() * 2 - editor.physicalMemoryGiB()) < .00001,
+                  "default budget uses half the detected physical memory");
+            settings->setProperty("page", "performance");
+            QMetaObject::invokeMethod(dialog, "open"); QTest::qWait(100);
+            auto *budgetInput = win->findChild<QObject *>("terrainMemoryPercent");
+            check(budgetInput && budgetInput->setProperty("value", 35) && QMetaObject::invokeMethod(budgetInput, "valueModified") &&
+                      editor.terrainMemoryPercent() == 35, "performance control changes work budget");
+            { Editor other; check(other.terrainMemoryPercent() == 35 && other.terrainMemoryBytes() == editor.terrainMemoryBytes(), "budget preference persists across editor restart"); }
+            editor.setTerrainMemoryPercent(5); editor.setTerrainMemoryPercent(50);
+            check(QTest::qWaitFor([&] {return !editor.meshBusy();}, 30000), "changing budget during build settles with current allowance");
+            auto *resetBudget = win->findChild<QObject *>("resetTerrainMemory");
+            editor.setTerrainMemoryPercent(35);
+            check(resetBudget && QMetaObject::invokeMethod(resetBudget, "clicked") && editor.terrainMemoryPercent() == 50,
+                  "budget reset restores half-memory default");
             settings->setProperty("page", "shortcuts");
             QMetaObject::invokeMethod(dialog, "open");
             QTest::qWait(120);

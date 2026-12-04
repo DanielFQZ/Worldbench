@@ -17,6 +17,7 @@ struct RenderMetrics {
     std::atomic_bool visibleWater{false};
     std::atomic_bool uploadPending{false}, uploadFailed{false};
     std::atomic_uint uploadRetry{0};
+    std::atomic_uint64_t gpuBudgetBytes{0}, uploadPeakBytes{0};
 };
 
 class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {

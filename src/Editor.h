@@ -1,5 +1,6 @@
 #pragma once
 #include "core/Mesh.h"
+#include "core/MemoryBudget.h"
 #include "core/MinecraftExport.h"
 #include "core/RegionEdit.h"
 #include "core/World.h"
@@ -196,6 +197,14 @@ class Editor : public QObject {
     QString selectedNode() const { return m_selectedNode; }
     void setSelectedNode(const QString &node);
     QObject *cameraController() const { return m_cameraController; }
+    Q_PROPERTY(int terrainMemoryPercent READ terrainMemoryPercent WRITE setTerrainMemoryPercent NOTIFY changed)
+    Q_PROPERTY(double physicalMemoryGiB READ physicalMemoryGiB CONSTANT)
+    Q_PROPERTY(double terrainMemoryGiB READ terrainMemoryGiB NOTIFY changed)
+    int terrainMemoryPercent() const { return m_terrainMemoryPercent; }
+    double physicalMemoryGiB() const { return m_physicalMemoryBytes / 1073741824.; }
+    double terrainMemoryGiB() const { return terrainMemoryBytes() / 1073741824.; }
+    uint64_t terrainMemoryBytes() const { return wb::terrainMemoryBudget(m_physicalMemoryBytes, m_terrainMemoryPercent); }
+    void setTerrainMemoryPercent(int percent);
     int exactRadiusChunks() const { return m_exactRadiusChunks; }
     void setExactRadiusChunks(int value);
     bool exactPreviewEnabled() const { return m_exactPreviewEnabled; }
@@ -494,6 +503,9 @@ class Editor : public QObject {
     QString m_defaultFingerprint, m_loadingFingerprint;
     bool m_assetsLoading = false, m_meshActive = false, m_exportActive = false;
     bool m_interactiveMesh = false;
+    const uint64_t m_physicalMemoryBytes = wb::physicalMemoryBytes();
+    int m_terrainMemoryPercent = 50;
+    uint64_t m_jobMemoryBudget = 0;
     int m_exactRadiusChunks = 4;
     bool m_exactPreviewEnabled = true;
     std::atomic_bool m_cancelExport = false;

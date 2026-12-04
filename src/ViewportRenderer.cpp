@@ -13,6 +13,7 @@
 #include <cstring>
 #include <limits>
 #include <rhi/qrhi.h>
+#include <rhi/qrhi_platform.h>
 
 namespace {
 constexpr int UniformFloats = 200;
@@ -621,7 +622,17 @@ class Renderer final : public QQuickRhiItemRenderer {
             uint64_t peak = 0;
             for (const auto &[mesh, gpu] : m_chunks) peak += meshGpuBytes(*mesh);
             for (const auto &mesh : m_stageMeshes) if (!m_chunks.contains(mesh)) peak += meshGpuBytes(*mesh);
-            if (peak > 1024ull * 1024 * 1024) {
+            void *device = nullptr;
+#ifdef Q_OS_WIN
+            if (rhi()->backend() == QRhi::D3D11)
+                device = static_cast<const QRhiD3D11NativeHandles *>(rhi()->nativeHandles())->dev;
+#endif
+            const uint64_t gpuBudget = wb::graphicsMemoryBudget(device);
+            if (m_metrics) {
+                m_metrics->gpuBudgetBytes = gpuBudget;
+                m_metrics->uploadPeakBytes = peak;
+            }
+            if (peak > gpuBudget) {
                 m_failedScene = m_stagingScene;
                 m_stagingScene.reset();
                 m_stageMeshes.clear();
