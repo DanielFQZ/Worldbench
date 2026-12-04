@@ -934,3 +934,5 @@ P1 为应在新增功能前修复的崩溃/数据损失问题；P2 为正确性�
 参考 Epic 官方：[目录结构](https://dev.epicgames.com/documentation/en-us/unreal-engine/unreal-engine-directory-structure?application_version=5.6)、[Content Browser](https://dev.epicgames.com/documentation/en-us/unreal-engine/content-browser-in-unreal-engine?application_version=5.6)、[资产迁移](https://dev.epicgames.com/documentation/en-us/unreal-engine/migrating-assets-in-unreal-engine)。借鉴目录/迁移使用方式，不声称实现 UE 的全部功能。
 
 发布前专项：文件系统33项、目录项目/真实stdio桥接、73项素材库与3K显示/NTFS权限回归、完整创作GUI和正式EXE MCP流程均已通过；更新脚本37项与发布拒绝15项通过。保存后刷新目录曾因JSON缺省字段及顺序差异扰动revision，已统一目录快照并加入无改动刷新断言；MCP非法输入及取消不改修订号恢复通过。完整36套件与隔离发布验证待最终构建完成。
+
+首轮完整发布构建在测试编译阶段停止：格式整理重排了依赖 StabilityBridge 的内联测试头；已显式固定依赖顺序，并将 QDirIterator 提前声明。未产生分发包，重新运行完整构建。

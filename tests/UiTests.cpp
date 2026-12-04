@@ -4,6 +4,7 @@
 #include "core/Project.h"
 #include <QBuffer>
 #include <QDir>
+#include <QDirIterator>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QElapsedTimer>
@@ -34,14 +35,16 @@ static void check(bool b, const char *what) {
     if (!b)
         throw std::runtime_error(what);
 }
+// These inline integration suites use StabilityBridge declared by StabilityUiTests.
+// clang-format off
+#include "StabilityUiTests.h"
 #include "InstanceGestureTests.h"
 #include "PlacementFeedbackTests.h"
 #include "ProjectLibraryTests.h"
-#include "StabilityUiTests.h"
-#include "TerrainEditingUiTests.h"
 #include "TerrainLibraryTests.h"
+#include "TerrainEditingUiTests.h"
 #include "TerrainPerformance.h"
-#include <QDirIterator>
+// clang-format on
 class UpdateServiceTests {
 public:
     static void run(QQuickWindow *win, UpdateService &updater) {
