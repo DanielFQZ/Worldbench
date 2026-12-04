@@ -847,6 +847,7 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
         auto p = coord(args["position"], true);
         int tool = integer(args["tool"], 0, 5), radius = integer(args["radius"], 1, 16),
             strength = integer(args["strength"], 1, 4);
+        if (tool == 2 || tool == 3) throw std::runtime_error("体积笔刷已移除；请选择抬升、整平、涂绘或平滑");
         int material = args.contains("material_id")
                            ? integer(args["material_id"], 0, int(m_world.palette.size()) - 1)
                            : int(wb::Stone);

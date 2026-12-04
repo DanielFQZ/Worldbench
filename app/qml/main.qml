@@ -211,8 +211,6 @@ ApplicationWindow {
             MenuSeparator {}
             Action { text: "抬升 / 降低"; onTriggered: editor.tool = 0 }
             Action { text: "整平地表"; onTriggered: editor.tool = 1 }
-            Action { text: "体积挖除"; onTriggered: editor.tool = 2 }
-            Action { text: "体积填充"; onTriggered: editor.tool = 3 }
             Action { text: "材质涂绘"; onTriggered: editor.tool = 4 }
             Action { text: "平滑地形"; onTriggered: editor.tool = 5 }
             MenuSeparator {}
@@ -511,6 +509,28 @@ ApplicationWindow {
             else if (button === MessageDialog.Discard) win.finishAction()
             else {win.pendingAction = "";win.pendingProject=""}
         }
+    }
+    function useLibraryFolder(folder) { if (editor.setLibraryPath(folder)) librarySetup.close() }
+    Component.onCompleted: Qt.callLater(function() { if (editor.libraryNeedsSetup) librarySetup.open() })
+    Dialog {
+        id: librarySetup; objectName: "librarySetupDialog"
+        title: "选择资产库位置"; modal: true; anchors.centerIn: parent; width: 520
+        closePolicy: Popup.NoAutoClose
+        contentItem: ColumnLayout {
+            spacing: 14
+            Label {text: "当前资产库位置无法写入。请选择一个你有写入权限、空间充足的专用文件夹。以后所有工程共用这个位置。";wrapMode: Text.WordWrap;Layout.fillWidth: true;color: Theme.text}
+            Label {text: editor.libraryPath;wrapMode: Text.WrapAnywhere;Layout.fillWidth: true;color: Theme.secondary}
+            Label {text: "例如 D:/WorldbenchAssets。已有素材会复制并核验，原目录保留。";wrapMode: Text.WordWrap;Layout.fillWidth: true;color: Theme.secondary}
+            RowLayout {
+                Item {Layout.fillWidth: true}
+                WorkbenchButton {text: "稍后设置";onClicked: librarySetup.close()}
+                WorkbenchButton {objectName: "librarySetupChoose";text: "选择文件夹…";enabled: !editor.commandBusy && !editor.exportBusy;onClicked: librarySetupFolder.open()}
+            }
+        }
+    }
+    FolderDialog {
+        id: librarySetupFolder;objectName: "librarySetupFolder";title: "选择共享资产库专用文件夹"
+        onAccepted: win.useLibraryFolder(selectedFolder)
     }
     MessageDialog { id: errorBox; objectName:"errorDialog"; title: "Worldbench"; buttons: MessageDialog.Ok }
     FolderDialog { id: exportFolder; title: "选择存放新 Minecraft 存档的父目录"; onAccepted: { editor.rememberDialogFolder("exportParent",selectedFolder,true); exportParent.text = selectedFolder.toString() } onRejected: editor.rememberDialogFolder("exportParent",currentFolder,true) }

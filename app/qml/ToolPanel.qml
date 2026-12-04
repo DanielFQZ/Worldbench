@@ -5,7 +5,7 @@ import QtQuick.Layouts
 ColumnLayout {
  id:panel;objectName:"brushToolControls";spacing:8
  property var catalog:[]
- property bool usesMaterial:editor.tool>=2&&editor.tool<=4
+ property bool usesMaterial:editor.tool===4
  property bool surfaceTool:editor.tool===0||editor.tool===1||editor.tool===5
  property var options:editor.brushOptions
  function refresh(){catalog=editor.blockCatalog(search.text)}
@@ -14,7 +14,7 @@ ColumnLayout {
  Label{text:"绘制目标："+editor.layerDetails.activeName;Layout.fillWidth:true;Layout.margins:12;color:Theme.accent}
  WorkbenchCheckBox {objectName:"terrainSoloBrush";text:"独显绘制目标（不改变保存/导出）";checked:editor.terrainSolo;Layout.leftMargin:12;onToggled:editor.terrainSolo=checked}
  Label{text:"笔刷设置";font.pixelSize:14;font.bold:true;Layout.leftMargin:12;Layout.topMargin:2}
- Label{text:editor.tool<0?"选择模式 · 左键不修改地形":["抬升 / 降低","整平地表","体积挖除","体积填充","材质涂绘","平滑地形","矩形选区"][editor.tool];color:Theme.muted;Layout.leftMargin:12}
+ Label{text:editor.tool<0?"选择模式 · 左键不修改地形":["抬升 / 降低","整平地表","","","材质涂绘","平滑地形","矩形选区"][editor.tool];color:Theme.muted;Layout.leftMargin:12}
  RowLayout{
   Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
   Label{text:"局部半径";color:Theme.secondary}
@@ -51,7 +51,7 @@ ColumnLayout {
   Label{text:"平面下方深度（格）";color:Theme.secondary}
   WorkbenchSpinBox{returnFocusToViewport:true;Layout.fillWidth:true;from:1;to:383;value:panel.options.fillDepth;editable:true;onValueModified:editor.setBrushOption("fillDepth",value)}
  }
- Label{visible:editor.tool===1;text:panel.options.fillHoles?"表面补齐一层方块；下方指定深度内的空气填为石头，更深空腔保留。":"只补齐表面的一层方块，下方空腔保留。";Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;wrapMode:Text.WordWrap;color:Theme.secondary;font.pixelSize:11}
+ Label{visible:editor.tool===1;text:panel.options.fillHoles?"调整地表高度；下方指定深度内的已有空腔填为石头，更深空腔保留。":"调整地表高度，已有空腔保留。";Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;wrapMode:Text.WordWrap;color:Theme.secondary;font.pixelSize:11}
  WorkbenchCheckBox {Layout.leftMargin:8;text:"启用笔刷过滤";checked:panel.options.filterEnabled;onToggled:editor.setBrushOption("filterEnabled",checked)}
  ColumnLayout {
   visible:panel.options.filterEnabled;Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;spacing:8
@@ -70,9 +70,9 @@ ColumnLayout {
   WorkbenchComboBox{Layout.fillWidth:true;model:["不限材质","仅以下材质","排除以下材质"];currentIndex:panel.options.materialFilter;onActivated:editor.setBrushOption("materialFilter",currentIndex)}
   Label{visible:panel.options.materialFilter!==0;text:panel.options.filterBlock;Layout.fillWidth:true;wrapMode:Text.WrapAnywhere;color:Theme.secondary;font.pixelSize:11}
   WorkbenchButton {visible:panel.options.materialFilter!==0;text:"使用当前涂绘材质作为条件";Layout.fillWidth:true;onClicked:editor.setBrushOption("filterBlock",editor.materialLabel.split("[")[0])}
-  Label{text:"所有条件同时满足才会修改。坡度依据地形层高度；形状工具检测地表材质，体积工具逐格检测。";Layout.fillWidth:true;wrapMode:Text.WordWrap;color:Theme.secondary;font.pixelSize:11}
+  Label{text:"所有条件同时满足才会修改。坡度依据地形层高度；形状工具检测地表材质，材质涂绘逐格检测。";Layout.fillWidth:true;wrapMode:Text.WordWrap;color:Theme.secondary;font.pixelSize:11}
  }
- Label{visible:panel.usesMaterial;text:"填充 / 涂绘材质";font.bold:true;Layout.leftMargin:12;Layout.topMargin:8}
+ Label{visible:panel.usesMaterial;text:"涂绘材质";font.bold:true;Layout.leftMargin:12;Layout.topMargin:8}
  WorkbenchTextField {id:search;visible:panel.usesMaterial;objectName:"materialSearch";Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;placeholderText:"中文 / 拼音 / 首字母 / ID";selectByMouse:true;onTextEdited:searchTimer.restart()}
  Timer{id:searchTimer;interval:180;onTriggered:panel.refresh()}
  Label{visible:panel.usesMaterial;text:panel.catalog.length+" 个匹配方块";color:Theme.muted;font.pixelSize:11;Layout.leftMargin:12}
@@ -101,7 +101,7 @@ ColumnLayout {
   }
  }
  Label{visible:panel.usesMaterial;text:editor.materialLabel;wrapMode:Text.WrapAnywhere;Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;color:Theme.secondary;font.pixelSize:11}
- Label{text:editor.tool<0?"": ["左键抬升地表，Shift + 左键降低。", "左键将笔刷范围整平至命中高度。", "左键挖除体素，Shift + 左键用所选材质回填。", "左键填充所选材质，Shift + 左键挖除。", "左键涂绘表面材质。", "左键柔化局部高度差，保留体素阶梯外观与地下空腔。", "左键拖动选择矩形区域。"][editor.tool];Layout.fillWidth:true;Layout.margins:12;wrapMode:Text.WordWrap;color:Theme.muted}
+ Label{text:editor.tool<0?"": ["左键抬升地表，Shift + 左键降低。", "左键将笔刷范围整平至命中高度。", "", "", "左键涂绘表面材质。", "左键柔化局部高度差，保留体素阶梯外观与地下空腔。", "左键拖动选择矩形区域。"][editor.tool];Layout.fillWidth:true;Layout.margins:12;wrapMode:Text.WordWrap;color:Theme.muted}
  Repeater{
   model:panel.usesMaterial?editor.materialProperties:[]
   delegate:RowLayout{

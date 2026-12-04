@@ -7,6 +7,7 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
+#include <QTemporaryFile>
 #include <QUuid>
 
 namespace wb {
@@ -92,6 +93,20 @@ bool SharedLibrary::read(QString &error) {
             return false;
         }
     catalog = data;
+    return true;
+}
+bool SharedLibrary::writable(QString &error) const {
+    for (const auto &directory : {root, QDir(root).filePath("records")}) {
+        if (!QDir::isAbsolutePath(directory) || !regular(directory) || !QDir().mkpath(directory)) {
+            error = "资产库目录不可写：" + directory;
+            return false;
+        }
+        QTemporaryFile probe(QDir(directory).filePath(".write-check-XXXXXX"));
+        if (!probe.open() || probe.write("probe") != 5 || !probe.flush()) {
+            error = "资产库目录不可写：" + directory;
+            return false;
+        }
+    }
     return true;
 }
 bool SharedLibrary::begin(QString &error) {
@@ -181,10 +196,12 @@ bool SharedLibrary::copyTo(SharedLibrary &destination, QString &error) {
     // An unwriteable default install directory may not have a library yet.
     // Changing to a user-writable location must still work in that case.
     if (QFileInfo::exists(QDir(root).filePath("library.json"))) {
-        if (!begin(error))
+        if (!begin(error) && !read(error))
             return false;
+        error.clear();
     } else if (!read(error))
         return false;
+    const auto sourceCatalog = catalog;
     if (!destination.begin(error))
         return false;
     auto merged = destination.entries();
@@ -216,6 +233,13 @@ bool SharedLibrary::copyTo(SharedLibrary &destination, QString &error) {
     destination.catalog["removed"] = removed;
     destination.catalog["entries"] = merged;
     destination.catalog["folders"] = folders;
+    // If the source is read-only we cannot hold its write lock. Validate the
+    // catalog again before publishing a copied snapshot; never modify the source.
+    SharedLibrary current(root);
+    if (!current.read(error) || current.catalog != sourceCatalog) {
+        error = "复制期间源资产库发生变化，请重试；原库保留";
+        return false;
+    }
     return destination.commit(error);
 }
 } // namespace wb

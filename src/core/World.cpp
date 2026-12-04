@@ -490,8 +490,8 @@ void Stroke::reshapeSurface(int x, int z, int target, const BrushOptions &o) {
     Block cap = original[oldHeight - World::MinY];
     if (world.isAir(cap) || cap == Water || !world.models[cap]->full)
         cap = target <= world.seaLevel + 1 ? Sand : Grass;
-    if (world.theme.enabled && !pinned[oldHeight - World::MinY])
-        cap = world.theme.block(x, target, z, target, world.seaLevel);
+    if (!pinned[oldHeight - World::MinY])
+        cap = world.naturalBlock(x, target, z, target);
     changeHeight(world.column(x, z), target);
     const int currentHeight = world.heights[world.column(x, z)];
     for (int y = lower; y <= upper; ++y) {
@@ -499,8 +499,9 @@ void Stroke::reshapeSurface(int x, int z, int target, const BrushOptions &o) {
             changeCell(x, y, z, cap, currentHeight);
         else if (y < target) {
             const auto b = original[y - World::MinY];
-            // Generated solid soil follows the new theme; explicit material and air stay pinned.
-            if (world.theme.enabled && !pinned[y - World::MinY] && !world.isAir(b) && b != Water)
+            // Natural soil follows the new height, including newly raised ground.
+            // Only explicitly edited material/air is preserved below the cap.
+            if (!pinned[y - World::MinY])
                 continue;
             changeCell(x, y, z,
                        o.fillHoles && target - y <= std::clamp(o.fillDepth, 1, 383) && world.isAir(b) ? Stone

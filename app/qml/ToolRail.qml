@@ -7,7 +7,7 @@ Rectangle {
  Column {
   anchors.top: parent.top; anchors.topMargin:8; anchors.horizontalCenter:parent.horizontalCenter; spacing:4
   Repeater {
-   model:[{name:"选择 / 导航",tool:-1},{name:"抬升 / 降低",tool:0},{name:"整平地表",tool:1},{name:"体积挖除",tool:2},{name:"体积填充",tool:3},{name:"材质涂绘",tool:4},{name:"平滑地形",tool:5},{name:"矩形选区",tool:6}]
+   model:[{name:"选择 / 导航",tool:-1},{name:"抬升 / 降低",tool:0},{name:"整平地表",tool:1},{name:"材质涂绘",tool:4},{name:"平滑地形",tool:5},{name:"矩形选区",tool:6}]
    delegate:WorkbenchButton {
     required property var modelData
     width:36; height:36;leftPadding:4;rightPadding:4;topPadding:4;bottomPadding:4;checkable:true; checked:editor.tool===modelData.tool

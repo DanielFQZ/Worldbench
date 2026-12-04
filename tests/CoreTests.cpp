@@ -179,8 +179,8 @@ int main(int argc, char **argv) {
         Stroke raiseCap(raisedCap);
         raiseCap.stamp(plane, 1, 2, 4, Stone, false, constant);
         check(raisedCap.height(0, 0) == 10 && raisedCap.block(0, 10, 0) == Grass &&
-                  raisedCap.block(0, 9, 0) == Air,
-              "raising flatten builds one cap and preserves air below");
+                  raisedCap.block(0, 9, 0) == Dirt && raisedCap.overrides.empty(),
+              "raising flatten produces solid natural ground without artificial air or overrides");
         auto lowerCap = caveBefore;
         plane.y = 8;
         Stroke lowCap(lowerCap);

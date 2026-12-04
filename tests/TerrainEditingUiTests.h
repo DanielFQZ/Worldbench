@@ -63,11 +63,12 @@ static void runTerrainEditingChecks(Editor &editor, QQuickWindow *window) {
     settle();
     check(editor.world().heights == baseline, "PCG-dependent stroke remains one undo");
     for (int tool : {2, 3}) {
-        bridge.call("sculpt", {{"position", QJsonArray{128, 24, 0}},
-                               {"tool", tool},
-                               {"radius", 4},
-                               {"strength", 4},
-                               {"expected_revision", double(editor.revision())}});
+        // Preserve rendering compatibility for old caves and floating blocks,
+        // using the general MCP block API rather than retired volume brushes.
+        bridge.call("set_blocks", {{"blocks", QJsonArray{QJsonObject{
+            {"position", QJsonArray{128, tool == 2 ? 24 : 28, 0}},
+            {"block", tool == 2 ? "minecraft:air" : "minecraft:stone"}}}},
+            {"expected_revision", double(editor.revision())}});
         settle();
         const int id = (0 - editor.world().originZ) / 16 * editor.world().chunksX() +
                        (128 - editor.world().originX) / 16;
@@ -141,17 +142,18 @@ static void runTerrainEditingChecks(Editor &editor, QQuickWindow *window) {
     check(editor.world().heights.foundation == queuedBefore.foundation,
           "one undo restores queued path after target switch");
     editor.setSelectedNode("terrain-foundation");
-    editor.setTool(2);
+    editor.setTool(4);
+    editor.setMaterial(wb::Stone);
     editor.setRadius(3);
     editor.setStrength(4);
     const auto beforeVoxel = editor.world().layerCells;
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, screen({160.5, 25, .5}));
     settle();
     check(editor.world().layerCells != beforeVoxel,
-          "native distant volume brush is not blocked by exact residency");
+          "native distant material brush is not blocked by exact residency");
     bridge.call("undo", {{"expected_revision", double(editor.revision())}});
     settle();
-    check(editor.world().layerCells == beforeVoxel, "native distant voxel stroke undoes through MCP");
+    check(editor.world().layerCells == beforeVoxel, "native distant material stroke undoes through MCP");
     QTemporaryDir layerFiles;
     QImage source(33, 33, QImage::Format_Grayscale8);
     source.fill(128);
@@ -251,5 +253,29 @@ static void runTerrainEditingChecks(Editor &editor, QQuickWindow *window) {
     check(QTest::qWaitFor([&] { return !editor.fullRender()["busy"].toBool(); }, 15000) &&
               editor.fullRender()["state"] == "cancelled" && !QFile::exists(cancelledPath),
           "MCP cancellation leaves no partial destination");
+    check(editor.createWorld(512, 42, 24, 20, -60, false), "varied terrain residency regression fixture");
+    editor.setSelectedNode("terrain-foundation");
+    editor.setPreviewCenter(-160, -160); settle();
+    const auto exactCount = editor.scene()->chunks.size();
+    const auto precisionRadius = editor.exactRadiusChunks();
+    for (int tool : {1, 5}) {
+        const auto before = editor.world().heights;
+        editor.setTool(tool); editor.setRadius(16); editor.setStrength(4);
+        editor.beginStroke();
+        for (int z = -128; z <= 128; z += 32) for (int x = -128; x <= 128; x += 32)
+            editor.stamp({true, x, editor.world().height(x, z), z, {}, {0, 1, 0}, wb::Grass}, false);
+        editor.endStroke(); settle();
+        check(editor.world().heights != before, "large smooth/flatten stroke has actual edits");
+        editor.setPreviewCenter(160, 160); settle();
+        check(editor.scene()->editedChunkIds.empty() && editor.scene()->chunks.size() <= exactCount &&
+                  editor.exactRadiusChunks() == precisionRadius,
+              "leaving smooth/flatten area releases exact meshes without expanding precision range");
+        check(editor.scene()->bufferBytes + editor.scene()->colorBytes < 512ull * 1024 * 1024,
+              "repeated surface editing stays within working mesh budget");
+        bridge.call("undo", {{"expected_revision", double(editor.revision())}}); settle();
+        check(editor.world().heights == before, "large surface stroke is one real MCP undo");
+    }
+    editor.setTool(0); editor.setTool(2); editor.setTool(3);
+    check(editor.tool() == 0, "retired volume brushes cannot be selected programmatically");
     editor.setMcpEnabled(false);
 }

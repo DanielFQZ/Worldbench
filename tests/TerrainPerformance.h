@@ -72,7 +72,7 @@ static void terrainPerformance(Editor &editor, QQuickWindow *window, const QStri
         return QJsonObject{
             {"p50_ms", v[v.size() / 2]}, {"p95_ms", v[size_t((v.size() - 1) * .95)]}, {"max_ms", v.back()}};
     };
-    for (int tool = 0; tool < 6; ++tool) {
+    for (int tool : {0, 1, 4, 5}) {
         editor.setTool(tool);
         editor.setRadius(16);
         editor.setStrength(1);

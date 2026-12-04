@@ -95,6 +95,9 @@ class Editor : public QObject {
     QStringList libraryFolders() const;
     Q_PROPERTY(QString libraryPath READ libraryPath NOTIFY changed)
     QString libraryPath() const { return m_sharedLibraryPath; }
+    Q_PROPERTY(bool libraryNeedsSetup READ libraryNeedsSetup NOTIFY changed)
+    bool libraryNeedsSetup() const { return m_libraryNeedsSetup; }
+    Q_INVOKABLE bool checkLibraryLocation();
     Q_INVOKABLE bool setLibraryPath(const QUrl &directory);
     Q_INVOKABLE bool refreshLibrary();
     Q_INVOKABLE bool prepareLibraryAsset(const QString &id);
@@ -390,6 +393,7 @@ class Editor : public QObject {
     double m_placementGenerationMs = 0;
     mutable uint64_t m_creationSummaryRevision = 0;
     mutable QVariantMap m_creationSummary;
+    bool m_libraryNeedsSetup = false;
     mutable uint64_t m_libraryRevision = 0;
     mutable QVariantList m_libraryRows;
     struct CreationControl {

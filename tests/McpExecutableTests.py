@@ -105,6 +105,10 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             check(all(filled["palette"][i] == "minecraft:stone" for i in filled["blocks"]), "redo restores fill")
             mutate("sculpt_layer", {"action": "add"})
             mutate("sculpt", {"position": [4, 30, 4], "tool": 0, "radius": 1, "strength": 1})
+            revision_before_retired = ready()["revision"]
+            for retired in (2, 3):
+                mutate("sculpt", {"position": [4, 30, 4], "tool": retired, "radius": 1, "strength": 1}, error=True)
+            check(ready()["revision"] == revision_before_retired, "retired volume brushes reject without mutation")
             job = mutate("height_region", {"min": [-2, -2], "max": [2, 2], "offset": 1})
             deadline = time.monotonic() + 30
             while job["state"] not in ("completed", "failed", "cancelled"):

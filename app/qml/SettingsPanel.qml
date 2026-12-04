@@ -179,8 +179,6 @@ Item {
                         ListElement { action: "scaleGizmo"; label: "缩放操纵器" }
                         ListElement { action: "toolCycle"; label: "抬升 / 连续或长按循环工具" }
                         ListElement { action: "toolFlatten"; label: "整平地表" }
-                        ListElement { action: "toolCarve"; label: "体积挖除" }
-                        ListElement { action: "toolFill"; label: "体积填充" }
                         ListElement { action: "toolPaint"; label: "材质涂绘" }
                         ListElement { action: "toolSmooth"; label: "平滑地形" }
                         ListElement { action: "toolSelect"; label: "矩形选区" }

@@ -27,7 +27,7 @@ static bool covers(const wb::ChunkMesh &mesh, float x, float z, bool water = fal
     }
     return false;
 }
-// Reference contract: preserve every old voxel below the new cap (except an
+// Reference contract: preserve explicit edits below the new cap (except an
 // explicit fill-holes request). Deliberately scan the entire original column.
 static void referenceFlatten(wb::World &w, int x, int z, int target, const wb::BrushOptions &o) {
     const int old = w.heights[w.column(x, z)];
@@ -41,11 +41,11 @@ static void referenceFlatten(wb::World &w, int x, int z, int target, const wb::B
     }
     auto cap = blocks[old + 64];
     if (w.isAir(cap) || cap == wb::Water || !w.models[cap]->full) cap = target <= w.seaLevel + 1 ? wb::Sand : wb::Grass;
-    if (w.theme.enabled && !pinned[old + 64]) cap = w.theme.block(x, target, z, target, w.seaLevel);
+    if (!pinned[old + 64]) cap = w.naturalBlock(x, target, z, target);
     w.heights.set(w.column(x, z), target);
     for (int y = wb::World::MinY + 1; y <= upper; ++y) {
         const auto oldBlock = blocks[y + 64];
-        if (y < target && w.theme.enabled && !pinned[y + 64] && !w.isAir(oldBlock) && oldBlock != wb::Water) continue;
+        if (y < target && !pinned[y + 64]) continue;
         auto block = y == target ? cap : y < target ?
             (o.fillHoles && target - y <= o.fillDepth && w.isAir(oldBlock) ? wb::Stone : oldBlock) :
             (w.isAir(oldBlock) ? oldBlock : wb::Air);
@@ -61,6 +61,27 @@ int main(int argc, char **argv) {
     try {
         terrainLayerChecks();
         wb::WorldOptions options; options.width = 512; options.baseHeight = 24; options.flat = true;
+        // Existing material-only records must no longer pin whole exact chunks.
+        auto materialOnly = wb::World::create(options);
+        materialOnly.setBlock(100, 24, 10, wb::Stone);
+        check(wb::editedTerrainChunks(materialOnly).empty(), "surface material edits use distant color pages");
+        materialOnly.layerCells[materialOnly.key(101, 23, 10)] = wb::Dirt;
+        check(wb::editedTerrainChunks(materialOnly).empty(), "instance soil records do not pin exact terrain");
+        materialOnly.setBlock(100, 20, 10, wb::Air);
+        check(!wb::editedTerrainChunks(materialOnly).empty(), "real old cavities retain geometric representation");
+        for (int tool : {1, 5}) {
+            auto natural = wb::World::create(options);
+            for (int z = -8; z <= 8; ++z) for (int x = -8; x <= 8; ++x)
+                natural.heights.set(natural.column(x, z), 24 + (x + z + 16) % 7);
+            const auto before = natural;
+            wb::Stroke stroke(natural);
+            check(stroke.stamp({true, 0, 28, 0, {}, {0, 1, 0}, wb::Grass}, tool, 8, 4, wb::Stone, false), "surface brush changes varied ground");
+            check(natural.overrides.empty() && wb::editedTerrainChunks(natural).empty(), "surface brush adds only height data, no permanent exact patches");
+            for (int z = -8; z <= 8; ++z) for (int x = -8; x <= 8; ++x)
+                check(!natural.isAir(natural.block(x, natural.height(x, z) - 1, z)), "surface brush does not create air beneath raised surface");
+            natural.apply(stroke.finish("surface"), false);
+            check(natural.heights == before.heights && natural.overrides == before.overrides, "surface brush undo restores original data");
+        }
         auto w = wb::World::create(options);
         w.setBlock(100, 30, 10, wb::Glass);
         const auto original = w;

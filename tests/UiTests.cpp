@@ -87,7 +87,13 @@ int main(int argc, char **argv) {
     KDDockWidgets::initFrontend(KDDockWidgets::FrontendType::QtQuick);
     qmlRegisterType<Viewport>("Worldbench", 1, 0, "VoxelViewport");
     qmlRegisterUncreatableType<Editor>("Worldbench", 1, 0, "WorldEditor", "Application instance only");
+    if (app.arguments().contains("--terrain-library-only")) {
+        const auto blocked = settingsRoot.filePath("blocked-library");
+        QFile file(blocked); file.open(QIODevice::WriteOnly); file.write("protected"); file.close();
+        QSettings().setValue("library/path", blocked);
+    }
     Editor editor;
+    QObject::connect(&editor, &Editor::failure, [](const QString &error) {std::cerr << "Editor failure: " << error.toStdString() << std::endl;});
     UpdateService updater;
     QQmlApplicationEngine engine;
     KDDockWidgets::QtQuick::Platform::instance()->setQmlEngine(&engine);
@@ -126,6 +132,21 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (app.arguments().contains("--terrain-library-only")) {
+            auto *setup = win->findChild<QObject *>("librarySetupDialog");
+            auto *folder = win->findChild<QObject *>("librarySetupFolder");
+            check(setup && folder && QTest::qWaitFor([&] {return setup->property("visible").toBool();}),
+                  "unwritable startup library immediately opens location setup");
+            check(!editor.setLibraryPath(QUrl::fromLocalFile(editor.libraryPath())) && setup->property("visible").toBool(),
+                  "unwritable selection keeps setup available");
+            check(QTest::qWaitFor([&] {return !editor.meshBusy();}, 30000), "startup setup fixture settles");
+            const auto capture = settingsRoot.filePath("library-setup.png");
+            win->grabWindow().save(capture);
+            if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE"))
+                QFile::copy(capture, qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE") + "/library-setup.png");
+            check(QDir().mkpath(settingsRoot.filePath("chosen-library")), "directory picker fixture exists");
+            check(QMetaObject::invokeMethod(win, "useLibraryFolder", Q_ARG(QVariant, QUrl::fromLocalFile(settingsRoot.filePath("chosen-library")))) &&
+                      !editor.libraryNeedsSetup() && QTest::qWaitFor([&] {return !setup->property("visible").toBool();}),
+                  "directory picker acceptance handler saves location and closes startup setup");
             runTerrainLibraryChecks(editor, win);
             std::cout << "PASS " << checks << " terrain library checks\n";
             return 0;
@@ -321,7 +342,7 @@ int main(int argc, char **argv) {
         v->forceActiveFocus();
         QTest::keyClick(win, Qt::Key_1);
         check(editor.tool() == 0, "first 1 selects raise");
-        for (int expected : {1, 2, 3, 4, 5, 6, -1, 0}) {
+        for (int expected : {1, 4, 5, 6, -1, 0}) {
             QTest::keyClick(win, Qt::Key_1);
             check(editor.tool() == expected, "repeated 1 cycles every tool including navigation");
         }
@@ -477,13 +498,14 @@ int main(int argc, char **argv) {
         QTest::keyRelease(win, Qt::Key_W);
         QTest::mouseRelease(win, Qt::RightButton, Qt::NoModifier, point);
         v->resetCamera();
-        editor.setTool(2);
+        editor.setTool(4);
+        editor.setMaterial(wb::Stone);
         point = v->mapToScene(QPointF(v->width() * .58, v->height() * .61)).toPoint();
         const auto previous = editor.world().layerCells;
         QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, point);
-        check(editor.world().layerCells != previous, "volume carve through viewport");
+        check(editor.world().layerCells != previous, "material paint through viewport");
         editor.undo();
-        check(editor.world().layerCells == previous, "volume undo");
+        check(editor.world().layerCells == previous, "material paint undo");
         QElapsedTimer elapsed;
         elapsed.start();
         check(QTest::qWaitFor([&] { return !editor.meshBusy(); }, 15000), "dirty mesh drains");
@@ -1756,18 +1778,18 @@ int main(int argc, char **argv) {
         // replacement patch; they must remain reversible without moving residency.
         v->frameWorld();
         check(QTest::qWaitFor([&] { return !editor.meshBusy(); }, 20000), "reset exact residency");
-        for (int tool : {2, 3, 4}) {
+        for (int tool : {4}) {
             editor.setTool(tool);
             const auto rev = editor.revision();
             const auto payload = editor.world().heights.foundation;
             const auto exact = editor.scene()->exactArea;
             QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, projectFar(6000, 4000));
             check(editor.revision() > rev && !editor.commandBusy(),
-                  "remote volume and material clicks write one completed stroke");
+                  "remote material clicks write one completed stroke");
             check(QTest::qWaitFor([&] { return !editor.meshBusy(); }, 20000) && editor.scene()->exactArea == exact,
-                  "remote volume and material results preserve precision residency");
+                  "remote material results preserve precision residency");
             editor.undo();
-            check(editor.world().heights.foundation == payload, "remote volume and material single undo restores payload");
+            check(editor.world().heights.foundation == payload, "remote material single undo restores payload");
         }
         editor.setTool(6);
         editor.setSelection(5000, 3000, 6023, 4023);

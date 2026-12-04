@@ -161,5 +161,44 @@ static void runTerrainLibraryChecks(Editor &editor, QQuickWindow *window) {
           "failed copy does not switch or damage original library");
     check(editor.importLibraryDrop({native}, ""), "reimport exported native asset after deletion");
     check(editor.placeAssetInstance(lateId, 10, 0, 10), "reimported native terrain can be placed"); settle();
+    {
+        const auto configured = QSettings().value("library/path");
+        const auto blocked = files.filePath("not-a-directory");
+        QFile file(blocked); check(file.open(QIODevice::WriteOnly) && file.write("keep") == 4, "blocked library fixture"); file.close();
+        QSettings().setValue("library/path", blocked);
+        Editor startup;
+        QObject::connect(&startup, &Editor::failure, &feedback, [](const QString &error) { std::cerr << "Startup library: " << error.toStdString() << std::endl; });
+        check(startup.libraryNeedsSetup(), "startup detects unusable library before first import");
+        check(startup.setLibraryPath(QUrl::fromLocalFile(files.filePath("writable-startup-library"))) && !startup.libraryNeedsSetup(),
+              "choosing writable directory completes startup setup without elevation");
+        Editor restarted;
+        check(!restarted.libraryNeedsSetup() && restarted.libraryPath() == startup.libraryPath(), "restart remembers valid library path");
+        check(file.open(QIODevice::ReadOnly) && file.readAll() == "keep", "failed default location is not modified");
+        QSettings().setValue("library/path", configured);
+    }
+#ifdef Q_OS_WIN
+    {
+        const auto protectedPath = editor.libraryPath();
+        check(protectedPath.startsWith(files.path() + '/'), "ACL fixture is inside disposable test directory");
+        QProcess identity; identity.start("whoami", {"/user", "/fo", "csv", "/nh"});
+        check(identity.waitForFinished(5000) && identity.exitCode() == 0, "test user SID");
+        const auto sid = QString::fromLocal8Bit(identity.readAllStandardOutput()).trimmed().split(',').last().remove('"');
+        check(sid.startsWith("S-1-"), "valid disposable ACL identity");
+        const QStringList paths{protectedPath, protectedPath + "/records"};
+        struct RestoreAcl {
+            QStringList paths; QString sid;
+            ~RestoreAcl() { for (const auto &path : paths) QProcess::execute("icacls", {QDir::toNativeSeparators(path), "/remove:d", "*" + sid}); }
+        } restore{paths, sid};
+        for (const auto &path : paths)
+            check(QProcess::execute("icacls", {QDir::toNativeSeparators(path), "/deny", "*" + sid + ":(W)"}) == 0,
+                  "deny writes only in test library fixture");
+        check(!editor.checkLibraryLocation() && editor.libraryNeedsSetup(), "actual NTFS write denial triggers location setup");
+        const auto originalCount = editor.libraryAssets().size();
+        check(editor.setLibraryPath(QUrl::fromLocalFile(files.filePath("copied-readonly-library"))) &&
+                  !editor.libraryNeedsSetup() && editor.libraryAssets().size() == originalCount,
+              "read-only library migrates without UAC and retains all entries");
+        check(QFileInfo::exists(protectedPath + "/library.json"), "read-only source preserved");
+    }
+#endif
     editor.setMcpEnabled(false);
 }

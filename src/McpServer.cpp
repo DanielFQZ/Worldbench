@@ -87,7 +87,7 @@ QJsonArray toolList() {
          {"expected_revision", revision}},
         {"min", "max", "block", "expected_revision"}, false);
     add("sculpt",
-        "Apply one terrain brush stamp. Tools: 0 raise/lower, 1 flatten, 2 carve, 3 fill, 4 paint, 5 smooth. "
+        "Apply one terrain brush stamp. Tools: 0 raise/lower, 1 flatten, 4 paint, 5 smooth. "
         "radius "
         "1..16, strength 1..4. material_id is a read_region palette index (default stone). reverse flips the "
         "tool. Flatten preserves cavities and caps the surface; fill_holes optionally fills air to "
@@ -96,7 +96,7 @@ QJsonArray toolList() {
         "Legacy sculpt-layer IDs remain valid explicit targets.",
         {{"position", position},
          {"target_id", str},
-         {"tool", QJsonObject{{"type", "integer"}, {"minimum", 0}, {"maximum", 5}}},
+         {"tool", QJsonObject{{"type", "integer"}, {"enum", QJsonArray{0, 1, 4, 5}}}},
          {"radius", QJsonObject{{"type", "integer"}, {"minimum", 1}, {"maximum", 16}}},
          {"strength", QJsonObject{{"type", "integer"}, {"minimum", 1}, {"maximum", 4}}},
          {"material_id", integer},

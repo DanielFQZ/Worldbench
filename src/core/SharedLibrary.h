@@ -12,6 +12,7 @@ class SharedLibrary {
     QString root;
     QJsonObject catalog;
     bool read(QString &error);
+    bool writable(QString &error) const;
     bool begin(QString &error);
     bool commit(QString &error);
     bool put(QJsonObject row, const World &payload, const QString &expected, QString &error);

@@ -59,7 +59,7 @@ QString defaultShortcut(const QString &action) {
         {"undo", "Ctrl+Z"},          {"redo", "Ctrl+Y"},  {"clearSelection", "Ctrl+D"},
         {"deleteTerrain", "Delete"}, {"focus", "F"},      {"translateGizmo", "W"},
         {"rotateGizmo", "E"},        {"scaleGizmo", "R"}, {"toolCycle", "1"},
-        {"toolFlatten", "2"},        {"toolCarve", "3"},  {"toolFill", "4"},
+        {"toolFlatten", "2"},
         {"toolPaint", "5"},          {"toolSmooth", "6"}, {"toolSelect", "7"},
         {"toolNavigate", "0"}, {"assetLibrary", "Ctrl+Space"}, {"redoAlternate", "Ctrl+Shift+Z"}, {"cancelSelection", "Esc"},
         {"brushSmaller", "["}, {"brushLarger", "]"}};
@@ -573,6 +573,7 @@ QJsonObject Editor::regionJobInfo() const {
             {"error", m_regionError}};
 }
 void Editor::setTool(int v) {
+    if (v == 2 || v == 3) return; // Retired volume brushes; retain old project data.
     endStroke();
     saveBrushProfile();
     m_tool = m_inspectionOnly ? -1 : std::clamp(v, -1, 6);
@@ -1513,7 +1514,8 @@ void Editor::startMesh() {
         next->creation = snapshot.creation;
         next->editedCells = snapshot.overrides;
         next->instanceCells = snapshot.layerCells;
-        next->editedChunkIds = old->editedCells == snapshot.overrides && old->instanceCells == snapshot.layerCells
+        next->editedChunkIds = old->editedCells == snapshot.overrides && old->instanceCells == snapshot.layerCells &&
+                                      old->generated == snapshot.generated && !allFar && regions.empty()
                                   ? old->editedChunkIds : wb::editedTerrainChunks(snapshot);
         next->worldArea = QRect(snapshot.originX, snapshot.originZ, snapshot.width, snapshot.depth);
         next->seaSurface = float(snapshot.seaLevel + 1);

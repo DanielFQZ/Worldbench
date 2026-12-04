@@ -742,7 +742,7 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
             if (!e->isAutoRepeat() || !m_toolCycleClock.isValid() || m_toolCycleClock.elapsed() >= 220) {
                 const bool consecutive = m_toolCycleActive && m_toolCycleLast == m_editor->tool() &&
                                          m_toolCycleClock.elapsed() < 1500;
-                m_editor->setTool(consecutive ? (m_editor->tool() == 6 ? -1 : m_editor->tool() + 1) : 0);
+                m_editor->setTool(consecutive ? (m_editor->tool() == 6 ? -1 : m_editor->tool() == 1 ? 4 : m_editor->tool() + 1) : 0);
                 m_toolCycleLast = m_editor->tool();
                 m_toolCycleActive = true;
                 m_toolCycleClock.restart();
@@ -753,7 +753,7 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
         const std::array<QString, 7> actions{"toolNavigate", "toolFlatten", "toolCarve", "toolFill",
                                              "toolPaint",    "toolSmooth",  "toolSelect"};
         for (int i = 0; i < int(actions.size()); ++i) {
-            if (matchesShortcut(e, m_editor->shortcut(actions[i]))) {
+            if (i != 2 && i != 3 && matchesShortcut(e, m_editor->shortcut(actions[i]))) {
                 m_editor->setTool(i == 0 ? -1 : i);
                 e->accept();
                 return;

@@ -29,6 +29,16 @@ void Editor::initializeSharedLibrary() {
         m_sharedCatalog = store.catalog;
     else
         m_status = error;
+    checkLibraryLocation();
+}
+bool Editor::checkLibraryLocation() {
+    QString error;
+    const bool needed = !wb::SharedLibrary(m_sharedLibraryPath).writable(error);
+    if (needed != m_libraryNeedsSetup) {
+        m_libraryNeedsSetup = needed;
+        emit changed();
+    }
+    return !needed;
 }
 QStringList Editor::libraryFolders() const {
     auto result = m_world.creation.folders;
@@ -61,7 +71,7 @@ bool Editor::setLibraryPath(const QUrl &directory) {
     const auto path = QDir::cleanPath(wb::ProjectSession::canonicalPath(directory.toLocalFile()));
     const auto current = QDir::cleanPath(m_sharedLibraryPath);
     if (path.compare(current, Qt::CaseInsensitive) == 0)
-        return true;
+        return checkLibraryLocation();
     const auto runtime = QDir::cleanPath(QCoreApplication::applicationDirPath());
     if (path == QDir(path).rootPath() || path.compare(runtime, Qt::CaseInsensitive) == 0 ||
         (path.startsWith(runtime + '/', Qt::CaseInsensitive) &&
@@ -101,6 +111,7 @@ bool Editor::setLibraryPath(const QUrl &directory) {
         return false;
     }
     m_sharedLibraryPath = path;
+    m_libraryNeedsSetup = false;
     ++m_revision;
     m_sharedCatalog = destination.catalog;
     m_libraryRevision = 0;

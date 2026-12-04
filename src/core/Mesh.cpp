@@ -6,19 +6,29 @@ namespace wb {
 std::set<int> editedTerrainChunks(const World &w) {
     std::set<int> ids;
     for (const auto *store : {&w.overrides, &w.layerCells})
-      for (const auto &[id, page] : store->pages()) {
-        ids.insert(id);
-        for (const auto &[key, block] : *page) {
-            int x, y, z;
-            w.decode(key, x, y, z);
-            // A changed boundary voxel can expose a face in its neighbour.
-            for (const auto &offset : {QPoint(-1, 0), QPoint(1, 0), QPoint(0, -1), QPoint(0, 1)}) {
-                const int nx = x + offset.x(), nz = z + offset.y();
-                if (w.contains(nx, y, nz))
-                    ids.insert((nz - w.originZ) / 16 * w.chunksX() + (nx - w.originX) / 16);
+        for (const auto &[id, page] : store->pages()) {
+            for (const auto &[key, block] : *page) {
+                int x, y, z;
+                w.decode(key, x, y, z);
+                const int height = w.height(x, z);
+                const auto actual = w.blockAtHeight(x, y, z, height);
+                const auto natural = w.naturalBlock(x, y, z, height);
+                auto opaqueCube = [&](Block b) {
+                    return !w.isAir(b) && b != Water && w.models[b]->full && !w.models[b]->translucent;
+                };
+                // Material-only soil changes are represented by the far surface's
+                // color page. Keep exact patches only for non-heightfield geometry.
+                if (actual == natural || (opaqueCube(actual) && opaqueCube(natural)))
+                    continue;
+                ids.insert(id);
+                // A changed boundary voxel can expose a face in its neighbour.
+                for (const auto &offset : {QPoint(-1, 0), QPoint(1, 0), QPoint(0, -1), QPoint(0, 1)}) {
+                    const int nx = x + offset.x(), nz = z + offset.y();
+                    if (w.contains(nx, y, nz))
+                        ids.insert((nz - w.originZ) / 16 * w.chunksX() + (nx - w.originX) / 16);
+                }
             }
         }
-    }
     return ids;
 }
 MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creationOnly, bool isolatedAsset,
@@ -91,7 +101,8 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
                 const int gx = cx - w.originX / 16 + dx, gz = cz - w.originZ / 16 + dz;
                 if (gx >= 0 && gz >= 0 && gx < w.chunksX() && gz < w.chunksZ())
                     for (const auto *store : {&w.overrides, &w.layerCells})
-                        if (const auto *page = store->page(gz * w.chunksX() + gx)) markCells(*page);
+                        if (const auto *page = store->page(gz * w.chunksX() + gx))
+                            markCells(*page);
             }
     if (w.generated)
         for (int dz = -1; dz <= 1; ++dz)
@@ -154,7 +165,8 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
                             w.terrainBlock(nx, ny, nz, heights[nz - cz * 16 + 1][nx - cx * 16 + 1]) == Air)
                             continue;
                     }
-                    if (!distantPatch && creationOnly && face.normal.y() > .5f && y == heights[lz + 1][lx + 1] &&
+                    if (!distantPatch && creationOnly && face.normal.y() > .5f &&
+                        y == heights[lz + 1][lx + 1] &&
                         (!w.generated || !w.generated->geometryCells.contains(w.key(x, y, z))))
                         continue;
                     if (face.cull >= 0) {
