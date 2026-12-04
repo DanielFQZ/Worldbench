@@ -48,6 +48,8 @@ bool Editor::refreshLibrary() {
         emit failure(error);
         return false;
     }
+    if (m_sharedCatalog != store.catalog)
+        ++m_revision;
     m_sharedCatalog = store.catalog;
     m_libraryRevision = 0;
     emit changed();
@@ -56,7 +58,7 @@ bool Editor::refreshLibrary() {
 bool Editor::setLibraryPath(const QUrl &directory) {
     if (!directory.isLocalFile() || commandBusy() || exportBusy())
         return false;
-    const auto path = QDir::cleanPath(QFileInfo(directory.toLocalFile()).absoluteFilePath());
+    const auto path = QDir::cleanPath(wb::ProjectSession::canonicalPath(directory.toLocalFile()));
     const auto current = QDir::cleanPath(m_sharedLibraryPath);
     if (path.compare(current, Qt::CaseInsensitive) == 0)
         return true;
@@ -99,6 +101,7 @@ bool Editor::setLibraryPath(const QUrl &directory) {
         return false;
     }
     m_sharedLibraryPath = path;
+    ++m_revision;
     m_sharedCatalog = destination.catalog;
     m_libraryRevision = 0;
     m_status = "资产库已复制并切换至 " + path + "；原目录保留，可核对后手动清理";

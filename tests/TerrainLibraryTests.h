@@ -60,8 +60,16 @@ static void runTerrainLibraryChecks(Editor &editor, QQuickWindow *window) {
     check(editor.world().heights.instances.empty(), "library catalog does not load every source into project memory");
     {
         Editor other;
+        other.worldInfo(); // Cache a summary before another editor changes the catalog.
         check(other.libraryAssets().size() == 2 && other.world().heights.instances.empty(),
               "second editor sees shared catalog without loading pixel data");
+        const auto sharedId = editor.libraryAssets().front().toMap()["id"].toString();
+        check(editor.renameLibraryAsset(sharedId, "共享重命名"), "edit shared source in first editor");
+        check(other.refreshLibrary(), "second editor refreshes shared catalog");
+        bool fresh = false;
+        for (const auto value : other.worldInfo()["creation"].toObject()["library"].toArray())
+            fresh |= value.toObject()["id"] == sharedId && value.toObject()["name"] == "共享重命名";
+        check(fresh && other.world().heights.instances.empty(), "MCP world summary refreshes without loading shared pixels");
     }
     const auto sourceId = editor.libraryAssets().front().toMap()["id"].toString();
     check(QMetaObject::invokeMethod(window, "openAsset", Q_ARG(QVariant, sourceId)), "open imported terrain editor");

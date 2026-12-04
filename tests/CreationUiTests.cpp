@@ -913,14 +913,25 @@ int main(int argc, char **argv) {
             const int index = int(entry - rows.begin());
             QMetaObject::invokeMethod(shelfGrid, "positionViewAtIndex", Q_ARG(int, index), Q_ARG(int, 0));
             QQuickItem *card = nullptr;
+            window->requestActivate();
+            check(QTest::qWaitForWindowActive(window), "asset drawer window active");
+            QPointF previousPoint(-1, -1); int stableFrames = 0;
+            QMetaObject::invokeMethod(shelfGrid, "forceLayout");
             check(QTest::qWaitFor(
                       [&] {
                           QMetaObject::invokeMethod(shelfGrid, "itemAtIndex",
                                                     Q_RETURN_ARG(QQuickItem *, card), Q_ARG(int, index));
-                          return card && card->objectName() == "libraryCard-" + id;
+                          if (!card || card->objectName() != "libraryCard-" + id) return false;
+                          const auto local = card->mapToItem(shelfGrid, {30, 30});
+                          const auto point = card->mapToScene({30, 30});
+                          const bool visible = local.x() >= 0 && local.x() < shelfGrid->width() &&
+                                               local.y() >= 0 && local.y() < shelfGrid->height();
+                          stableFrames = visible && point == previousPoint ? stableFrames + 1 : 0;
+                          previousPoint = point;
+                          return stableFrames >= 3;
                       },
                       4000),
-                  "asset card delegate for stable id");
+                  "asset card id and hit point remain visible and stable after scrolling");
             return card->mapToScene({30, 30}).toPoint();
         };
         auto openCard = [&](const QString &id) {
