@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v0.26.4-pre.14",
+      "tag_name": "v0.26.4-pre.15",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v0.26.4-pre.14",
-      "body": "修复平滑、整平后精确网格在远处持续驻留的问题，并完善资产库位置初始化。\n\n- 普通地表编辑回到远景网格，纯材质差异不再永久保留整块精确网格；整平/平滑抬高地表不再生成自然空气夹层。精确半径与工作预算未扩大。\n- 移除体积挖除/填充工具、快捷键和MCP笔刷选项；保留旧工程体素数据及通用方块接口。\n- 启动实际检查资产库写权限；不可写时直接引导选择可写专用目录。迁移复制并核验，保存新位置，原库保留；支持读取受保护的旧库并迁移。\n\n旧工程已经保存的空气体素无法可靠区分是用户洞穴还是旧笔刷生成，因此不自动删除；测试新笔划请使用干净地形。受保护Program Files里的程序更新仍需要Windows授权，资产库导入不请求UAC。\n\n测试步骤见唯一TESTING.md（US01–US05），验证证据见DEVELOPMENT.md §12.8。用户验收尚未开始。\n",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v0.26.4-pre.15",
+      "body": "地形工作内存改为按实际物理内存配置，解决固定512MiB门槛限制较大地图的问题。\n\n- 默认使用物理内存的50%；偏好设置→性能→地形工作内存，可调整为5%–80%，显示检测容量与实际GiB额度，重启保留比例。\n- 完整构网、局部刷新共用新预算；修改后自动重试，旧额度的后台结果不会覆盖当前画面。超限提示显示额度与累计用量。\n- 显存上传改为读取当前D3D11显卡驱动预算，去掉独立的固定1GiB新旧网格上传门槛，实际分配失败仍保留完整旧画面。\n- 未放置的库素材不加载为场景地形。已验证73项库素材下的3K地图，以及约694MiB浅水地图构建、超过1GiB新旧网格切换与真实MCP读回。\n\n此预算是网格/颜色数据额度，不是软件进程总内存硬上限或预分配量；原始地形、撤销和临时数据另有开销。精确范围与地形精度参数未扩大。测试单为TESTING.md（UT01–UT04），用户验收尚未开始。\n",
       "assets": [
         {
-          "name": "Worldbench-0.26.4-pre.14-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v0.26.4-pre.14/Worldbench-0.26.4-pre.14-setup.exe",
-          "size": 41489888,
-          "digest": "sha256:f0529d96fc28fc3db68e9564d26b9e83064151fa270114236bbff04a032272d1"
+          "name": "Worldbench-0.26.4-pre.15-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v0.26.4-pre.15/Worldbench-0.26.4-pre.15-setup.exe",
+          "size": 41489760,
+          "digest": "sha256:b7f187763b89929a2ea33bddbd202a9108fbcc752f48212a53290bf4be5684e0"
         },
         {
-          "name": "Worldbench-0.26.4-pre.14-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v0.26.4-pre.14/Worldbench-0.26.4-pre.14-win-x64.zip",
-          "size": 52723349,
-          "digest": "sha256:9e012f94df5882821e59cc8100f6420ae90dfcc82a5b1cca543f8ae883dafa78"
+          "name": "Worldbench-0.26.4-pre.15-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v0.26.4-pre.15/Worldbench-0.26.4-pre.15-win-x64.zip",
+          "size": 52726075,
+          "digest": "sha256:00485bb38bb687eb9bc788f9f88922bdf7bc74f41dc6858e8f55580c2ea2b187"
         }
       ]
     }
