@@ -298,7 +298,7 @@ bool loadProject(const QString &path, World &world, QString &error) {
         // a QJsonValueRef that dangles after this statement (visible with /O2).
         const QJsonValue imageDefs = metadata["terrainInstances"].toObject().value("images");
         const auto layerDefs = metadata["sculptLayers"];
-        if (!imageDefs.isArray() || imageDefs.toArray().size() > 64 || !layerDefs.isArray() ||
+        if (!imageDefs.isArray() || imageDefs.toArray().size() > 1024 || !layerDefs.isArray() ||
             layerDefs.toArray().isEmpty() || layerDefs.toArray().size() > 32)
             return fail("资源或雕刻层列表错误");
         ProjectPayload payload;

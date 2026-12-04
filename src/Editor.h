@@ -5,6 +5,7 @@
 #include "core/World.h"
 #include "core/ProjectSession.h"
 #include "core/FullMapRender.h"
+#include "core/SharedLibrary.h"
 #include <QTemporaryDir>
 #include <QCache>
 #include <QFutureWatcher>
@@ -91,7 +92,13 @@ class Editor : public QObject {
     QVariantList libraryAssets() const;
     Q_INVOKABLE QString assetThumbnail(const QString &id, const QString &key) const;
     Q_PROPERTY(QStringList libraryFolders READ libraryFolders NOTIFY changed)
-    QStringList libraryFolders() const { return m_world.creation.folders; }
+    QStringList libraryFolders() const;
+    Q_PROPERTY(QString libraryPath READ libraryPath NOTIFY changed)
+    QString libraryPath() const { return m_sharedLibraryPath; }
+    Q_INVOKABLE bool setLibraryPath(const QUrl &directory);
+    Q_INVOKABLE bool refreshLibrary();
+    Q_INVOKABLE bool prepareLibraryAsset(const QString &id);
+    Q_INVOKABLE bool removeLibraryAsset(const QString &id);
     Q_INVOKABLE QString importLibraryGraph(const QUrl &url);
     Q_INVOKABLE bool importLibraryDrop(const QList<QUrl> &urls, const QString &folder);
     Q_INVOKABLE bool createAssetFolder(const QString &path);
@@ -364,6 +371,16 @@ class Editor : public QObject {
     void commitLayers(std::vector<wb::SculptLayer> next, const QString &label);
     std::unique_ptr<Editor> m_assetInspector;
     bool m_inspectionOnly = false;
+    QString m_sharedLibraryPath, m_lastLibraryImportId;
+    QJsonObject m_sharedCatalog;
+    QHash<QString, QString> m_loadedLibraryVersions;
+    QSet<QString> m_ownedLibraryIds;
+    void initializeSharedLibrary();
+    bool publishLibraryChanges(const wb::World &before, const wb::World &after, QString &error, bool migrate = false);
+    bool writeLibraryMetadata(const QString &id, const QString &key, const QString &value);
+    static wb::World libraryPayload(const wb::World &world, const QString &id);
+    static QString renderLibraryThumbnail(const wb::World &world, const QString &id);
+    static QJsonObject libraryRow(const wb::World &world, const QString &id);
     QString m_inspectionId;
     mutable QCache<QString, QString> m_thumbnailCache{256};
     std::shared_ptr<const wb::CaveAnalysis> cachedCaveAnalysis(const QString &id, bool retryCancelled = false);

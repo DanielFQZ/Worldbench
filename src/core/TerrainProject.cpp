@@ -64,8 +64,8 @@ bool loadTerrain(const QJsonObject &o, std::vector<TerrainInstance> &out, QStrin
     auto integer = [](QJsonValue v, int lo, int hi) {
         return v.isDouble() && v.toDouble() == v.toInt(INT_MIN) && v.toInt() >= lo && v.toInt() <= hi;
     };
-    if (!o["images"].isArray() || !o["instances"].isArray() || o["images"].toArray().size() > 64 ||
-        o["instances"].toArray().size() > 32)
+    if (!o["images"].isArray() || !o["instances"].isArray() || o["images"].toArray().size() > 1024 ||
+        o["instances"].toArray().size() > 512)
         return fail();
     std::vector<std::shared_ptr<const HeightmapData>> images;
     size_t totalPixels = 0;

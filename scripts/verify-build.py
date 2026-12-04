@@ -25,6 +25,8 @@ def digest(path):
 
 def validate(dist, version, source_commit, source_clean):
     dist = Path(dist)
+    if (dist / "WorldbenchLibrary").exists() or any(dist.rglob("*.wblib")):
+        raise ValueError("Release payload contains user asset library data")
     info = json.loads((dist / "build-info.json").read_text(encoding="utf-8-sig"))
     if not source_clean or info.get("source_clean") is not True:
         raise ValueError("Release requires a clean committed source tree")

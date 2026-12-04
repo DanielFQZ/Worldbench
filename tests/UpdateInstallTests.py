@@ -33,12 +33,17 @@ def scenario(kind):
     (install / 'Worldbench.exe').write_bytes(b'old executable')
     (install / 'b.bin').write_bytes(b'old asset')
     (install / 'user.wbench').write_bytes(b'user project, never overwrite')
+    (install / "WorldbenchLibrary" / "records").mkdir(parents=True)
+    (install / "WorldbenchLibrary" / "records" / "user.wblib").write_bytes(b"user native asset")
+    (install / "WorldbenchLibrary" / "library.json").write_bytes(b"user catalog")
     before = snapshot(install)
     archive = root / 'release.zip'
     with zipfile.ZipFile(archive, 'w') as z:
         z.writestr('Worldbench.exe', b'new executable')
         z.writestr('a-new/sub.bin', b'new file')
         z.writestr('b.bin', b'new asset')
+        if kind == 'library_payload': z.writestr('WorldbenchLibrary/library.json', b'bad packaged catalog')
+        if kind == 'library_record': z.writestr('rogue.wblib', b'bad packaged record')
     updater = root / 'Updater.ps1'
     shutil.copyfile(ROOT / 'app/updates/WorldbenchUpdate.ps1', updater)
     args = ['-ArchivePath', str(archive), '-InstallDir', str(install), '-ProcessId', '0',
@@ -87,6 +92,8 @@ def scenario(kind):
             check((install / 'b.bin').read_bytes() == b'new asset', 'updated existing asset')
             check((install / 'a-new/sub.bin').read_bytes() == b'new file', 'new subdirectory installed')
             check((install / 'user.wbench').read_bytes() == b'user project, never overwrite', 'unrelated project preserved')
+            check((install / 'WorldbenchLibrary' / 'records' / 'user.wblib').read_bytes() == b'user native asset', 'native asset preserved')
+            check((install / 'WorldbenchLibrary' / 'library.json').read_bytes() == b'user catalog', 'library catalog preserved')
         else:
             check(result.returncode != 0, f'{kind} rejects installation')
             check(snapshot(install) == before, f'{kind}: all original files restored and new files removed')
@@ -103,6 +110,6 @@ def scenario(kind):
             subprocess.run(['icacls', str(install / 'b.bin'), '/remove:d', f'*{sid}'], check=True, capture_output=True)
 
 
-for case in ('success', 'readonly', 'locked', 'acl', 'rollback'):
+for case in ('success', 'readonly', 'locked', 'acl', 'rollback', 'library_payload', 'library_record'):
     scenario(case)
 print(f'PASS {checks} updater installation checks')

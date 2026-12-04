@@ -38,7 +38,7 @@ ApplicationWindow {
     }
     function openAsset(id) {
         const asset = id === "@road" ? {id:id,name:"道路网络"} : editor.libraryAssets.find(a => a.id === id)
-        if (!asset) return
+        if (!asset || (id !== "@road" && !editor.prepareLibraryAsset(id))) return
         for (let i=0; i<openTabs.count; ++i)
             if (openTabs.get(i).assetId === id) { activate(id); tabStrip.positionViewAtIndex(i,ListView.Contain); return }
         openTabs.append({assetId:id,caption:asset.name})
@@ -73,7 +73,7 @@ ApplicationWindow {
     }
     FileDialog {
         id:structureFile; title:"导入资产"
-        nameFilters:["结构或 PCG (*.schem *.schematic *.nbt *.json *.wbasset *.wbpcg)"]
+        nameFilters:["地形、结构或 PCG (*.png *.wblib *.schem *.schematic *.nbt *.json *.wbasset *.wbpcg)"]
         onRejected:editor.rememberDialogFolder("structureImport",currentFolder,true)
         onAccepted:{
             editor.rememberDialogFolder("structureImport",selectedFile)

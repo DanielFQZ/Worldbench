@@ -163,6 +163,7 @@ QVariantMap Editor::creationState() const {
     data["diagnostics"] =
         m_world.generated ? QJsonArray::fromStringList(m_world.generated->diagnostics) : QJsonArray{};
     data["scatterCount"] = m_world.generated ? int(m_world.generated->scatterPoints.size()) : 0;
+    data["library"] = QJsonArray::fromVariantList(libraryAssets());
     auto summary = data.toVariantMap();
     if (cacheable) {
         m_creationSummary = summary;
@@ -263,6 +264,19 @@ QVariantList Editor::libraryAssets() const {
             qHashMulti(0, quintptr(t.image.get()), t.width, t.depth, t.high - t.low, t.scaleX, t.scaleY,
                        t.scaleZ, t.rotationX, t.rotationY, t.rotationZ));
     }
+    if (!m_inspectionOnly) {
+        const auto shared = m_sharedCatalog["entries"].toObject();
+        QVariantList combined;
+        QSet<QString> shown;
+        for (auto it = shared.begin(); it != shared.end(); ++it) { auto row = it.value().toObject(); row.remove("thumbnail"); combined.append(row.toVariantMap()); shown.insert(it.key()); }
+        for (const auto &value : rows) {
+            const auto row = value.toMap(); const auto id = row["id"].toString();
+            bool represented = false;
+            for (const auto &t : m_world.heights.instances) if (t.id == id && !t.librarySourceId.isEmpty() && (shared.contains(t.librarySourceId) || m_sharedCatalog["removed"].toArray().contains(t.librarySourceId))) represented = true;
+            if (!shown.contains(id) && !represented && !m_sharedCatalog["removed"].toArray().contains(id)) combined.append(value);
+        }
+        rows = combined;
+    }
     m_libraryRevision = m_revision;
     m_libraryRows = rows;
     return rows;
@@ -297,7 +311,15 @@ bool Editor::prepareLibraryNames(wb::CreationState &creation, std::vector<wb::Te
             const auto row = v.toMap();
             existing.insert(row["id"].toString(), row["name"].toString());
         }
-    QSet<QString> used;
+    // Local project versions define edits; unloaded shared assets reserve names.
+    QSet<QString> used, localIds;
+    auto rememberLocal = [&](const auto &items) { for (const auto &a : items) { localIds.insert(a.id); if (!migrate) existing[a.id] = a.name; } };
+    rememberLocal(m_world.creation.assets); rememberLocal(m_world.creation.graphs);
+    rememberLocal(m_world.creation.pcgAssets); rememberLocal(m_world.heights.instances);
+    auto markNext = [&](const auto &items) { for (const auto &a : items) localIds.insert(a.id); };
+    markNext(creation.assets); markNext(creation.graphs); markNext(creation.pcgAssets); markNext(terrains);
+    if (!migrate) for (auto it = existing.begin(); it != existing.end(); ++it)
+        if (!localIds.contains(it.key())) used.insert(it.value().toCaseFolded());
     QList<QString *> additions, renames;
     auto collect = [&](auto &items) {
         for (auto &a : items) {
@@ -338,45 +360,37 @@ bool Editor::prepareLibraryNames(wb::CreationState &creation, std::vector<wb::Te
     return true;
 }
 bool Editor::createAssetFolder(const QString &path) {
-    auto next = m_world.creation;
-    const auto parts = path.split('/');
-    if (path.size() > 256 || next.folders.contains(path, Qt::CaseInsensitive) ||
-        std::any_of(parts.begin(), parts.end(),
-                    [](const auto &p) {
-                        return p.isEmpty() || p != p.trimmed() || p == "." || p == ".." || p.contains('\\');
-                    }) ||
-        (parts.size() > 1 && !next.folders.contains(path.section('/', 0, -2)))) {
-        emit failure("文件夹名称无效、已存在或父目录不存在");
-        return false;
-    }
-    next.folders.append(path);
-    next.folders.sort(Qt::CaseInsensitive);
-    return commitCreation(std::move(next), "新建资产文件夹");
+    if (commandBusy() || exportBusy()) return false;
+    if (path.isEmpty() || !wb::SharedLibrary::validFolder(path)) { emit failure("文件夹名称无效"); return false; }
+    wb::SharedLibrary store(m_sharedLibraryPath); QString error;
+    if (!store.begin(error)) { emit failure(error); return false; }
+    auto folders = store.catalog["folders"].toArray();
+    for (const auto f : folders) if (f.toString().compare(path, Qt::CaseInsensitive) == 0) return false;
+    if (path.contains('/') && !folders.contains(path.section('/', 0, -2))) return false;
+    folders.append(path); store.catalog["folders"] = folders;
+    if (!store.commit(error)) { emit failure(error); return false; }
+    m_sharedCatalog = store.catalog; m_libraryRevision = 0; ++m_revision; emit changed(); return true;
 }
 bool Editor::removeAssetFolder(const QString &path) {
-    auto next = m_world.creation;
-    if (!next.folders.contains(path))
-        return false;
-    for (const auto &v : libraryAssets())
-        if (v.toMap()["folder"] == path) {
-            emit failure("请先移出文件夹内的资产");
-            return false;
-        }
-    for (const auto &f : next.folders)
-        if (f.startsWith(path + "/")) {
-            emit failure("请先移出子文件夹");
-            return false;
-        }
-    next.folders.removeAll(path);
-    for (auto it = next.assetFolders.begin(); it != next.assetFolders.end();) {
-        if (it.value() == path)
-            it = next.assetFolders.erase(it);
-        else
-            ++it;
+    if (commandBusy() || exportBusy()) return false;
+    wb::SharedLibrary store(m_sharedLibraryPath); QString error;
+    if (!store.begin(error)) { emit failure(error); return false; }
+    auto folders = store.catalog["folders"].toArray();
+    const auto entries = store.entries();
+    for (auto it = entries.begin(); it != entries.end(); ++it)
+        if (it.value().toObject()["folder"] == path) { emit failure("请先移出文件夹内的资产"); return false; }
+    QJsonArray kept;
+    for (auto f : folders) {
+        if (f.toString().startsWith(path + "/")) { emit failure("请先移出子文件夹"); return false; }
+        if (f != path) kept.append(f);
     }
-    return commitCreation(std::move(next), "删除空文件夹");
+    store.catalog["folders"] = kept;
+    if (!store.commit(error)) { emit failure(error); return false; }
+    m_sharedCatalog = store.catalog; m_world.creation.folders.removeAll(path);
+    m_libraryRevision = 0; ++m_revision; emit changed(); return true;
 }
 bool Editor::moveLibraryAsset(const QString &id, const QString &folder) {
+    if (m_sharedCatalog["entries"].toObject().contains(id)) return writeLibraryMetadata(id, "folder", folder);
     auto next = m_world.creation;
     if (!folder.isEmpty() && !next.folders.contains(folder))
         return false;
@@ -391,6 +405,7 @@ bool Editor::moveLibraryAsset(const QString &id, const QString &folder) {
     return false;
 }
 bool Editor::renameLibraryAsset(const QString &id, const QString &name) {
+    if (!prepareLibraryAsset(id)) return false;
     for (const auto &v : libraryAssets()) {
         const auto row = v.toMap();
         if (row["id"] != id)
@@ -850,36 +865,24 @@ bool stageLibraryFile(const QString &path, wb::CreationState &next, QString &res
 }
 } // namespace
 bool Editor::importStructureAsset(const QUrl &url) {
-    if (!url.isLocalFile() || commandBusy() || exportBusy())
-        return false;
-    auto next = m_world.creation;
-    QString id, error;
-    if (!stageLibraryFile(url.toLocalFile(), next, id, error)) {
-        emit failure(error);
-        return false;
-    }
-    return commitCreation(std::move(next), "导入库资产");
+    return importLibraryDrop({url}, "") && !m_lastLibraryImportId.isEmpty() && prepareLibraryAsset(m_lastLibraryImportId);
 }
 QString Editor::importLibraryGraph(const QUrl &url) {
-    if (!url.isLocalFile() || commandBusy() || exportBusy())
-        return {};
-    auto next = m_world.creation;
-    QString graphId, error;
-    if (!stageLibraryFile(url.toLocalFile(), next, graphId, error, true)) {
-        emit failure(error);
-        return {};
-    }
-    return commitCreation(std::move(next), "导入PCG图") ? graphId : QString{};
+    if (!importLibraryDrop({url}, "") || m_lastLibraryImportId.isEmpty()) return {};
+    return prepareLibraryAsset(m_lastLibraryImportId) ? m_lastLibraryImportId : QString{};
 }
 bool Editor::importLibraryDrop(const QList<QUrl> &urls, const QString &folder) {
     if (commandBusy() || exportBusy() || urls.empty() ||
-        (!folder.isEmpty() && !m_world.creation.folders.contains(folder)))
+        (!folder.isEmpty() && !libraryFolders().contains(folder)))
         return false;
-    auto next = m_world.creation;
-    auto terrain = m_world.heights.instances;
+    wb::SharedLibrary store(m_sharedLibraryPath); QString storeError;
+    if (!store.begin(storeError)) { emit failure(storeError); return false; }
+    wb::CreationState next;
+    for (const auto f : store.catalog["folders"].toArray()) next.folders.append(f.toString());
     const auto world = m_world;
     const auto revision = m_revision;
     QStringList issues;
+    QString lastImported;
     int imported = 0, skipped = 0;
     QFutureWatcher<void> watcher;
     QEventLoop loop;
@@ -923,7 +926,7 @@ bool Editor::importLibraryDrop(const QList<QUrl> &urls, const QString &folder) {
                 return;
             }
             const auto ext = info.suffix().toLower();
-            if (!QStringList{"wbpcg", "wbasset", "nbt", "schem", "schematic", "json", "png"}.contains(ext)) {
+            if (!QStringList{"wbpcg", "wbasset", "wblib", "nbt", "schem", "schematic", "json", "png"}.contains(ext)) {
                 ++skipped;
                 return;
             }
@@ -942,40 +945,72 @@ bool Editor::importLibraryDrop(const QList<QUrl> &urls, const QString &folder) {
                 collect(collect, QFileInfo(url.toLocalFile()), folder);
         std::stable_sort(files.begin(), files.end(),
                          [](const Entry &a, const Entry &b) { return a.order < b.order; });
+        QSet<QString> names;
+        const auto existing = store.entries();
+        for (auto it = existing.begin(); it != existing.end(); ++it) names.insert(it.value().toObject()["name"].toString().toCaseFolded());
         for (const auto &entry : files) {
             QString error, id;
+            wb::WorldOptions options; options.width = options.depth = 32; options.flat = true;
+            auto payload = wb::World::create(options);
+            payload.assets = world.assets;
             if (entry.file.suffix().compare("png", Qt::CaseInsensitive) == 0) {
                 if (auto image = wb::loadHeightmap(entry.file.absoluteFilePath(), error)) {
-                    for (const auto &t : terrain)
-                        if (t.image && *t.image == *image) {
-                            image = t.image;
-                            break;
-                        }
-                    auto libraryTerrain = importedTerrain(world, entry.file.fileName(), image);
-                    libraryTerrain.libraryOnly = true;
-                    terrain.push_back(std::move(libraryTerrain));
-                    if (wb::validateTerrain(terrain, error))
-                        id = terrain.back().id;
-                    else
-                        terrain.pop_back();
+                    auto terrain = importedTerrain(world, entry.file.fileName(), image);
+                    terrain.libraryOnly = true;
+                    id = terrain.id;
+                    payload.heights.instances.push_back(std::move(terrain));
                 }
-            } else {
-                auto staged = next;
-                if (stageLibraryFile(entry.file.absoluteFilePath(), staged, id, error) &&
-                    wb::validateCreation(staged, error))
-                    next = std::move(staged);
-                else
-                    id.clear();
+            } else if (entry.file.suffix().compare("wblib", Qt::CaseInsensitive) == 0) {
+                if (wb::loadProject(entry.file.absoluteFilePath(), payload, error)) {
+                    if (payload.creation.pcgAssets.size() == 1) id = payload.creation.pcgAssets.front().id;
+                    else if (payload.heights.instances.size() == 1) id = payload.heights.instances.front().id;
+                    else if (payload.creation.graphs.size() == 1) id = payload.creation.graphs.front().id;
+                    else if (payload.creation.assets.size() == 1) id = payload.creation.assets.front().id;
+                    if (id.isEmpty()) error = "原生资产必须有一个明确的根资产";
+                }
+            } else if (!stageLibraryFile(entry.file.absoluteFilePath(), payload.creation, id, error) ||
+                       !wb::validateCreation(payload.creation, error)) id.clear();
+            if (!id.isEmpty() && store.entries().contains(id)) {
+                for (auto &a : payload.creation.assets) if (a.id == id) {
+                    const auto replacement = fresh("asset");
+                    for (auto &marker : payload.creation.caveMarkers) if (marker.assetId == id) marker.assetId = replacement;
+                    a.id = replacement; id = replacement; break;
+                }
+            }
+            bool reuse = false;
+            if (!id.isEmpty() && store.entries().contains(id)) {
+                wb::World existingPayload;
+                if (!store.load(id, existingPayload, error)) id.clear();
+                else if (const auto *incoming = wb::libraryGraph(payload.creation, id)) {
+                    const auto *present = wb::libraryGraph(existingPayload.creation, id);
+                    auto normalized = *incoming;
+                    if (present) normalized.name = present->name;
+                    if (present && normalized == *present && payload.creation.assets == existingPayload.creation.assets)
+                        reuse = true;
+                    else for (auto &g : payload.creation.graphs) if (g.id == id) { g.id = fresh("graph"); id = g.id; break; }
+                } else if (!payload.heights.instances.empty()) {
+                    payload.heights.instances.front().id = fresh("heightmap"); id = payload.heights.instances.front().id;
+                }
+            }
+            if (!id.isEmpty() && !reuse) {
+                auto rename = [&](auto &items) { for (auto &a : items) if (a.id == id) {
+                    a.name = numberedName(a.name, names, false); names.insert(a.name.toCaseFolded());
+                }};
+                rename(payload.creation.assets); rename(payload.creation.graphs); rename(payload.creation.pcgAssets); rename(payload.heights.instances);
+                payload.creation.assetFolders[id] = entry.folder;
+                // Imported graphs carry their own dependencies. Only the root is
+                // listed; records embed those dependencies for later placement.
+                if (store.entries().contains(id)) {
+                    error = "同一标识的资产已在共享库中，保留现有版本"; id.clear();
+                } else {
+                    auto row = libraryRow(payload, id); row["thumbnail"] = renderLibraryThumbnail(payload, id);
+                    if (!store.put(row, libraryPayload(payload, id), {}, error)) id.clear();
+                }
             }
             if (id.isEmpty()) {
                 ++skipped;
-                if (issues.size() < 8)
-                    issues.append(entry.file.fileName() + " · " + error);
-            } else {
-                if (!entry.folder.isEmpty())
-                    next.assetFolders[id] = entry.folder;
-                ++imported;
-            }
+                if (issues.size() < 8) issues.append(entry.file.fileName() + " · " + error);
+            } else { ++imported; lastImported = id; }
         }
         next.folders.sort(Qt::CaseInsensitive);
     }));
@@ -986,8 +1021,10 @@ bool Editor::importLibraryDrop(const QList<QUrl> &urls, const QString &folder) {
         emit failure("导入期间工程已变化，请重新拖入");
         return false;
     }
-    if (!commitCreation(std::move(next), "拖入库资产", &terrain))
-        return false;
+    store.catalog["folders"] = QJsonArray::fromStringList(next.folders);
+    if (!store.commit(storeError)) { emit failure(storeError); return false; }
+    m_sharedCatalog = store.catalog; m_libraryRevision = 0; ++m_revision;
+    m_lastLibraryImportId = lastImported;
     m_status = QString("资产库导入 %1 项，跳过 %2 项").arg(imported).arg(skipped);
     emit changed();
     if (!issues.empty())
@@ -1000,10 +1037,22 @@ bool Editor::saveAssetPreset(const QString &id, const QUrl &url) {
 bool Editor::placeAssetInstance(const QString &id, int x, int y, int z) {
     if (commandBusy() || exportBusy())
         return false;
+    std::vector<wb::TerrainInstance> sources;
+    const auto row = m_sharedCatalog["entries"].toObject()[id].toObject();
+    if (row["kind"] == "terrain") {
+        wb::SharedLibrary store(m_sharedLibraryPath); wb::World payload; QString error;
+        if (!store.read(error) || !store.load(id, payload, error)) { emit failure(error); return false; }
+        sources = payload.heights.instances;
+        // Existing placements share immutable image memory; local edits stay separate.
+        for (auto &t : sources) for (const auto &placed : m_world.heights.instances)
+            if (t.image && placed.image && *t.image == *placed.image) { t.image = placed.image; break; }
+    } else {
+        if (!prepareLibraryAsset(id)) return false;
+        sources = m_world.heights.instances;
+    }
     for (const auto &g : m_world.creation.graphs)
-        if (g.id == id)
-            return placeGraphVolume(id, QVector3D(x, y, z));
-    for (auto t : m_world.heights.instances)
+        if (g.id == id) return placeGraphVolume(id, QVector3D(x, y, z));
+    for (auto t : sources)
         if (t.id == id) {
             if (t.librarySourceId.isEmpty()) t.librarySourceId = t.id;
             t.libraryOnly = false;
@@ -1106,6 +1155,12 @@ bool Editor::creationFile(const QString &action, const QString &id, const QUrl &
         return importStructureAsset(url);
     if (action == "load_graph")
         return !importLibraryGraph(url).isEmpty();
+    if (QFileInfo(path).suffix().compare("wblib", Qt::CaseInsensitive) == 0) {
+        wb::SharedLibrary store(m_sharedLibraryPath); QString error; wb::World payload;
+        if (!store.read(error) || !store.load(id, payload, error) || !wb::saveProject(path, payload, error)) { emit failure(error); return false; }
+        return true;
+    }
+    if (m_sharedCatalog["entries"].toObject().contains(id) && !prepareLibraryAsset(id)) return false;
     QJsonObject data;
     if (action == "save_graph") {
         const auto *graph = wb::libraryGraph(m_world.creation, id);
@@ -1395,6 +1450,7 @@ Editor *Editor::assetInspector() {
     return m_assetInspector.get();
 }
 bool Editor::showAssetPreview(const QString &id) {
+    if (!prepareLibraryAsset(id)) return false;
     auto found = std::find_if(m_world.creation.assets.begin(), m_world.creation.assets.end(),
                               [&](auto &a) { return a.id == id; });
     auto *inspector = assetInspector();

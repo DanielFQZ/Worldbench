@@ -2,6 +2,7 @@
 
 static void runTerrainLibraryChecks(Editor &editor, QQuickWindow *window) {
     QTemporaryDir files;
+    QObject feedback; QObject::connect(&editor, &Editor::failure, &feedback, [](const QString &error) { std::cerr << "Library error: " << error.toStdString() << std::endl; });
     auto settle = [&] {
         check(QTest::qWaitFor([&] { return !editor.assetBusy() && !editor.meshBusy(); }, 30000),
               "terrain library scene settles");
@@ -55,12 +56,13 @@ static void runTerrainLibraryChecks(Editor &editor, QQuickWindow *window) {
     check(QDir().mkpath("test-output/folder-20261204"), "folder evidence directory");
     QTest::qWait(150);
     check(window->grabWindow().save("test-output/folder-20261204/library-only.png"), "capture library without scene placement");
-    bridge.call("undo", {{"expected_revision", double(editor.revision())}}); settle();
-    check(editor.libraryAssets().isEmpty() && editor.sceneNodes() == originalNodes && unchangedSurface(),
-          "one MCP undo removes the whole folder import");
-    bridge.call("redo", {{"expected_revision", double(editor.revision())}}); settle();
-    check(editor.libraryAssets().size() == 2 && editor.world().generated == original.generated && unchangedSurface(),
-          "MCP redo restores library without scene regeneration");
+    check(!editor.canUndo(), "shared folder import is outside project undo history");
+    check(editor.world().heights.instances.empty(), "library catalog does not load every source into project memory");
+    {
+        Editor other;
+        check(other.libraryAssets().size() == 2 && other.world().heights.instances.empty(),
+              "second editor sees shared catalog without loading pixel data");
+    }
     const auto sourceId = editor.libraryAssets().front().toMap()["id"].toString();
     check(QMetaObject::invokeMethod(window, "openAsset", Q_ARG(QVariant, sourceId)), "open imported terrain editor");
     check(QTest::qWaitFor([&] { return editor.terrainDetails()["valid"].toBool() &&
@@ -101,5 +103,55 @@ static void runTerrainLibraryChecks(Editor &editor, QQuickWindow *window) {
     editor.importHeightmap(QUrl::fromLocalFile(direct)); settle();
     check(bridge.call("world_info")["terrain_instances"].toArray().size() == 1 && !unchangedSurface(),
           "explicit import-heightmap command still creates a scene instance");
+    // The user's >32 collection case: each file is converted independently.
+    const auto batch = files.filePath("大型合集"); check(QDir().mkpath(batch), "large collection folder");
+    for (int n = 0; n < 70; ++n) {
+        QImage input(1024, 1024, QImage::Format_Grayscale8); input.fill(n + 1);
+        check(input.save(batch + "/height-" + QString::number(n) + ".png"), "large collection PNG");
+    }
+    const auto loadedBefore = editor.world().heights.instances.size();
+    check(editor.importLibraryDrop({QUrl::fromLocalFile(batch)}, ""), "import seventy images beyond old limit"); settle();
+    check(editor.libraryAssets().size() >= 72 && editor.world().heights.instances.size() == loadedBefore,
+          "large library import adds no live terrain records");
+    QString lateId;
+    for (const auto &value : editor.libraryAssets()) if (value.toMap()["name"] == "height-69") lateId = value.toMap()["id"].toString();
+    check(!lateId.isEmpty(), "last image imported rather than stopping at 32");
+    const auto native = QUrl::fromLocalFile(files.filePath("native-height.wblib"));
+    check(editor.creationFile("save_asset", lateId, native), "export self-contained native terrain asset");
+    wb::World nativeWorld; QString nativeError;
+    check(wb::loadProject(native.toLocalFile(), nativeWorld, nativeError) && nativeWorld.heights.instances.size() == 1,
+          "native terrain export contains its height samples");
+    const auto oldLibrary = editor.libraryPath();
+    const auto moved = files.filePath("another-drive-library");
+    check(editor.setLibraryPath(QUrl::fromLocalFile(moved)), "copy and verify library at custom location");
+    check(QFileInfo::exists(oldLibrary + "/library.json") && editor.libraryPath() == moved,
+          "migration preserves original and switches configured directory");
+    check(editor.createWorld(128, 42, 10, 0, -60, true), "new project keeps global library"); settle();
+    check(editor.libraryAssets().size() >= 72 && editor.world().heights.instances.empty(), "new world shares catalog only");
+    bridge.call("creation", {{"action", "place_asset"}, {"asset_id", lateId}, {"x", 0}, {"y", 0}, {"z", 0},
+                             {"expected_revision", double(editor.revision())}}); settle();
+    check(editor.world().heights.instances.size() == 1 && !editor.world().heights.instances.front().libraryOnly,
+          "real MCP places one selected heightmap after large import");
+    const auto portable = QUrl::fromLocalFile(files.filePath("portable.wbench"));
+    check(editor.save(portable), "save self-contained placed resource");
+    const auto placedHeight = editor.world().height(0, 0);
+    check(editor.removeLibraryAsset(lateId), "remove shared source while retaining placed copy");
+    check(editor.world().height(0, 0) == placedHeight && editor.open(portable), "source deletion does not break portable project"); settle();
+    check(editor.world().height(0, 0) == placedHeight, "reopened geometry survives removed shared source");
+    for (const auto &value : editor.libraryAssets()) check(value.toMap()["id"] != lateId, "deleted source is not resurrected by old project");
+    wb::SharedLibrary locked(editor.libraryPath()); QString lockError;
+    check(locked.begin(lockError), "hold a competing library writer");
+    check(!editor.importLibraryDrop({QUrl::fromLocalFile(batch)}, ""), "concurrent writer rejects import without partial catalog change");
+    check(locked.commit(lockError), "release competing writer");
+    const auto pathBeforeFailure = editor.libraryPath();
+    const auto damagedTarget = files.filePath("damaged-target");
+    check(QDir().mkpath(damagedTarget + "/records"), "migration failure target fixture");
+    const auto remaining = editor.libraryAssets().front().toMap();
+    QFile corrupt(damagedTarget + "/records/" + remaining["record"].toString() + ".wblib");
+    check(corrupt.open(QIODevice::WriteOnly) && corrupt.write("broken") == 6, "conflicting target record fixture"); corrupt.close();
+    check(!editor.setLibraryPath(QUrl::fromLocalFile(damagedTarget)) && editor.libraryPath() == pathBeforeFailure,
+          "failed copy does not switch or damage original library");
+    check(editor.importLibraryDrop({native}, ""), "reimport exported native asset after deletion");
+    check(editor.placeAssetInstance(lateId, 10, 0, 10), "reimported native terrain can be placed"); settle();
     editor.setMcpEnabled(false);
 }

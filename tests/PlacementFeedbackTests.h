@@ -8,7 +8,7 @@ static void runPlacementFeedbackChecks(Editor &editor, QQuickWindow *window) {
     const auto png=files.filePath("terrain.png"); check(height.save(png),"terrain source fixture");
     check(editor.createAssetFolder("Terrain"),"terrain library folder");
     check(editor.importLibraryDrop({QUrl::fromLocalFile(png)},"Terrain"),"import terrain library source"); settle();
-    const auto sourceId=editor.world().heights.instances.front().id;
+    const auto sourceId=editor.libraryAssets().front().toMap()["id"].toString();
     check(editor.worldInfo()["terrain_instances"].toArray().isEmpty() && editor.world().height(0, 0) == 10,
           "single PNG imported to library does not create a scene instance");
     const auto library=editor.libraryAssets();
@@ -41,15 +41,15 @@ static void runPlacementFeedbackChecks(Editor &editor, QQuickWindow *window) {
     const auto project=QUrl::fromLocalFile(files.filePath("roundtrip.wbench"));
     check(editor.save(project)&&editor.open(project),"terrain copies save and reopen");settle();
     stableLibrary &= editor.libraryAssets().size()==library.size();
-    check(editor.world().heights.instances.size()==3 && editor.worldInfo()["terrain_instances"].toArray().size()==2,
-          "roundtrip keeps source plus two placed scene instances");
-    editor.setSelectedNode(sourceId);editor.removeTerrain();settle();
-    check(editor.libraryAssets().size()==1 && editor.world().heights.instances.size()==2,
-          "deleting original library source keeps one surviving library representative");
+    check(editor.world().heights.instances.size()==2 && editor.worldInfo()["terrain_instances"].toArray().size()==2,
+          "roundtrip embeds only the two placed scene instances");
+    editor.setSelectedNode(editor.world().heights.instances.front().id);editor.removeTerrain();settle();
+    check(editor.libraryAssets().size()==1 && editor.world().heights.instances.size()==1,
+          "deleting scene copy retains shared library source");
     const auto fallback=editor.libraryAssets().front().toMap()["id"].toString();
     check(editor.libraryAssets().front().toMap()["folder"]=="Terrain","surviving library card retains folder");
     bridge.call("creation",{{"action","place_asset"},{"asset_id",fallback},{"x",20},{"y",0},{"z",20},{"expected_revision",double(editor.revision())}});settle();
-    check(editor.libraryAssets().size()==1 && editor.world().heights.instances.size()==3,
+    check(editor.libraryAssets().size()==1 && editor.world().heights.instances.size()==2,
           "placing from surviving representative creates no library duplicate");
 
     wb::WorldOptions options;options.width=options.depth=512;options.flat=true;options.baseHeight=10;options.seaLevel=-60;auto world=wb::World::create(options);

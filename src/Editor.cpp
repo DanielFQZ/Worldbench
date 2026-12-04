@@ -73,6 +73,7 @@ Editor::Editor(QObject *parent)
     m_surfaceWorkers.setMaxThreadCount(std::clamp(QThread::idealThreadCount() - 2, 1, 4));
     QSettings settings;
     m_exactRadiusChunks = std::clamp(settings.value("performance/exactRadiusChunks", 4).toInt(), 1, 12);
+    initializeSharedLibrary();
     initializeTerrainImporter();
     initializeFullRender();
     m_regionTimer.setInterval(50);
@@ -399,6 +400,7 @@ bool Editor::commitCreation(wb::CreationState next, const QString &label,
         return false;
     }
     m_creationPending.reset();
+    if (!publishLibraryChanges(m_world, candidate, error)) { emit failure(error); return false; }
     m_world = std::move(candidate);
     ++m_revision;
     if (terrainSceneChanged)
@@ -732,7 +734,11 @@ void Editor::undo() {
     endStroke();
     if (!canUndo())
         return;
-    const auto &e = m_history[--m_cursor];
+    const auto &e = m_history[m_cursor - 1];
+    auto libraryCandidate = m_world; libraryCandidate.apply(e.command, false);
+    QString libraryError;
+    if (!publishLibraryChanges(m_world, libraryCandidate, libraryError)) { emit failure(libraryError); return; }
+    --m_cursor;
     m_world.apply(e.command, false);
     m_state = e.before;
     ++m_revision;
@@ -754,7 +760,11 @@ void Editor::redo() {
     endStroke();
     if (!canRedo())
         return;
-    const auto &e = m_history[m_cursor++];
+    const auto &e = m_history[m_cursor];
+    auto libraryCandidate = m_world; libraryCandidate.apply(e.command, true);
+    QString libraryError;
+    if (!publishLibraryChanges(m_world, libraryCandidate, libraryError)) { emit failure(libraryError); return; }
+    ++m_cursor;
     m_world.apply(e.command, true);
     m_state = e.after;
     ++m_revision;
@@ -767,6 +777,7 @@ void Editor::redo() {
     emit changed();
 }
 void Editor::resetHistory() {
+    m_ownedLibraryIds.clear();
     m_caveCache.reset();
     m_caveAsset = {};
     m_caveMarkers.clear();
@@ -811,6 +822,8 @@ bool Editor::createWorld(int width, int seed, int baseHeight, int variation, int
     }
     cancelFullRender();
     endStroke();
+    { QString libraryError; if (!publishLibraryChanges(m_world, next, libraryError, true)) emit failure("工程已读取，但共享资产库迁移失败：" + libraryError); }
+    m_loadedLibraryVersions.clear();
     m_world = std::move(next);
     m_previewX = m_world.originX + m_world.width / 2;
     m_previewZ = m_world.originZ + m_world.depth / 2;
@@ -868,7 +881,9 @@ bool Editor::save(const QUrl &url) {
     }
     if (auto *viewport = qobject_cast<Viewport *>(m_cameraController.data()))
         m_world.savedCamera = viewport->cameraState();
-    if (!wb::saveProject(path, m_world, error, [session](QString &message) { return session->unchanged(message); })) {
+    auto portableWorld = m_world;
+    std::erase_if(portableWorld.heights.instances, [&](const auto &t) { return t.libraryOnly && m_sharedCatalog["entries"].toObject().contains(t.id); });
+    if (!wb::saveProject(path, portableWorld, error, [session](QString &message) { return session->unchanged(message); })) {
         emit failure(error);
         return false;
     }
@@ -920,6 +935,8 @@ bool Editor::open(const QUrl &url) {
         m_projectSession = std::move(nextSession);
     if (m_projectSession)
         m_projectSession->setBaseline(after);
+    { QString libraryError; if (!publishLibraryChanges(m_world, next, libraryError, true)) emit failure("工程已读取，但共享资产库迁移失败：" + libraryError); }
+    m_loadedLibraryVersions.clear();
     m_world = std::move(next);
     m_previewX = m_world.originX + m_world.width / 2;
     m_previewZ = m_world.originZ + m_world.depth / 2;

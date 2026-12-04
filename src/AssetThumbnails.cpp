@@ -214,27 +214,39 @@ QString Editor::assetThumbnail(const QString &id, const QString &key) const {
     const QString cacheKey = id + "/" + key;
     if (auto cached = m_thumbnailCache.object(cacheKey))
         return *cached;
+    wb::World payload;
+    const wb::World *source = &m_world;
+    const auto row = m_sharedCatalog["entries"].toObject()[id].toObject();
+    if (!m_inspectionOnly && !row.isEmpty() && row["thumbnail"].toString().isEmpty()) {
+        wb::SharedLibrary store(m_sharedLibraryPath); QString error; store.catalog = m_sharedCatalog;
+        if (store.load(id, payload, error)) source = &payload;
+    }
+    auto url = row["thumbnail"].toString();
+    if (url.isEmpty()) url = renderLibraryThumbnail(*source, id);
+    m_thumbnailCache.insert(cacheKey, new QString(url));
+    return url;
+}
+
+QString Editor::renderLibraryThumbnail(const wb::World &world, const QString &id) {
     QImage image(160, 90, QImage::Format_ARGB32_Premultiplied);
     image.fill(QColor("#20282a"));
     QPainter painter(&image);
-    for (const auto &a : m_world.creation.assets)
+    for (const auto &a : world.creation.assets)
         if (a.id == id)
-            drawStructure(painter, a, m_world.assets.get());
-    for (const auto &t : m_world.heights.instances)
+            drawStructure(painter, a, world.assets.get());
+    for (const auto &t : world.heights.instances)
         if (t.id == id && t.image)
             drawTerrain(painter, t);
-    for (const auto &g : m_world.creation.graphs)
+    for (const auto &g : world.creation.graphs)
         if (g.id == id)
-            drawGraph(painter, g, {}, m_world.assets.get());
-    for (const auto &a : m_world.creation.pcgAssets)
+            drawGraph(painter, g, {}, world.assets.get());
+    for (const auto &a : world.creation.pcgAssets)
         if (a.id == id)
-            if (const auto *graph = wb::libraryGraph(m_world.creation, a.id))
-                drawGraph(painter, *graph, a.volume, m_world.assets.get());
+            if (const auto *graph = wb::libraryGraph(world.creation, a.id))
+                drawGraph(painter, *graph, a.volume, world.assets.get());
     painter.end();
     QBuffer bytes;
     bytes.open(QIODevice::WriteOnly);
     image.save(&bytes, "PNG");
-    auto url = QStringLiteral("data:image/png;base64,") + QString::fromLatin1(bytes.data().toBase64());
-    m_thumbnailCache.insert(cacheKey, new QString(url));
-    return url;
+    return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(bytes.data().toBase64());
 }

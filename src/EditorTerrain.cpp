@@ -143,6 +143,8 @@ void Editor::commitTerrain(std::vector<wb::TerrainInstance> next, const QString 
         command.creationBefore = std::make_shared<const wb::CreationState>(m_world.creation);
         command.creationAfter = std::make_shared<const wb::CreationState>(std::move(creationNames));
     }
+    auto libraryCandidate = m_world; libraryCandidate.heights.instances = *command.terrainAfter;
+    if (!publishLibraryChanges(m_world, libraryCandidate, error)) { emit failure(error); return; }
     try { m_world.apply(command, true); }
     catch (const std::exception &e) { emit failure(QString::fromUtf8(e.what())); return; }
     ++m_revision;
@@ -366,7 +368,12 @@ void Editor::endTerrainEdit(bool cancel) {
     const bool moved = *c.terrainBefore != *c.terrainAfter;
     if (!m_interactiveMesh && wb::sameSceneTerrain(*c.terrainBefore, *c.terrainAfter)) {
         if (moved && cancel) { m_world.apply(c, false); ++m_revision; }
-        else if (moved) pushCommand(std::move(c), false);
+        else if (moved) {
+            auto before = m_world; before.heights.instances = *c.terrainBefore;
+            QString error;
+            if (!publishLibraryChanges(before, m_world, error)) { m_world.apply(c, false); ++m_revision; emit failure(error); }
+            else pushCommand(std::move(c), false);
+        }
         emit changed();
         return;
     }

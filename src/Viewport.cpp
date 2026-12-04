@@ -1109,6 +1109,13 @@ void Viewport::previewAsset(const QString &id, double x, double y) {
         if (t.id == id)
             return showBox({-t.width * .5f, 0, -t.depth * .5f},
                            {t.width * .5f, float(t.high - t.low), t.depth * .5f}, "地貌覆盖范围");
+    for (const auto &value : m_editor->libraryAssets()) {
+        const auto row = value.toMap();
+        if (row["id"] == id && std::none_of(state.assets.begin(), state.assets.end(), [&](const auto &a) { return a.id == id; })) {
+            const float w = row["width"].toFloat(), h = row["height"].toFloat(), d = row["depth"].toFloat();
+            return showBox({-w*.5f, 0, -d*.5f}, {w*.5f, h, d*.5f}, row["name"].toString());
+        }
+    }
     m_ghostVolume = false;
     auto a = std::find_if(state.assets.begin(), state.assets.end(), [&](auto &a) { return a.id == id; });
     if (a == state.assets.end())

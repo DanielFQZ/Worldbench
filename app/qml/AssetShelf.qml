@@ -52,8 +52,8 @@ Rectangle {
             }
         }
         MenuItem{text:"编辑资产";onTriggered:root.editorRequested(assetMenu.assetId)}
-        MenuItem{text:"导出资产…";visible:assetMenu.collection!=="terrains";onTriggered:{root.saveId=assetMenu.assetId;saveAsset.currentFolder=editor.dialogFolder("assetPresetSave");saveAsset.open()}}
-        MenuItem{text:"从资产库删除";visible:assetMenu.collection!=="terrains";onTriggered:editor.creationEdit("remove",{kind:assetMenu.collection,id:assetMenu.assetId})}
+        MenuItem{text:"导出资产…";onTriggered:{root.saveId=assetMenu.assetId;saveAsset.currentFolder=editor.dialogFolder("assetPresetSave");saveAsset.open()}}
+        MenuItem{text:"从共享资产库移除";onTriggered:editor.removeLibraryAsset(assetMenu.assetId)}
     }
     Dialog {
         id:nameDialog;property bool makeFolder:false
@@ -68,7 +68,7 @@ Rectangle {
         }
         WorkbenchTextField{id:nameField;width:260;maximumLength:128;onAccepted:nameDialog.accept()}
     }
-    FileDialog{id:saveAsset;fileMode:FileDialog.SaveFile;nameFilters:assetMenu.collection==="graphs"?["Worldbench PCG (*.wbpcg)"]:["Worldbench 资产 (*.wbasset)"];onAccepted:{editor.rememberDialogFolder("assetPresetSave",selectedFile);editor.creationFile(assetMenu.collection==="graphs"?"save_graph":"save_asset",root.saveId,selectedFile)}
+    FileDialog{id:saveAsset;fileMode:FileDialog.SaveFile;nameFilters:assetMenu.collection==="graphs"?["Worldbench 原生资产 (*.wblib)","Worldbench PCG (*.wbpcg)"]:assetMenu.collection==="terrains"?["Worldbench 原生资产 (*.wblib)"]:["Worldbench 原生资产 (*.wblib)","Worldbench 资产 (*.wbasset)"];onAccepted:{editor.rememberDialogFolder("assetPresetSave",selectedFile);editor.creationFile(assetMenu.collection==="graphs"?"save_graph":"save_asset",root.saveId,selectedFile)}
         onRejected:editor.rememberDialogFolder("assetPresetSave",currentFolder,true)}
     ColumnLayout {
         anchors.fill:parent;spacing:0
@@ -76,7 +76,8 @@ Rectangle {
             Layout.fillWidth:true;Layout.preferredHeight:30;color:Theme.panel
             RowLayout {
                 anchors.fill:parent;anchors.leftMargin:6;anchors.rightMargin:8;spacing:8
-                WorkbenchButton {objectName:"assetShelfToggle";text:(root.expanded?"▾  ":"▸  ")+"资产库";flat:true;implicitHeight:28;checkable:true;checked:root.expanded;onClicked:root.expanded=!root.expanded}
+                WorkbenchButton {objectName:"assetShelfToggle";text:(root.expanded?"▾  ":"▸  ")+"共享资产库";flat:true;implicitHeight:28;checkable:true;checked:root.expanded;onClicked:root.expanded=!root.expanded}
+                WorkbenchButton {visible:root.expanded;text:"刷新";flat:true;implicitHeight:26;onClicked:editor.refreshLibrary()}
                 Label{text:root.entries.length+" 项";color:Theme.muted;font.pixelSize:11}
                 Item{Layout.fillWidth:true}
                 WorkbenchTextField {id:search;visible:root.expanded;Layout.preferredWidth:180;implicitHeight:24;placeholderText:"搜索资产…"}

@@ -29,6 +29,12 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-release-gate-") as temporary
         except ValueError: return
         raise AssertionError("invalid release build accepted")
     assert run(valid)["tests_passed"]
+    (dist / "WorldbenchLibrary").mkdir()
+    reject(valid)
+    (dist / "WorldbenchLibrary").rmdir()
+    (dist / "sample.wblib").write_bytes(b"private asset")
+    reject(valid)
+    (dist / "sample.wblib").unlink()
     reject(valid, clean=False)
     reject(valid, commit="b" * 40)
     for key, value in {"version": "old", "source_clean": False, "tests_passed": False,
@@ -41,4 +47,4 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-release-gate-") as temporary
     report.remove(report[0])
     ET.ElementTree(report).write(dist / "release-tests.xml")
     reject({**valid, "test_report_sha256": gate.digest(dist / "release-tests.xml"), "test_count": len(report)})
-print("PASS 12 release gate checks")
+print("PASS 14 release gate checks")

@@ -204,8 +204,8 @@ bool validateTerrain(const std::vector<TerrainInstance> &instances, QString &err
     QSet<QString> ids;
     QSet<const HeightmapData *> images;
     size_t pixels = 0;
-    if (instances.size() > 32) {
-        error = "本版地貌库来源与场景实例合计最多 32 项";
+    if (instances.size() > 512) {
+        error = "当前工程最多同时加载 512 个地形实例；共享磁盘库不受此限制";
         return false;
     }
     for (const auto &i : instances) {

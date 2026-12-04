@@ -77,6 +77,7 @@ public:
 };
 int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
+    app.setOrganizationName("WorldbenchTest");
     app.setApplicationName("Worldbench integration tests");
     QTemporaryDir settingsRoot;
     QSettings::setDefaultFormat(QSettings::IniFormat);

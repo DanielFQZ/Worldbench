@@ -44,6 +44,7 @@ QByteArray digest(const QString &path) {
 } // namespace
 int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
+    app.setOrganizationName("WorldbenchTest");
     app.setApplicationName("Worldbench creation integration tests");
     QTemporaryDir settings, temporaryOutput;
     QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -629,7 +630,8 @@ int main(int argc, char **argv) {
                     colors.insert(thumbnail.pixel(x, y));
             check(colors.size() > 5, "actual JAR texels vary inside one face");
             check(thumbnail.save(out + "/BI-oak-log.png"), "capture textured oak block thumbnail");
-            write("undo", {});
+            check(editor.removeLibraryAsset(log.id), "remove thumbnail fixture from shared library");
+            check(editor.creationEdit("remove", {{"kind", "assets"}, {"id", log.id}}), "remove thumbnail project cache");
         }
         wb::PcgGraph graph;
         graph.id = "landscape";
@@ -749,10 +751,13 @@ int main(int argc, char **argv) {
         check(editor.world().creation.volumes.back().min.y() == volume.min.y(),
               "PCG preset keeps ground-relative vertical extent");
         write("undo", {});
-        write("undo", {});
-        write("undo", {});
+        check(editor.world().creation.volumes.size() == 1, "PCG placement undo keeps original range");
+        for (const auto &id : {libraryId, pcgAssetId}) {
+            check(editor.removeLibraryAsset(id), "remove shared PCG fixture");
+            check(editor.creationEdit("remove", {{"kind", "pcgAssets"}, {"id", id}}), "remove unused project PCG cache");
+        }
         check(editor.world().creation.pcgAssets.empty() && editor.world().creation.volumes.size() == 1,
-              "PCG library operations undo atomically");
+              "shared PCG removal preserves existing scene range");
         settle();
         {
             const auto originalName = editor.world().creation.assets.front().name;
@@ -770,17 +775,21 @@ int main(int argc, char **argv) {
             const auto imported = editor.world().creation.assets.back().id;
             check(editor.renameLibraryAsset(imported, originalName), "released asset name available");
             write("creation", {{"action", "import_asset"}, {"path", treePath}});
+            const auto importedSecond = editor.world().creation.assets.back().id;
             check(editor.world().creation.assets.back().name == originalName + "1",
                   "import collision gets numeric suffix");
             const auto stored = out + "/folders.wbench";
             check(editor.save(QUrl::fromLocalFile(stored)), "save catalog state");
             wb::World storedWorld;
             QString error;
-            check(wb::loadProject(stored, storedWorld, error) &&
-                      storedWorld.creation.assetFolders.value(treeId) == "创作/植物",
-                  "folder hierarchy and renamed assets persist");
-            write("undo", {});
-            write("undo", {});
+            wb::SharedLibrary shared(editor.libraryPath());
+            check(wb::loadProject(stored, storedWorld, error) && shared.read(error) &&
+                      shared.entries()[treeId].toObject()["folder"] == "创作/植物",
+                  "folder hierarchy persists in shared catalog independently of project");
+            for (const auto &id : {imported, importedSecond}) {
+                check(editor.removeLibraryAsset(id), "remove duplicate shared test asset");
+                check(editor.creationEdit("remove", {{"kind", "assets"}, {"id", id}}), "remove unused local test dependency");
+            }
             check(editor.world().creation.assets.size() == 1 &&
                       editor.renameLibraryAsset(treeId, originalName),
                   "restore library fixture");
@@ -880,14 +889,13 @@ int main(int argc, char **argv) {
                 return count;
             };
             check(drop.isAccepted() && editor.worldInfo()["terrain_instances"].toArray().isEmpty() && terrainCards() == 2 &&
-                      editor.world().creation.assets.size() == before.assets.size() + 1 &&
+                      editor.world().creation.assets.size() == before.assets.size() &&
                       editor.libraryFolders().contains("DragLibrary/地形"),
                   "recursive native import preserves hierarchy and keeps heightmaps out of the scene");
             settle();
             check(window->grabWindow().save(out + "/BI-library-drop.png"), "capture dropped library");
-            write("undo", {});
             check(editor.world().creation == before && editor.world().heights.instances.empty(),
-                  "undo whole mixed drop");
+                  "shared mixed drop leaves project and project undo independent");
         }
         auto scene = [&] { QMetaObject::invokeMethod(window, "activate", Q_ARG(QVariant, QString{})); };
         auto cardPoint = [&](const QString &id) {

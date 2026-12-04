@@ -32,6 +32,7 @@ try {
     if (-not (Test-Path -LiteralPath $InstallDir -PathType Container)) { throw 'Installation directory is missing. Use the setup installer.' }
     $plan = @(Get-ChildItem -LiteralPath $source -File -Recurse -Force | Sort-Object FullName | ForEach-Object {
         $relative = $_.FullName.Substring($source.Length + 1)
+        if ($relative -match '^(?i:WorldbenchLibrary)([\\/]|$)' -or $relative -match '(?i)\.wblib$') { throw 'Update archive must not contain user library files.' }
         $target = Join-Path $InstallDir $relative
         if (-not ([IO.Path]::GetFullPath($target)).StartsWith($InstallDir + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Invalid update target.' }
         [pscustomobject]@{Source=$_.FullName;Target=$target;Relative=$relative;Existed=(Test-Path -LiteralPath $target -PathType Leaf)}
