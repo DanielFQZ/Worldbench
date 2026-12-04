@@ -836,4 +836,4 @@ P1 为应在新增功能前修复的崩溃/数据损失问题；P2 为正确性�
 - 最终干净源码 `ecd5ef2` 构建，34/34 CTest通过，371.06s；报告在 `build/terrain-pre12-release-build.log`、`build/release-tests.xml`，发布包内带去除本机路径的测试报告及 `build-info.json`。ZIP与安装器由正式脚本生成，安装器自签名。
 - 在仓库外独立pre.11运行目录执行正式ZIP更新脚本（NoRestart，不操作用户安装），1372个文件与ZIP逐一SHA256一致，额外用户文件哨兵保留；随后启动升级后的pre.12，使用隔离配置实际连接stdio MCP，146项检查通过。包含18工具发现、权威读写、撤销/重做、区域任务、截图、全图PNG、取消及既有文件保护。用户原工程摘要核对未变化。
 - GitHub预发布： https://github.com/DanielFQZ/Worldbench/releases/tag/v0.26.4-pre.12 。四个发布资产上传后均核对长度与GitHub SHA256 digest一致；`updates/windows-x64.json`由已公开Release元数据生成，不提前写入未完成版本。
-- 发布证据目录 `Worldbench-test-archive/pre12-release-20261204/`，包含隔离更新、安装后真实MCP JSON/PNG和发布元数据。更新清单公开读取与真实Qt下载验证结果随后补入本节；UQ仍为待用户验收，不将自动化结果记成用户通过。
+- 发布证据目录 `Worldbench-test-archive/pre12-release-20261204/`，包含隔离更新、安装后真实MCP JSON/PNG和发布元数据。匿名读取更新清单已返回pre.12；真实Qt更新器从公开静态清单发现并下载pre.12，长度与SHA256通过，另核对包内版本、源码提交及EXE摘要一致。下载ZIP SHA256为 `08b362ecc644a72a63cca28656c3713324f6a8df177722e65e481b32360fd42f`；证据为 `public-download.json` 与 `terrain-pre12-public-download.log`。UQ仍为待用户验收，不将自动化结果记成用户通过。
