@@ -528,8 +528,8 @@ ApplicationWindow {
         closePolicy: Popup.NoAutoClose
         contentItem: ColumnLayout {
             spacing: 14
-            Label {text: "当前资产库位置无法写入。请选择一个你有写入权限、空间充足的专用文件夹。以后所有工程共用这个位置。";wrapMode: Text.WordWrap;Layout.fillWidth: true;color: Theme.text}
-            Label {text: editor.libraryPath;wrapMode: Text.WrapAnywhere;Layout.fillWidth: true;color: Theme.secondary}
+            Label {text: "当前资产库位置无法写入。请选择一个你有写入权限、空间充足的专用文件夹。这里用于跨项目共享素材；项目自身资产保存在各自 Content 目录。";wrapMode: Text.WordWrap;Layout.fillWidth: true;color: Theme.text}
+            Label {text: editor.sharedLibraryPath;wrapMode: Text.WrapAnywhere;Layout.fillWidth: true;color: Theme.secondary}
             Label {text: "例如 D:/WorldbenchAssets。已有素材会复制并核验，原目录保留。";wrapMode: Text.WordWrap;Layout.fillWidth: true;color: Theme.secondary}
             RowLayout {
                 Item {Layout.fillWidth: true}

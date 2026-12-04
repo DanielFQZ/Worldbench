@@ -54,7 +54,7 @@ void Editor::initializeSharedLibrary() {
 }
 bool Editor::checkLibraryLocation() {
     QString error;
-    const bool needed = !wb::SharedLibrary(m_sharedLibraryPath).writable(error);
+    const bool needed = !wb::SharedLibrary(m_globalLibraryPath).writable(error);
     if (needed != m_libraryNeedsSetup) {
         m_libraryNeedsSetup = needed;
         emit changed();
