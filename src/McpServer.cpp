@@ -38,7 +38,7 @@ QJsonArray toolList() {
         "Inspect or edit the shared PCG/asset/road/cave creation state. "
         "action=inspect/new_graph/split_graph/new_volume/store_pcg_asset/import_asset/place_asset/road_node/"
         "edit/file/"
-        "cave_analysis. Filesystem actions: library_refresh; library_scope(kind=project/shared); "
+        "cave_analysis. set_sea_level(y=integer -64..319) changes actual sea level with one undo. Filesystem actions: library_refresh; library_scope(kind=project/shared); "
         "library_folder(path); library_move_folder(path=old,name=new); library_delete_folder(path); "
         "library_rename(id,name); library_move(id,path=folder); library_copy(id,kind=project/shared); "
         "library_delete(id); project_copy(path=parent,name); project_open(path); project_save. "

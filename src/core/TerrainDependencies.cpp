@@ -3,6 +3,8 @@
 
 namespace wb {
 bool creationAffectedByTerrain(const World &world, const Command &command) {
+    if (command.seaAfter)
+        return true; // Water avoidance and shoreline materials affect generated placement.
     if (command.environmentAfter)
         return false;
     if (command.creationAfter || command.themeAfter)

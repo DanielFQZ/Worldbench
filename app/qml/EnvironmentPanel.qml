@@ -11,7 +11,7 @@ ColumnLayout {
  function change(key,value){var data={};data[key]=value;editor.setEnvironment(data)}
  Label {text:"环境预览";font.pixelSize:16;Layout.margins:12}
  WorkbenchCheckBox {objectName:"environmentEnabled";text:"启用光照预览";checked:panel.env.enabled;Layout.leftMargin:8;onToggled:panel.change("enabled",checked)}
- Label {text:"光照与水面效果只影响预览，不改变地形或 Minecraft 导出。关闭光照后恢复编辑照明；水面可单独开关。";Layout.fillWidth:true;Layout.margins:12;wrapMode:Text.WordWrap;color:Theme.secondary}
+ Label {text:"光照与水面效果只影响预览；海平面高度会改变实际水体、岸边材质和 Minecraft 导出。关闭光照后恢复编辑照明；水面可单独开关。";Layout.fillWidth:true;Layout.margins:12;wrapMode:Text.WordWrap;color:Theme.secondary}
  Repeater {
   model:[{key:"sky",title:"天光"},{key:"sun",title:"太阳 · 平行光"},{key:"atmosphere",title:"大气 · 空气透视"}]
   ColumnLayout {
@@ -53,6 +53,16 @@ ColumnLayout {
  ColumnLayout {
   visible:panel.selected==="environment" || panel.selected==="environment-water"
   Layout.fillWidth:true;spacing:8
+  RowLayout {Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
+   Label{text:"海平面高度 · Y";Layout.fillWidth:true}
+   WorkbenchSpinBox {id:seaControl;objectName:"seaLevelControl";returnFocusToViewport:true;Layout.preferredWidth:130;from:-64;to:319;value:editor.seaLevel;enabled:!editor.exportBusy
+    onScrubStarted:editor.beginSeaLevelEdit()
+    onScrubFinished:function(cancelled){editor.endSeaLevelEdit(cancelled)}
+    onValueModified:editor.setSeaLevel(value)
+   }
+  }
+  Connections {target:editor;function onSeaLevelEditCancelled(){if(seaControl.scrubbing)seaControl.cancelScrub()}}
+  Label {text:"数值为最上层水方块的 Y 坐标，水面位于 Y+1。拖动时预览淹没范围，松手后更新水体与岸边；支持撤销，Esc 取消拖动。";Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;wrapMode:Text.WordWrap;color:Theme.secondary}
   WorkbenchCheckBox {objectName:"environment_water";text:"显示水面";checked:panel.env.water;Layout.leftMargin:8;onToggled:panel.change("water",checked)}
   WorkbenchCheckBox {objectName:"environment_waterWaves";text:"水面波纹";checked:panel.env.waterWaves;Layout.leftMargin:16;onToggled:panel.change("waterWaves",checked)}
   RowLayout {Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12

@@ -61,6 +61,7 @@ class Editor : public QObject {
     Q_PROPERTY(bool selectionOnly READ selectionOnly WRITE setSelectionOnly NOTIFY changed)
     Q_PROPERTY(QString resourceSummary READ resourceSummary NOTIFY changed)
     Q_PROPERTY(QString resourceDiagnostics READ resourceDiagnostics NOTIFY changed)
+    Q_PROPERTY(int seaLevel READ seaLevel NOTIFY changed)
     Q_PROPERTY(QVariantMap environmentDetails READ environmentDetails NOTIFY changed)
     Q_PROPERTY(QVariantList sceneNodes READ sceneNodes NOTIFY changed)
     Q_PROPERTY(QVariantMap layerDetails READ layerDetails NOTIFY changed)
@@ -187,6 +188,12 @@ class Editor : public QObject {
     Q_INVOKABLE bool setEnvironment(const QVariantMap &changes);
     Q_INVOKABLE void beginEnvironmentEdit();
     Q_INVOKABLE void endEnvironmentEdit(bool cancel = false);
+    int seaLevel() const { return m_seaStart ? m_seaPending : m_world.seaLevel; }
+    bool seaLevelEditing() const { return m_seaStart.has_value(); }
+    Q_INVOKABLE void beginSeaLevelEdit();
+    Q_INVOKABLE bool endSeaLevelEdit(bool cancel = false);
+    void cancelSeaLevelEdit();
+    Q_INVOKABLE bool setSeaLevel(int value);
     QVariantMap layerDetails() const;
     QVariantMap terrainDetails() const;
     QVariantMap surfaceTheme() const;
@@ -300,7 +307,7 @@ class Editor : public QObject {
     double lastPlacementGenerationMs() const { return m_placementGenerationMs; }
     uint64_t revision() const { return m_revision; }
     bool commandBusy() const {
-        return bool(m_stroke) || bool(m_terrainStart) || bool(m_creationStart) || bool(m_environmentStart) ||
+        return bool(m_stroke) || bool(m_terrainStart) || bool(m_creationStart) || bool(m_environmentStart) || bool(m_seaStart) ||
                bool(m_parameterStart) || assetBusy();
     }
     QJsonObject worldInfo() const;
@@ -312,7 +319,7 @@ class Editor : public QObject {
     Q_INVOKABLE void removeResource(int index);
     Q_INVOKABLE void copyMcpConfiguration();
     bool modified() const {
-        return m_strokeChanged || bool(m_terrainStart) || bool(m_creationStart) || bool(m_environmentStart) ||
+        return m_strokeChanged || bool(m_terrainStart) || bool(m_creationStart) || bool(m_environmentStart) || bool(m_seaStart) ||
                m_state != m_savedState || m_resourceRevision != m_savedResourceRevision;
     }
     bool canUndo() const { return m_cursor > 0; }
@@ -367,6 +374,7 @@ class Editor : public QObject {
     void regionProgressChanged();
     void fullRenderChanged();
     void strokeFinishing();
+    void seaLevelEditCancelled();
 
   private:
     void initializeFullRender();
@@ -451,6 +459,8 @@ class Editor : public QObject {
     bool m_roadPlacement = false;
     std::shared_ptr<const std::vector<wb::TerrainInstance>> m_terrainStart;
     std::shared_ptr<const wb::Environment> m_environmentStart;
+    std::optional<int> m_seaStart;
+    int m_seaPending = 12;
     std::set<int> desiredChunks() const;
     wb::BrushOptions m_brushOptions;
     wb::World m_world;

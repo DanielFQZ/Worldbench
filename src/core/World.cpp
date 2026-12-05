@@ -93,7 +93,7 @@ World World::create(const WorldOptions &o) {
     const int depth = o.depth ? o.depth : o.width;
     if (o.width < 32 || o.width > 16384 || depth < 32 || depth > 16384 || o.seed < -1000000 ||
         o.seed > 1000000 || o.seaLevel < MinY || o.seaLevel >= MaxY || o.baseHeight < MinY + 1 ||
-        o.baseHeight > MaxY - 2 || o.variation < 0 || o.variation > 128)
+        o.baseHeight > MaxY - 2 || o.variation < 0 || o.variation > 128 || o.generator < 0 || o.generator > 1)
         throw std::invalid_argument("建图参数超出当前支持范围");
     World w;
     w.width = o.width;
@@ -382,6 +382,8 @@ void World::apply(const Command &cmd, bool forward) {
         if (index >= 0)
             heights.layers[index].deltas = forward ? cmd.deltaAfter : cmd.deltaBefore;
     }
+    if (cmd.seaBefore && cmd.seaAfter)
+        seaLevel = *(forward ? cmd.seaAfter : cmd.seaBefore);
     if (cmd.environmentBefore && cmd.environmentAfter)
         environment = *(forward ? cmd.environmentAfter : cmd.environmentBefore);
     if (cmd.themeBefore && cmd.themeAfter)

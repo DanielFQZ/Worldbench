@@ -90,6 +90,20 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             def mutate(name, values=None, error=False):
                 return bridge.call(name, {**(values or {}), "expected_revision": ready()["revision"]}, error)
             initial_info = ready(mesh=True)
+            sea_before = initial_info["sea_level"]
+            mutate("creation", {"action": "set_sea_level", "y": 65})
+            check(ready(mesh=True)["sea_level"] == 65, "sea level commits through real stdio")
+            water = bridge.call("read_region", {"min": [0, 65, 0], "max": [0, 66, 0]})
+            check([water["palette"][v] for v in water["blocks"]] == ["minecraft:water[level=0]", "minecraft:air"], "authoritative sea top and air above")
+            mutate("undo")
+            check(ready()["sea_level"] == sea_before, "one undo restores sea")
+            mutate("redo")
+            check(ready()["sea_level"] == 65, "redo restores sea")
+            sea_revision = ready()["revision"]
+            for invalid in (-65, 320, 1.5, "20"):
+                mutate("creation", {"action": "set_sea_level", "y": invalid}, error=True)
+            check(ready()["revision"] == sea_revision, "invalid sea values are atomic")
+            mutate("undo")
             budget_info = initial_info["preview"]
             check(budget_info["physical_memory_bytes"] > 0 and budget_info["terrain_memory_percent"] == 50 and
                   abs(budget_info["terrain_memory_budget_bytes"] * 2 - budget_info["physical_memory_bytes"]) <= 1,

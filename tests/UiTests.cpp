@@ -41,6 +41,7 @@ static void check(bool b, const char *what) {
 #include "InstanceGestureTests.h"
 #include "PlacementFeedbackTests.h"
 #include "ProjectLibraryTests.h"
+#include "SeaLevelTests.h"
 #include "TerrainLibraryTests.h"
 #include "TerrainEditingUiTests.h"
 #include "TerrainPerformance.h"
@@ -134,6 +135,11 @@ int main(int argc, char **argv) {
         if (app.arguments().contains("--terrain-editing-only")) {
             runTerrainEditingChecks(editor, win);
             std::cout << "PASS " << checks << " terrain editing GUI/MCP checks\n";
+            return 0;
+        }
+        if (app.arguments().contains("--sea-level-only")) {
+            runSeaLevelChecks(editor, engine, win);
+            std::cout << "PASS " << checks << " sea level GUI/MCP checks\n";
             return 0;
         }
         if (app.arguments().contains("--project-library-only")) {

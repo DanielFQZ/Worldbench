@@ -82,6 +82,14 @@ QJsonObject projectMetadata(const World &w, bool inlinePayload) {
         root["terrainEditLayers"] = terrainEdits;
         root["activeTerrainTarget"] = w.heights.activeTarget;
     }
+    if (!w.heights.dense && !w.heights.flat && w.heights.variation && w.heights.generator == 1) {
+        root["format"] = inlinePayload ? 14 : 15;
+        auto terrain = root["terrain"].toObject();
+        terrain["generator"] = "perlin-fbm-v1";
+        root["terrain"] = terrain;
+        root["terrainEditLayers"] = terrainEdits;
+        root["activeTerrainTarget"] = w.heights.activeTarget;
+    }
     if (!w.savedCamera.isEmpty()) root["camera"] = w.savedCamera;
     return root;
 }
@@ -129,7 +137,7 @@ bool decodeProjectMetadata(const QJsonObject &o, World &world, QString &error, P
         return v.isDouble() && v.toDouble() == v.toInt(INT_MIN) && v.toInt() >= lo && v.toInt() <= hi;
     };
     const int format = o["format"].toInt();
-    if (!integer(o["format"], 1, 13) || (format == 9 || format == 11 || format == 13) != bool(payload))
+    if (!integer(o["format"], 1, 15) || (format == 9 || format == 11 || format == 13 || format == 15) != bool(payload))
         return fail("不支持的工程版本");
     const auto widthValue = o[format >= 3 ? "width" : "size"];
     const auto depthValue = format >= 3 ? o["depth"] : widthValue;
@@ -150,6 +158,7 @@ bool decodeProjectMetadata(const QJsonObject &o, World &world, QString &error, P
     w.seed = o["seed"].toInt();
     w.seaLevel = o["seaLevel"].toInt();
     WorldOptions options{w.width, w.seed, w.seaLevel, 0, 0, true, w.depth};
+    options.generator = 0; // Files predating v14 keep the exact original sine field.
     if (format >= 3) {
         const auto t = o["terrain"].toObject();
         if (!integer(t["baseHeight"], -63, 318) || !integer(t["variation"], 0, 128) || !t["flat"].isBool())
@@ -157,6 +166,10 @@ bool decodeProjectMetadata(const QJsonObject &o, World &world, QString &error, P
         options.baseHeight = t["baseHeight"].toInt();
         options.variation = t["variation"].toInt();
         options.flat = t["flat"].toBool();
+        if (format >= 14) {
+            if (t["generator"].toString() != "perlin-fbm-v1") return fail("不支持的地形生成算法");
+            options.generator = 1;
+        } else if (t.contains("generator")) return fail("地形生成算法与工程版本不匹配");
     }
     w.heights.configure(options, w.originX, w.originZ);
     if (!o["heights"].isArray())

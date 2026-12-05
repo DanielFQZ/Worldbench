@@ -113,6 +113,8 @@ QVariantMap Editor::layerDetails() const {
         {"removable", !foundation && n > 0},
         {"activeName", activeName},
         {"editedColumns", foundation ? (m_world.heights.foundation ? int(m_world.heights.foundation->heights.size()) : 0) : int(l.deltas->size())},
+        {"sea_level", m_world.seaLevel},
+        {"terrain_generator", m_world.heights.dense ? "heightmap" : m_world.heights.flat || !m_world.heights.variation ? "flat" : m_world.heights.generator == 1 ? "perlin-fbm-v1" : "legacy-sine"},
         {"size", m_world.width},
         {"width", m_world.width},
         {"depth", m_world.depth},
@@ -483,6 +485,8 @@ QJsonObject Editor::worldInfo() const {
         {"library_path", m_sharedLibraryPath},
         {"project_content_path", m_projectContentPath},
         {"project_path", m_path},
+        {"sea_level", m_world.seaLevel},
+        {"terrain_generator", m_world.heights.dense ? "heightmap" : m_world.heights.flat || !m_world.heights.variation ? "flat" : m_world.heights.generator == 1 ? "perlin-fbm-v1" : "legacy-sine"},
         {"size", m_world.width},
         {"width", m_world.width},
         {"depth", m_world.depth},
@@ -704,7 +708,9 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
         connect(this, &Editor::failure, &feedback, [&](const QString &message) { creationError = message; });
         const auto action = args["action"].toString();
         bool ok = false;
-        if (action == "library_refresh")
+        if (action == "set_sea_level")
+            ok = setSeaLevel(integer(args["y"], wb::World::MinY, wb::World::MaxY - 1));
+        else if (action == "library_refresh")
             ok = refreshLibrary();
         else if (action == "library_scope") {
             setLibraryScope(args["kind"].toString());

@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <set>
 #include <unordered_map>
 #include <vector>
@@ -85,6 +86,7 @@ struct Command {
     QRect heightArea;
     std::shared_ptr<const std::vector<SculptLayer>> layersBefore, layersAfter;
     QString label;
+    std::optional<int> seaBefore, seaAfter;
     std::shared_ptr<const std::vector<TerrainInstance>> terrainBefore, terrainAfter;
     std::shared_ptr<const SurfaceTheme> themeBefore, themeAfter;
     std::shared_ptr<const Environment> environmentBefore, environmentAfter;
@@ -96,6 +98,7 @@ struct WorldOptions {
     int width = 128, seed = 2026, seaLevel = 12, baseHeight = 24, variation = 12;
     bool flat = false;
     int depth = 0;
+    int generator = 1; // 0: legacy sine, 1: seeded Perlin fBm.
 };
 // Immutable generated/dense base plus copy-on-write edited columns. Large untouched
 // terrain never allocates a width*depth array; snapshots share the base and edits.
@@ -103,6 +106,7 @@ class HeightField {
   public:
     int width = 0, depth = 0, originX = 0, originZ = 0, seed = 0, baseHeight = 0, variation = 0;
     bool flat = true;
+    int generator = 0;
     std::shared_ptr<const std::vector<int16_t>> dense;
     std::vector<TerrainInstance> instances;
     std::vector<SculptLayer> layers{SculptLayer{}};

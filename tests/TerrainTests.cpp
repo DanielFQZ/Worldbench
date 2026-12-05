@@ -26,6 +26,51 @@ int main(int argc, char **argv) {
     try {
         const QString base = app.arguments().value(1, temporary.path());
         check(QDir().mkpath(base), "fixture output");
+        {
+            wb::WorldOptions options{257, -12345, 12, 70, 64, false, 193};
+            auto noise = wb::World::create(options), repeat = wb::World::create(options);
+            options.seed += 997;
+            auto other = wb::World::create(options);
+            size_t different = 0; int low = 319, high = -64, maxStep = 0;
+            for (int i=0; i<int(noise.heights.size()); ++i) {
+                const int h = noise.heights.rawBase(i);
+                check(h == repeat.heights.rawBase(i), "Perlin seed is reproducible");
+                check(h >= 6 && h <= 134, "Perlin stays inside requested amplitude");
+                low=std::min(low,h); high=std::max(high,h);
+                different += h != other.heights.rawBase(i);
+                if (i%noise.width) maxStep=std::max(maxStep,std::abs(h-int(noise.heights.rawBase(i-1))));
+            }
+            check(high-low>30 && maxStep<12 && different>noise.heights.size()/2,
+                  "Perlin has relief, smooth transitions and seeds do not alias at 997");
+            check(!noise.heights.dense && noise.heights.generator==1, "new terrain stays lazy");
+            QString noiseError; wb::World loaded;
+            const auto path=base+"/perlin.wbench";
+            check(wb::saveProject(path,noise,noiseError) && wb::loadProject(path,loaded,noiseError) && loaded.heights==noise.heights,
+                  "Perlin indexed project round trip");
+            auto meta=wb::projectMetadata(noise,true);
+            check(meta["format"]==14 && wb::decodeProjectMetadata(meta,loaded,noiseError) && loaded.heights==noise.heights,
+                  "Perlin inline project round trip");
+            auto terrain=meta["terrain"].toObject(); terrain["generator"]="unknown"; meta["terrain"]=terrain;
+            check(!wb::decodeProjectMetadata(meta,loaded,noiseError), "unknown noise version rejected");
+            terrain.remove("generator"); meta["terrain"]=terrain; meta["format"]=8;
+            check(wb::decodeProjectMetadata(meta,loaded,noiseError) && loaded.heights.generator==0,
+                  "old project preserves legacy generator");
+            for (int i=0;i<int(loaded.heights.size());i+=97) {
+                const double x=i%loaded.width+loaded.originX, z=i/loaded.width+loaded.originZ, phase=(loaded.seed%997)*.009;
+                const auto expected=int(std::lround(70+64*(.55*std::sin(x*.045+phase)*std::cos(z*.05-phase)+.3*std::cos(x*.09+z*.04+phase)+.15*std::sin(z*.13-phase))));
+                check(loaded.heights.rawBase(i)==expected,"legacy field matches original formula");
+            }
+            auto legacy=loaded;
+            check(wb::saveProject(path,legacy,noiseError) && wb::loadProject(path,loaded,noiseError) && loaded.heights==legacy.heights,
+                  "legacy project resave preserves heights");
+            options.flat=true; auto flat=wb::World::create(options);
+            check(flat.heights.rawBase(129)==70, "flat preset unchanged");
+            options.flat=false; options.baseHeight=318; options.variation=128;
+            auto upper=wb::World::create(options);
+            options.baseHeight=-63; auto lower=wb::World::create(options);
+            for (int i=0;i<int(lower.heights.size());i+=17)
+                check(upper.heights.rawBase(i)<=318 && lower.heights.rawBase(i)>=-63,"world vertical limits respected");
+        }
         QImage precision(4, 1, QImage::Format_Grayscale16);
         auto *row = reinterpret_cast<quint16 *>(precision.scanLine(0));
         row[0] = 0;

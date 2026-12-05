@@ -774,6 +774,11 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
         return;
     }
     if (matchesShortcut(e, m_editor->shortcut("cancelSelection"))) {
+        if (m_editor->seaLevelEditing()) {
+            m_editor->cancelSeaLevelEdit();
+            e->accept();
+            return;
+        }
         if (!m_gizmoDragging && m_editor->placementAsset().isEmpty() && !m_sculpting && !m_altNav)
             m_editor->setSelectedNode({});
         m_editor->beginPlacement("");

@@ -7,7 +7,7 @@ import subprocess
 import xml.etree.ElementTree as ET
 
 REQUIRED_TESTS = {
-    "worldbench_library_filesystem", "worldbench_project_library",
+    "worldbench_sea_level", "worldbench_library_filesystem", "worldbench_project_library",
     "worldbench_core", "worldbench_storage", "worldbench_creation", "worldbench_ui",
     "worldbench_creation_ui", "worldbench_render", "worldbench_updates", "worldbench_update_ui",
     "worldbench_startup", "worldbench_zip_install", "worldbench_silent_install",

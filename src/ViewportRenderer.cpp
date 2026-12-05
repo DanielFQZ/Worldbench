@@ -80,7 +80,10 @@ class Renderer final : public QQuickRhiItemRenderer {
     std::unique_ptr<QRhiShaderResourceBindings> m_maskBindings, m_outlineBindings;
     std::unique_ptr<QRhiGraphicsPipeline> m_maskPipe, m_outlinePipe;
     QString m_selectedId;
-    wb::MeshPtr m_proxy;
+    wb::MeshPtr m_proxy, m_seaPreview;
+    float m_desiredSea = 0;
+    bool m_seaEditing = false;
+    float seaSurface() const { return m_seaPreview ? m_desiredSea : m_scene ? m_scene->seaSurface : 0; }
     std::map<wb::MeshPtr, GpuChunk, std::owner_less<wb::MeshPtr>> m_chunks;
     std::shared_ptr<const wb::AssetLibrary> m_uploadedAssets;
     bool m_textureReady = false, m_whiteReady = false, m_skyTextureReady = false, m_skyTextureValid = false;
@@ -400,6 +403,8 @@ class Renderer final : public QQuickRhiItemRenderer {
             m_creation = v->editor()->renderCreation();
             updateBounds(*v);
             m_environment = v->editor()->world().environment;
+            m_desiredSea = float(v->editor()->seaLevel() + 1);
+            m_seaEditing = v->editor()->seaLevelEditing();
             m_blockGrid = v->blockGrid();
             m_textureAnisotropy = v->textureAnisotropy();
             m_radius = v->editor()->radius();
@@ -509,7 +514,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         u[124] = float(std::fmod(m_clock.elapsed() * .001 * m_environment.waveSpeed / 35.f, 3600.));
         u[125] = m_environment.waterWaves ? m_environment.waveStrength / 100.f : 0;
         u[126] = m_environment.waterReflections && m_reflectionReady;
-        u[127] = m_scene ? m_scene->seaSurface : 0;
+        u[127] = seaSurface();
         u[128] = shadows;
         u[129] = 1.f / m_shadowSizes[0];
         u[130] = reflection;
@@ -748,6 +753,21 @@ class Renderer final : public QQuickRhiItemRenderer {
                     bindings(m_shadowUniform[i].get(), m_white.get(), m_nearest.get(), false);
         }
         stageScene(updates);
+        const bool seaPreview = m_scene && (m_seaEditing || m_desiredSea != m_scene->seaSurface);
+        if (seaPreview) {
+            const auto area = m_scene->worldArea;
+            const QVector3D lo(area.x(), m_desiredSea, area.y());
+            const QVector3D hi(area.x()+area.width(), m_desiredSea, area.y()+area.height());
+            if (!m_seaPreview || m_seaPreview->lower != lo || m_seaPreview->upper != hi) {
+                auto mesh = std::make_shared<wb::ChunkMesh>();
+                mesh->lower=lo; mesh->upper=hi; mesh->center=(lo+hi)*.5f;
+                auto vertex = [&](float x, float z) { return wb::Vertex{x,m_desiredSea,z,0,1,0,.2f,.4f,.8f,1,0,0}; };
+                const auto a=vertex(lo.x(),lo.z()), b=vertex(lo.x(),hi.z()),
+                           c=vertex(hi.x(),hi.z()), d=vertex(hi.x(),lo.z());
+                mesh->water={a,b,c,a,c,d}; m_seaPreview=mesh;
+                m_reflectionReady=false;
+            }
+        } else if (m_seaPreview) { m_seaPreview.reset(); m_reflectionReady=false; }
         wb::MeshPtr selected;
         QMatrix4x4 selectedTransform;
         m_objectTransforms.clear();
@@ -837,7 +857,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         m_lastObjectTransforms = m_objectTransforms;
         const bool shadows = m_scene && m_environment.enabled && m_environment.sun && m_environment.shadows &&
                              m_environment.sunIntensity > 0;
-        bool visibleWater = false;
+        bool visibleWater = m_environment.water && bool(m_seaPreview);
         if (m_scene && m_environment.water) {
             auto wet = [&](const wb::MeshPtr &mesh) {
                 return mesh && !mesh->water.empty() && wb::visibleMesh(*mesh, m_matrix);
@@ -850,7 +870,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                 visibleWater |= !mesh->water.empty() && wb::visibleMesh(*mesh, m_matrix * transform);
         }
         const bool reflection =
-            visibleWater && m_environment.waterReflections && m_camera.y() > m_scene->seaSurface + .05f;
+            visibleWater && m_environment.waterReflections && m_camera.y() > seaSurface() + .05f;
         std::array<ShadowView, 2> shadowViews{};
         bool updateShadow = false;
         std::array<bool, 2> updateCascades{};
@@ -859,7 +879,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             const auto far = inverse.map(QVector3D(0, 0, 1));
             const auto forward = (far - m_camera).normalized();
             const float distance =
-                std::clamp((m_camera.y() - m_scene->seaSurface) / std::max(.1f, -forward.y()), 64.f, 20000.f);
+                std::clamp((m_camera.y() - seaSurface()) / std::max(.1f, -forward.y()), 64.f, 20000.f);
             const auto focus = m_camera + forward * distance;
             const float radius = std::clamp(distance * .65f, 192.f, 4096.f);
             shadowViews[0] = lightView(QRectF(focus.x() - radius, focus.z() - radius, 2 * radius, 2 * radius),
@@ -882,10 +902,10 @@ class Renderer final : public QQuickRhiItemRenderer {
         QVector3D reflectedCamera = m_camera;
         if (m_scene) {
             QMatrix4x4 mirror;
-            mirror.translate(0, 2 * m_scene->seaSurface, 0);
+            mirror.translate(0, 2 * seaSurface(), 0);
             mirror.scale(1, -1, 1);
             reflectedView = m_matrix * mirror;
-            reflectedCamera.setY(2 * m_scene->seaSurface - m_camera.y());
+            reflectedCamera.setY(2 * seaSurface() - m_camera.y());
         }
         // Waves perturb the sampling normal, not scene geometry. A static camera
         // and scene reuse their reflection/shadows indefinitely during animation.
@@ -934,6 +954,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             for (const auto &t : m_scene->farTiles)
                 collect(t.mesh);
         }
+        if (m_seaPreview) collect(m_seaPreview);
         for (const auto &[mesh, transform] : m_objectTransforms)
             collect(mesh);
         if (selected && !upload(selected, updates)) selected.reset();
@@ -1126,6 +1147,8 @@ class Renderer final : public QQuickRhiItemRenderer {
             cb->setGraphicsPipeline(m_water.get());
             cb->setShaderResources(m_waterBindings.get());
             for (const auto &src : visible) {
+                // Terrain water is replaced during the height gesture; explicit object water stays.
+                if (m_seaPreview && src != m_seaPreview && !m_objectTransforms.contains(src)) continue;
                 auto &c = m_chunks.at(src);
                 cb->setShaderResources(c.objectWaterBindings ? c.objectWaterBindings.get()
                                                              : m_waterBindings.get());
@@ -1149,6 +1172,8 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (m_frames)
             ++(*m_frames);
         if (m_metrics) {
+            m_metrics->seaPreview = bool(m_seaPreview);
+            m_metrics->seaSurface = int(seaSurface());
             m_metrics->renderedMeshRevision = m_scene ? m_scene->revision : 0;
             m_metrics->renderedSourceRevision = m_scene ? m_scene->sourceRevision : 0;
             size_t bytes = 0;

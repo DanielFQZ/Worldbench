@@ -677,7 +677,7 @@ void Editor::endStroke() {
 }
 void Editor::pushCommand(wb::Command c, bool notify) {
     if (!c.cells.empty() || !c.heights.empty() || c.editsAfter || c.terrainAfter || c.layersAfter || c.themeAfter ||
-        c.environmentAfter || c.deltaAfter || c.creationAfter) {
+        c.environmentAfter || c.seaAfter || c.deltaAfter || c.creationAfter) {
         m_history.erase(m_history.begin() + m_cursor, m_history.end());
         const auto next = m_nextState++;
         m_history.push_back({std::move(c), m_state, next});
@@ -809,6 +809,7 @@ void Editor::resetHistory() {
     m_soloWorld.reset();
     m_terrainStart.reset();
     m_environmentStart.reset();
+    m_seaStart.reset();
     m_stroke.reset();
     m_strokeChanged = false;
     m_history.clear();
@@ -1022,7 +1023,7 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward) {
         (!command.creationAfter || (command.creationBefore &&
          creationMetadataOnly(*command.creationBefore, *command.creationAfter))) &&
         command.cells.empty() && command.heights.empty() && !command.layersAfter &&
-        !command.deltaAfter && !command.editsAfter && !command.environmentAfter && !command.themeAfter)
+        !command.deltaAfter && !command.editsAfter && !command.environmentAfter && !command.seaAfter && !command.themeAfter)
         return true;
     if (command.creationAfter || ((!m_world.creation.volumes.empty() || !m_world.creation.presets.empty() ||
                                   !m_world.creation.roadEdges.empty()) &&
@@ -1057,6 +1058,11 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward) {
         else
             dirtyAll();
         if (command.creationAfter || command.themeAfter) return true;
+    }
+    if (command.seaAfter) {
+        m_rejectStaleMeshes = true;
+        dirtyAll();
+        return true;
     }
     if (command.deltaAfter || command.editsAfter) {
         // Avoid scanning a million deltas on the UI thread at commit/undo.
@@ -1149,6 +1155,7 @@ QString Editor::meshUpdateSummary() const {
         .arg(m_scene->colorBytes / 1048576., 0, 'f', 1);
 }
 QString Editor::terrainUpdateStatus() const {
+    if (m_seaStart) return "海平面实时预览 · 松手后更新水体、岸边材质与散布";
     if (m_creationStart)
         return "创作变换预览 · 松手后校验地基 / 地表规则与散布";
     if (!m_surfaceFailure.isEmpty())

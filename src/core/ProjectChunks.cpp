@@ -234,8 +234,8 @@ bool saveProject(const QString &path, const World &world, QString &error,
             return fail("工程超过1 GiB文件预算");
         if (file.write(compressed) != compressed.size())
             return fail(file.errorString());
-        const bool instanceFormat = metadata["format"].toInt() == 13;
-        QByteArray header = QByteArray(instanceFormat ? "WBENCH13" : "WBENCH09", 8) + QByteArray(12, '\0') + digest(raw);
+        const bool instanceFormat = metadata["format"].toInt() >= 13;
+        QByteArray header = QByteArray(metadata["format"].toInt() == 15 ? "WBENCH15" : instanceFormat ? "WBENCH13" : "WBENCH09", 8) + QByteArray(12, '\0') + digest(raw);
         qToLittleEndian<uint64_t>(uint64_t(offset), header.data() + 8);
         qToLittleEndian<uint32_t>(uint32_t(compressed.size()), header.data() + 16);
         if (!file.seek(0) || file.write(header) != header.size())
@@ -267,7 +267,7 @@ bool loadProject(const QString &path, World &world, QString &error) {
             file.close();
             return loadLegacyProject(path, world, error);
         }
-        if (header.size() != HeaderSize || (header.left(8) != "WBENCH09" && header.left(8) != "WBENCH13") || file.size() > MaxFile)
+        if (header.size() != HeaderSize || (header.left(8) != "WBENCH09" && header.left(8) != "WBENCH13" && header.left(8) != "WBENCH15") || file.size() > MaxFile)
             return fail("不支持的工程格式或文件超过1 GiB预算");
         const auto offset = qFromLittleEndian<uint64_t>(header.constData() + 8);
         const auto stored = qFromLittleEndian<uint32_t>(header.constData() + 16);
@@ -287,8 +287,9 @@ bool loadProject(const QString &path, World &world, QString &error) {
             return fail("分块工程索引JSON错误");
         const auto manifest = doc.object();
         auto metadata = manifest["world"].toObject();
-        if ((!integer(metadata["format"], 9, 9) && !integer(metadata["format"], 11, 11) && !integer(metadata["format"], 13, 13)) ||
+        if ((!integer(metadata["format"], 9, 9) && !integer(metadata["format"], 11, 11) && !integer(metadata["format"], 13, 13) && !integer(metadata["format"], 15, 15)) ||
             ((header.left(8) == "WBENCH13") != (metadata["format"].toInt() == 13)) ||
+            ((header.left(8) == "WBENCH15") != (metadata["format"].toInt() == 15)) ||
             !integer(metadata["width"], 32, 16384) ||
             !integer(metadata["depth"], 32, 16384) || !manifest["blocks"].isArray() ||
             !manifest["hasDense"].isBool() || manifest["blocks"].toArray().size() > MaxRecords)
@@ -302,7 +303,7 @@ bool loadProject(const QString &path, World &world, QString &error) {
             layerDefs.toArray().isEmpty() || layerDefs.toArray().size() > 32)
             return fail("资源或雕刻层列表错误");
         ProjectPayload payload;
-        if (metadata["format"].toInt() == 13) {
+        if (metadata["format"].toInt() >= 13) {
             if (!metadata["terrainEditLayers"].isArray() || metadata["terrainEditLayers"].toArray().size() > 33)
                 return fail("实例修改索引错误");
             for (const auto &value : metadata["terrainEditLayers"].toArray()) {
