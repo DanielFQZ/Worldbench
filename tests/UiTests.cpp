@@ -1802,7 +1802,15 @@ int main(int argc, char **argv) {
                   editor.scene()->exactArea == fullScene->exactArea,
               "remote brush keeps continuous terrain and does not move exact residency");
         win->grabWindow().save("test-output/remote-brush-0.13.0.png");
+        // Mesh completion is independent of the viewport's budgeted stroke
+        // queue. The undo shortcut is disabled until that transaction commits.
+        check(QTest::qWaitFor([&] { return !editor.commandBusy(); }, 20000),
+              "remote stroke transaction committed before keyboard undo");
         QTest::keyClick(win, Qt::Key_Z, Qt::ControlModifier);
+        if (editor.world().heights != remoteBefore)
+            std::cerr << "Remote undo diagnostic active=" << win->isActive()
+                      << " focus=" << v->hasActiveFocus() << " busy=" << editor.commandBusy()
+                      << " canUndo=" << editor.canUndo() << " canRedo=" << editor.canRedo() << std::endl;
         check(editor.world().heights == remoteBefore, "remote held stroke is one keyboard undo");
         QTest::keyClick(win, Qt::Key_Y, Qt::ControlModifier);
         check(editor.world().height(remoteHit.x, remoteHit.z) > remoteHeight, "remote stroke redo");
