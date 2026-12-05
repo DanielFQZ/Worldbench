@@ -944,8 +944,15 @@ int main(int argc, char **argv) {
             QTest::mouseDClick(window, Qt::LeftButton, Qt::NoModifier, point);
             const bool opened =
                 QTest::qWaitFor([&] { return window->property("activeId").toString() == id; }, 3000);
-            if (!opened)
+            if (!opened) {
                 window->grabWindow().save(out + "/failed-open-card.png");
+                QDir().mkpath(QCoreApplication::applicationDirPath() + "/builder-evidence");
+                window->grabWindow().save(QCoreApplication::applicationDirPath() + "/builder-evidence/failed-open-card.png");
+                auto modal = QGuiApplication::modalWindow();
+                std::cerr << "Modal=" << (modal ? modal->title().toStdString() : "none")
+                          << " activeId=" << window->property("activeId").toString().toStdString()
+                          << " busy=" << editor.commandBusy() << std::endl;
+            }
             check(opened, "double-click opens correct asset editor");
         };
         openCard(graph.id);
@@ -1506,8 +1513,13 @@ int main(int argc, char **argv) {
                   editor.world().creation == beforeCancel,
               "MCP cancel keeps authoritative revision and scene unchanged");
         lastFailure.clear();
-        if (auto *dialog = window->findChild<QObject *>("errorDialog"))
+        if (auto *dialog = window->findChild<QObject *>("errorDialog")) {
             QMetaObject::invokeMethod(dialog, "close");
+            check(QTest::qWaitFor([&] {
+                      return !dialog->property("visible").toBool() && !QGuiApplication::modalWindow();
+                  }, 5000),
+                  "native cancellation dialog finishes closing before later pointer input");
+        }
         check(QTest::qWaitFor(
                   [&] {
                       secondOutput += second.readAllStandardOutput();
