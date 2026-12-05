@@ -1149,3 +1149,5 @@ P1 为应在新增功能前修复的崩溃/数据损失问题；P2 为正确性�
 - 独立pre.3安装副本通过实际更新脚本升级pre.4，**1381个程序文件**逐一摘要匹配；wbasset、旧库记录/索引及工程保留哨兵均未变。安装后真实stdio MCP401检查通过；移除开发Qt路径后，打包的Qt Multimedia/FFmpeg、本地OGG解码和217项建筑GUI检查通过，无QML ReferenceError/TypeError。
 - 已公开[v1.1.0-pre.4](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.4)，四附件长度与GitHub SHA256 digest核验通过，稳定latest保持v1.0.0。更新清单已生成，公开下载结果补记于下文。原用户工程、安装EXE和配置INI摘要保持基线一致，未覆盖用户安装。
 - 本轮最终日志、截图、完整测试报告及隔离安装证据位于仓库外`E:/AppProject/Worldbench-test-archive/1.1.0-pre4-handles-20261206/`。BV01–BV10待用户验收，不追认用户通过，不扩展本轮以外功能。
+
+- 公开交付闭环：真实Qt更新器在独立可写测试目录中从公开静态清单发现并下载pre.4，4项检查通过；ZIP **61007020字节**，SHA256 `b53f22a3ce01f7eabb14ff5b423d810fbf67718b45a365b7544f3ddf4c76bc84`，包内版本/源码/EXE摘要与正式构建一致。首次从开发build目录运行因目录内受保护文件而选择安装器，该公开安装器下载也通过校验；未执行安装，随后改用独立可写目录验证ZIP路径。标签指向6ef808b，四附件及稳定latest复核通过；原用户三份保护文件摘要最终未变。
