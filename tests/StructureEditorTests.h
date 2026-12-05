@@ -1,6 +1,13 @@
 #pragma once
 #include <QAudioDecoder>
 static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engine, QQuickWindow *window) {
+    QStringList scriptErrors;
+    QObject warningContext;
+    QObject::connect(&engine, &QQmlEngine::warnings, &warningContext, [&](const QList<QQmlError> &warnings) {
+        for (const auto &warning : warnings)
+            if (warning.description().contains("ReferenceError") || warning.description().contains("TypeError"))
+                scriptErrors.append(warning.toString());
+    });
     auto audioJar = qEnvironmentVariable("WORLDBENCH_AUDIO_JAR");
     if (!audioJar.isEmpty()) {
         BuildingAudio audio;
@@ -616,4 +623,5 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     check(b->open(id) && b->selectedCells().empty(), "switching asset clears prior voxel selection");
     b->discardAll();
     bridge.kill();
+    check(scriptErrors.empty(), "building interactions produce no QML reference/type errors");
 }

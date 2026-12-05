@@ -1171,9 +1171,13 @@ Item {
                                 }
                             }
                             onClicked: {
-                                builder.tool = "select";
-                                builder.selectFromUi(modelData.id);
-                                root.buildingViewport.forceActiveFocus();
+                                // Selection rebuilds the model and can destroy this delegate.
+                                const targetId = modelData.id;
+                                const targetBuilder = root.builder;
+                                const targetViewport = root.buildingViewport;
+                                targetBuilder.tool = "select";
+                                targetBuilder.selectFromUi(targetId);
+                                targetViewport.forceActiveFocus();
                             }
                             ViewportIconButton {
                                 objectName: "partVisible_" + partRow.modelData.id
