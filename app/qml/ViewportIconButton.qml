@@ -11,11 +11,25 @@ WorkbenchButton {
  ToolTip.visible:hovered;ToolTip.delay:450;ToolTip.text:hint
  background:Rectangle{radius:4;color:root.checked?Theme.selection:root.hovered?Theme.hover:"transparent";border.color:root.checked?Theme.accent:"transparent"}
  onCheckedChanged:icon.requestPaint()
+ onGlyphChanged:icon.requestPaint()
  contentItem:Canvas {
   id:icon
   onPaint:{
    var c=getContext("2d");c.reset();c.translate(width/2-12,height/2-12);c.strokeStyle=root.checked?Theme.text:Theme.text;c.fillStyle=c.strokeStyle;c.lineWidth=1.6;c.lineCap="round";c.lineJoin="round";c.beginPath()
-   if(root.glyph==="move"){
+   if(root.glyph==="cursor"){
+    c.moveTo(5,2);c.lineTo(20,13);c.lineTo(13,14);c.lineTo(10,22);c.closePath();c.stroke()
+   }else if(root.glyph==="cube"||root.glyph==="blockAdd"||root.glyph==="blockRemove"){
+    c.moveTo(3,7);c.lineTo(11,3);c.lineTo(19,7);c.lineTo(19,16);c.lineTo(11,20);c.lineTo(3,16);c.closePath();c.moveTo(3,7);c.lineTo(11,11);c.lineTo(19,7);c.moveTo(11,11);c.lineTo(11,20);c.stroke()
+    if(root.glyph!=="cube"){c.fillStyle=Theme.panel;c.fillRect(13,13,11,11);c.beginPath();c.moveTo(14,18);c.lineTo(22,18);if(root.glyph==="blockAdd"){c.moveTo(18,14);c.lineTo(18,22)}c.stroke()}
+   }else if(root.glyph==="pivot"){
+    c.rect(8,8,8,8);c.moveTo(12,2);c.lineTo(12,8);c.moveTo(12,16);c.lineTo(12,22);c.moveTo(2,12);c.lineTo(8,12);c.moveTo(16,12);c.lineTo(22,12);c.stroke()
+   }else if(root.glyph==="door"){
+    c.moveTo(3,21);c.lineTo(3,3);c.lineTo(21,3);c.lineTo(21,21);c.moveTo(7,21);c.lineTo(7,7);c.lineTo(17,7);c.lineTo(17,21);c.moveTo(1,21);c.lineTo(23,21);c.stroke();c.beginPath();c.setLineDash([2,2]);c.moveTo(10,11);c.lineTo(14,11);c.lineTo(14,18);c.lineTo(10,18);c.closePath();c.stroke()
+   }else if(root.glyph==="sliders"){
+    c.moveTo(3,5);c.lineTo(21,5);c.moveTo(3,12);c.lineTo(21,12);c.moveTo(3,19);c.lineTo(21,19);c.stroke();c.fillStyle=Theme.panel;for(var pair of [[8,5],[16,12],[10,19]]){c.fillRect(pair[0]-2,pair[1]-3,4,6);c.strokeRect(pair[0]-2,pair[1]-3,4,6)}
+   }else if(root.glyph==="collapse"){
+    c.moveTo(15,5);c.lineTo(8,12);c.lineTo(15,19);c.stroke()
+   }else if(root.glyph==="move"){
     c.moveTo(3,12);c.lineTo(21,12);c.moveTo(12,3);c.lineTo(12,21);c.moveTo(6,9);c.lineTo(3,12);c.lineTo(6,15);c.moveTo(18,9);c.lineTo(21,12);c.lineTo(18,15);c.moveTo(9,6);c.lineTo(12,3);c.lineTo(15,6);c.moveTo(9,18);c.lineTo(12,21);c.lineTo(15,18);c.stroke()
    }else if(root.glyph==="rotate"){
     c.ellipse(2,7,20,10);c.stroke();c.beginPath();c.ellipse(7,2,10,20);c.stroke();c.beginPath();c.moveTo(19,4);c.lineTo(21,8);c.lineTo(17,8);c.stroke()

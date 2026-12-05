@@ -176,6 +176,64 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     check(actual, "actual tab hosts structure editor");
     auto actualViewport = actual->findChild<Viewport *>("assetPreviewViewport");
     check(actualViewport, "actual tab viewport");
+    std::function<QQuickItem *(QQuickItem *, const QString &)> findTool =
+        [&](QQuickItem *parent, const QString &name) -> QQuickItem * {
+        if (parent->objectName() == name)
+            return parent;
+        for (auto child : parent->childItems())
+            if (auto result = findTool(child, name))
+                return result;
+        return nullptr;
+    };
+    auto clickTool = [&](const QString &name) {
+        auto target = findTool(window->contentItem(), name);
+        check(target && target->isVisible(), "visible building toolbar control");
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          target->mapToScene({target->width() / 2, target->height() / 2}).toPoint());
+        QTest::qWait(50);
+    };
+    auto toolsPanel = findTool(window->contentItem(), "builderToolPanel");
+    auto rail = findTool(window->contentItem(), "builderToolRail");
+    check(toolsPanel && rail && rail->width() == 46, "building uses terrain-sized icon rail");
+    auto windowSize = window->size();
+    window->resize(1100, 680);
+    QTest::qWait(100);
+    QDir().mkpath(QCoreApplication::applicationDirPath() + "/builder-evidence");
+    for (auto tool : {"shape", "block", "erase", "pivot", "opening", "settings", "select"}) {
+        clickTool("builderTool_" + QString(tool));
+        check(b->tool() == tool && toolsPanel->isVisible(), "icon selects tool and opens its parameters");
+        auto icon = findTool(window->contentItem(), "builderTool_" + QString(tool));
+        check(!icon->property("glyph").toString().isEmpty(), "every building tool has an icon");
+        check(toolsPanel->width() >= 236 && actualViewport->width() > 300,
+              "minimum window preserves readable panel and viewport");
+        if (QString(tool) == "shape" || QString(tool) == "select")
+            check(window->grabWindow().save(QCoreApplication::applicationDirPath() +
+                                            "/builder-evidence/toolbar-" + tool + ".png"),
+                  "toolbar layout screenshot");
+    }
+    clickTool("builderBoxSelect");
+    check(toolsPanel->isVisible() && b->tool() == "box", "box selection keeps selection parameters visible");
+    clickTool("builderFaceSelect");
+    check(toolsPanel->isVisible() && b->tool() == "face",
+          "face selection keeps selection parameters visible");
+    clickTool("builderCollapseTools");
+    check(!toolsPanel->isVisible() && rail->isVisible(), "collapse retains icon rail");
+    clickTool("builderTool_select");
+    check(toolsPanel->isVisible(), "same tool can reopen parameters");
+    clickTool("builderTool_select");
+    check(!toolsPanel->isVisible(), "second icon click collapses parameters");
+    check(window->grabWindow().save(QCoreApplication::applicationDirPath() +
+                                    "/builder-evidence/toolbar-collapsed.png"),
+          "collapsed toolbar screenshot");
+    actualViewport->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_P);
+    QTest::qWait(50);
+    check(toolsPanel->isVisible() && b->tool() == "pivot", "pivot shortcut expands correct menu");
+    QTest::keyClick(window, Qt::Key_O);
+    QTest::qWait(50);
+    check(toolsPanel->isVisible() && b->tool() == "opening", "opening shortcut expands correct menu");
+    window->resize(windowSize);
+    QTest::qWait(100);
     b->setTool("opening");
     actualViewport->setBlockGrid(true);
     b->select({});
