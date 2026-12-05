@@ -21,6 +21,7 @@
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QSignalSpy>
 #include <cmath>
 #include <iostream>
 #include <kddockwidgets/Config.h>
@@ -941,7 +942,15 @@ int main(int argc, char **argv) {
             const auto point = cardPoint(id);
             std::cout << "Open card " << id.toStdString() << " at " << point.x() << "," << point.y()
                       << std::endl;
-            QTest::mouseDClick(window, Qt::LeftButton, Qt::NoModifier, point);
+            QSignalSpy requested(shelf, SIGNAL(editorRequested(QString)));
+            check(requested.isValid(), "observe real shelf open request");
+            // Deliver a realistic pair of clicks, allowing the input/hover/layout
+            // event loop to run between them. QTest::mouseDClick injects all four
+            // events at one timestamp without processing the intermediate state.
+            QTest::mouseMove(window, point, 10);
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, point, 20);
+            QTest::qWait(40);
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, point, 20);
             const bool opened =
                 QTest::qWaitFor([&] { return window->property("activeId").toString() == id; }, 3000);
             if (!opened) {
@@ -951,8 +960,11 @@ int main(int argc, char **argv) {
                 auto modal = QGuiApplication::modalWindow();
                 std::cerr << "Modal=" << (modal ? modal->title().toStdString() : "none")
                           << " activeId=" << window->property("activeId").toString().toStdString()
-                          << " busy=" << editor.commandBusy() << std::endl;
+                          << " busy=" << editor.commandBusy() << " openSignals=" << requested.count()
+                          << std::endl;
             }
+            check(!requested.empty() && requested.last().front().toString() == id,
+                  "native double-click emits the requested asset identity");
             check(opened, "double-click opens correct asset editor");
         };
         openCard(graph.id);
