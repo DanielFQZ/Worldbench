@@ -6,6 +6,7 @@
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QLineF>
+#include <QMouseEvent>
 #include <QQuickWindow>
 #include <QRegion>
 #include <QSettings>
@@ -16,6 +17,31 @@
 #include <iostream>
 #include <private/qzipwriter_p.h>
 #include <stdexcept>
+
+class SelectionInputTrace : public QObject {
+public:
+    QStringList events;
+    bool eventFilter(QObject *target, QEvent *event) override {
+        switch (event->type()) {
+        case QEvent::MouseButtonPress:
+        case QEvent::MouseButtonRelease:
+        case QEvent::MouseMove: {
+            const auto *mouse = static_cast<QMouseEvent *>(event);
+            events << QString("%1 type=%2 pos=%3,%4 buttons=%5")
+                          .arg(target->metaObject()->className()).arg(int(event->type()))
+                          .arg(mouse->position().x()).arg(mouse->position().y()).arg(int(mouse->buttons()));
+            break;
+        }
+        case QEvent::FocusOut:
+        case QEvent::UngrabMouse:
+        case QEvent::WindowDeactivate:
+            events << QString("%1 type=%2").arg(target->metaObject()->className()).arg(int(event->type()));
+            break;
+        default: break;
+        }
+        return false;
+    }
+};
 
 int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
@@ -374,6 +400,9 @@ int main(int argc, char **argv) {
         // beyond the former 2500-block pick distance.
         const QPoint first = screen(-3200.5f, 25, -2200.5f).toPoint();
         const QPoint last = screen(5000.5f, 25, 3500.5f).toPoint();
+        SelectionInputTrace inputTrace;
+        window.installEventFilter(&inputTrace);
+        v->installEventFilter(&inputTrace);
         v->forceActiveFocus();
         QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, first);
         const auto firstHit = v->hit();
@@ -381,9 +410,19 @@ int main(int argc, char **argv) {
         // Native mouse movement can be queued by Windows. Wait for delivery
         // before reading the hit; mouseRelease can otherwise flush that move
         // after lastHit was sampled, comparing endpoints from different events.
-        check(QTest::qWaitFor([&] {
+        const bool selectionDelivered = QTest::qWaitFor([&] {
                   return editor.selectionRect().width() > 8000 && editor.selectionRect().height() > 5500;
-              }, 3000), "selection drag movement delivered");
+              }, 3000);
+        window.removeEventFilter(&inputTrace);
+        v->removeEventFilter(&inputTrace);
+        if (!selectionDelivered) {
+            qWarning() << "Selection drag diagnostic" << first << last << firstHit.valid
+                       << firstHit.x << firstHit.z << v->hit().valid << v->hit().x << v->hit().z
+                       << editor.selectionRect() << window.isActive() << v->hasActiveFocus()
+                       << inputTrace.events;
+            window.grabWindow().save("test-output/selection-drag-failed.png");
+        }
+        check(selectionDelivered, "selection drag movement delivered");
         const auto lastHit = v->hit();
         QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, last);
         check(firstHit.valid && lastHit.valid && !editor.previewContains(firstHit.x, firstHit.z) &&
