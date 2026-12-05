@@ -1,0 +1,20 @@
+#pragma once
+#include "Assets.h"
+#include "WorldCreation.h"
+#include <optional>
+namespace wb {
+inline constexpr size_t ModelBlockLimit = 2000000;
+BlockState transformStructureState(BlockState state, int turn, bool mirrorX, bool mirrorZ);
+QMatrix4x4 partMatrix(const StructurePart &part);
+void initializeParts(StructureAsset &asset);
+// Atomic: no observable change to asset on invalid geometry or resource limits.
+bool composeParts(StructureAsset &asset, QString &error);
+bool shapePart(const QString &shape, QVector3D size, const QString &state, bool hollow, int thickness,
+               StructurePart &out, QString &error);
+std::pair<QVector3D, QVector3D> partBounds(const StructurePart &part);
+bool validModel(const StructureAsset &asset, QString &error);
+QMatrix4x4 openingMatrix(const CaveMarker &marker);
+std::vector<QVector3D> openingCells(const StructureAsset &asset, const CaveMarker &marker);
+std::optional<QVector3D> pairedOffset(const BlockState &state);
+bool structureSeals(const QString &state);
+} // namespace wb

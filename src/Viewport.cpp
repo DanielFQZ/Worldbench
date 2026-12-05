@@ -35,6 +35,7 @@ bool matchesShortcut(const QKeyEvent *event, const QString &sequence) {
 Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
     m_textureAnisotropy = QSettings().value("rendering/textureAnisotropy", 8).toInt();
     if (m_textureAnisotropy != 1 && m_textureAnisotropy != 4 && m_textureAnisotropy != 8) m_textureAnisotropy = 8;
+    m_showInstanceIcons = QSettings().value("rendering/instanceIcons", true).toBool();
     m_blockGrid = QSettings().value("rendering/blockGrid", false).toBool();
     setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton | Qt::MiddleButton);
     setAcceptHoverEvents(true);
@@ -111,6 +112,12 @@ void Viewport::setTextureAnisotropy(int value) {
     if ((value != 1 && value != 4 && value != 8) || value == m_textureAnisotropy) return;
     m_textureAnisotropy = value;
     QSettings().setValue("rendering/textureAnisotropy", value);
+    emit cameraChanged(); update();
+}
+void Viewport::setShowInstanceIcons(bool enabled) {
+    if (m_showInstanceIcons == enabled) return;
+    m_showInstanceIcons = enabled;
+    QSettings().setValue("rendering/instanceIcons", enabled);
     emit cameraChanged(); update();
 }
 void Viewport::setBlockGrid(bool enabled) {
@@ -605,6 +612,7 @@ void Viewport::focusTarget() {
 void Viewport::mousePressEvent(QMouseEvent *e) {
     m_toolCycleActive = false;
     forceActiveFocus();
+    if (m_builder && builderPress(e)) { e->accept(); return; }
     if (e->buttons() == Qt::LeftButton && !(e->modifiers() & ~Qt::ControlModifier) &&
         pressGizmo(e->position())) {
         e->accept();
@@ -659,6 +667,11 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
     e->accept();
 }
 void Viewport::mouseReleaseEvent(QMouseEvent *e) {
+    if(m_builderBox&&e->button()==Qt::LeftButton){m_builderBoxEnd=e->position();finishBuilderBox();e->accept();return;}
+    if(m_builder && m_builder->drawing() && e->button()==Qt::LeftButton){
+        m_builder->drawMove(builderPoint(e->position(),m_builder->tool()!="erase",m_builder->tool()=="shape"));
+        m_builder->drawEnd();m_buttons=e->buttons();e->accept();return;
+    }
     if (m_gizmoDragging && e->button() == Qt::LeftButton) {
         finishGizmo();
         e->accept();
@@ -685,6 +698,10 @@ void Viewport::mouseReleaseEvent(QMouseEvent *e) {
     e->accept();
 }
 void Viewport::mouseMoveEvent(QMouseEvent *e) {
+    if(m_builderBox){m_builderBoxEnd=e->position();emit cameraChanged();e->accept();return;}
+    if(m_builder && m_builder->drawing()){
+        m_builder->drawMove(builderPoint(e->position(),m_builder->tool()!="erase",m_builder->tool()=="shape"));e->accept();return;
+    }
     if (m_gizmoDragging) {
         moveGizmo(e->position());
         e->accept();
@@ -735,6 +752,21 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
     if (!m_editor) {
         e->ignore();
         return;
+    }
+    if(m_builder && !m_buttons.testFlag(Qt::RightButton)) {
+        if(e->key()==Qt::Key_Escape){finishBuilderBox(true);if(m_gizmoDragging)finishGizmo(true);m_builder->drawEnd(true);m_builder->endGesture(true);e->accept();return;}
+        if(e->modifiers() & Qt::ControlModifier){
+            if(e->key()==Qt::Key_Z){m_builder->undo();e->accept();return;}
+            if(e->key()==Qt::Key_Y){m_builder->redo();e->accept();return;}
+            if(e->key()==Qt::Key_S){m_builder->save();e->accept();return;}
+            if(e->key()==Qt::Key_D){m_builder->command("copy");e->accept();return;}
+        }
+        if(e->key()==Qt::Key_P){m_builder->setTool(m_builder->tool()=="pivot"?"select":"pivot");setGizmoMode(0);e->accept();return;}
+        if(e->key()==Qt::Key_O){m_builder->setTool(m_builder->tool()=="opening"?"select":"opening");e->accept();return;}
+        if(e->key()==Qt::Key_W||e->key()==Qt::Key_E||e->key()==Qt::Key_R){if(m_builder->tool()!="pivot"&&m_builder->tool()!="opening")m_builder->setTool("select");setGizmoMode(e->key()==Qt::Key_W?0:e->key()==Qt::Key_E?1:2);e->accept();return;}
+        if(e->key()==Qt::Key_Delete){m_builder->command("remove");e->accept();return;}
+        if(e->key()==Qt::Key_F){resetCamera();e->accept();return;}
+        e->ignore();return;
     }
     const bool cycleTool = matchesShortcut(e, m_editor->shortcut("toolCycle"));
     if (!cycleTool)
@@ -832,6 +864,8 @@ void Viewport::keyReleaseEvent(QKeyEvent *e) {
     e->accept();
 }
 void Viewport::stopInput() {
+    finishBuilderBox(true);
+    if(m_builder && m_builder->drawing())m_builder->drawEnd(true);
     finishGizmo();
     m_velocity = {};
     endRawInput();

@@ -140,7 +140,7 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             graph_id = created["creation"]["graphs"][-1]["id"]
             mutate("creation", {"action": "new_volume", "graph_id": graph_id})
             asset = {"id": "mcp-test-asset", "name": "MCP asset", "width": 4, "height": 4, "depth": 4,
-                     "pivot": [0, 0, 0], "category": "closed", "blocks": [{"x": 0, "y": 0, "z": 0, "state": "minecraft:stone"}]}
+                     "pivot": [0, 0, 0], "category": "open", "blocks": [{"x": 0, "y": 0, "z": 0, "state": "minecraft:stone"}]}
             mutate("creation", {"action": "edit", "operation": "add", "data": {"kind": "assets", "changes": asset}})
             saved_revision = ready()["revision"]
             mutate("creation", {"action": "edit", "operation": "patch", "data": {"kind": "assets", "id": asset["id"],
@@ -149,6 +149,29 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             mutate("creation", {"action": "cave_analysis", "asset_id": asset["id"]})
             mutate("creation", {"action": "place_asset", "asset_id": asset["id"], "x": 8, "y": 100, "z": 8})
             mutate("unknown_tool", error=True)
+            building = mutate("creation", {"action": "model_new", "name": "MCP modular building", "kind": "open"})
+            building_id = building["asset_id"]
+            def model(operation, data=None, error=False):
+                draft = bridge.call("creation", {"action": "model_inspect"})
+                return mutate("creation", {"action": "model", "operation": operation,
+                    "data": {**(data or {}), "draft_revision": draft["draft_revision"]}}, error=error)
+            model("shape", {"shape": "cuboid", "size": [5, 5, 5], "position": [0, 0, 0], "hollow": True})
+            draft = bridge.call("creation", {"action": "model_inspect"})
+            check(draft["blocks"] == 98 and draft["modified"], "executable builds editable modular draft")
+            part_id = draft["parts"][-1]["id"]
+            model("visible", {"id": part_id, "visible": False})
+            check(bridge.call("creation", {"action": "model_inspect"})["blocks"] == 0, "hidden part excluded from composition")
+            model("undo")
+            model("save")
+            check(not bridge.call("creation", {"action": "model_inspect"})["modified"], "building saved to native asset")
+            mutate("creation", {"action": "place_asset", "asset_id": building_id, "x": 12, "y": 90, "z": 12})
+            model("pivot", {"position": [2, 0, 2]})
+            model("save")
+            placed = next(p for p in bridge.call("creation", {"action": "inspect"})["creation"]["presets"] if p["assetId"] == building_id)
+            check(placed["position"] == [14, 90, 14], "saved pivot compensates existing placement")
+            mutate("creation", {"action": "model", "operation": "remove", "data": {"id": part_id, "draft_revision": -1}}, error=True)
+            model("save_as", {"name": "MCP building variant"})
+            check(bridge.call("creation", {"action": "model_inspect"})["name"] == "MCP building variant", "MCP save as uses data name and selects independent asset")
             bridge.call("camera", {"position": [26, 119, 30], "yaw": -35, "pitch": -28})
             ready(mesh=True)
             time.sleep(.3)

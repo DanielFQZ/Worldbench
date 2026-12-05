@@ -570,6 +570,7 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
         }
         return QJsonObject::fromVariantMap(fullRender());
     }
+    if(name=="creation"&&args["action"].toString()=="model_inspect")return QJsonObject::fromVariantMap(structureEditor()->state());
     if (name == "creation" && args["action"].toString() == "cancel") {
         cancelCreation();
         return {{"cancel_requested", creationBusy()}};
@@ -708,7 +709,23 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
         connect(this, &Editor::failure, &feedback, [&](const QString &message) { creationError = message; });
         const auto action = args["action"].toString();
         bool ok = false;
-        if (action == "set_sea_level")
+        if(action=="model_new"){
+            auto id=structureEditor()->create(args["name"].toString(),args["kind"].toString());
+            if(id.isEmpty())throw std::runtime_error(creationError.toStdString());
+            return {{"revision",double(m_revision)},{"asset_id",id},{"model",QJsonObject::fromVariantMap(structureEditor()->state())}};
+        }else if(action=="model_open")ok=structureEditor()->open(args["asset_id"].toString());
+        else if(action=="model"){
+            auto b=structureEditor();auto data=args["data"].toObject();
+            if(b->gestureActive())throw std::runtime_error("用户正在拖动建筑，请稍后重试");
+            if(data["draft_revision"].toDouble(-1)!=double(b->revision()))throw std::runtime_error("建筑草稿 revision 已变化，请重新读取 model_inspect");
+            auto op=args["operation"].toString();
+            if(op=="save")ok=b->save();
+            else if(op=="save_as")ok=b->saveAs(data.value("name").toString(args["name"].toString()));
+            else if(op=="undo"){b->undo();ok=true;}
+            else if(op=="redo"){b->redo();ok=true;}
+            else if(op=="select"){b->select(data["id"].toString(),data["toggle"].toBool());ok=true;}
+            else ok=b->command(op,data.toVariantMap());
+        }else if (action == "set_sea_level")
             ok = setSeaLevel(integer(args["y"], wb::World::MinY, wb::World::MaxY - 1));
         else if (action == "library_refresh")
             ok = refreshLibrary();
@@ -769,7 +786,7 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
                      ? QString("创作操作失败；检查对象引用、参数、资源与生成预算。世界未提交。")
                      : creationError)
                     .toStdString());
-        return {{"revision", double(m_revision)}, {"creation", QJsonObject::fromVariantMap(creationState())}};
+        return {{"revision", double(m_revision)}, {"creation", QJsonObject::fromVariantMap(creationState())}, {"model",QJsonObject::fromVariantMap(structureEditor()->state())}};
     }
     if (name == "undo") {
         undo();

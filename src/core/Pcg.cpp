@@ -1,3 +1,4 @@
+#include "StructureModel.h"
 #include "NbtPayload.h"
 #include "World.h"
 #include "WorldCreation.h"
@@ -401,6 +402,7 @@ bool validateCreation(const CreationState &s, QString &error) {
     };
     for (auto &a : s.assets) {
         assets.insert(a.id);
+        if (!validModel(a,error)) return false;
         if (!a.category.isEmpty() && a.category != "plant" && a.category != "building" &&
             a.category != "cave" && a.category != "open" && a.category != "closed")
             return fail("结构资产分类无效");
@@ -495,7 +497,7 @@ bool validateCreation(const CreationState &s, QString &error) {
             return fail("单段道路不能超过32768格，请添加中间节点");
     }
     for (auto &m : s.caveMarkers) {
-        if (!assets.contains(m.assetId) || !finite(m.position) || !finite(m.end) ||
+        if (!assets.contains(m.assetId) || !finite(m.position) || !finite(m.end) || !finite(m.rotation) ||
             !QStringList{"portal", "exit", "seal", "interior"}.contains(m.kind))
             return fail("洞穴标记或引用无效");
     }

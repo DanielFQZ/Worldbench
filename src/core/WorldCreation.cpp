@@ -1,4 +1,5 @@
 #include "WorldCreation.h"
+#include "StructureModel.h"
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
@@ -194,7 +195,8 @@ bool PcgVolume::fromJson(const QJsonObject &o, PcgVolume &out, QString &error) {
 }
 
 QJsonObject StructureAsset::toJson(bool includeBlocks) const {
-    QJsonArray b, m, entitiesJson;
+    QJsonArray b, m, entitiesJson, partsJson;
+    for (const auto &part : parts) partsJson.append(part.toJson(includeBlocks));
     for (auto &e : entities)
         entitiesJson.append(
             QJsonObject{{"position", vec3(e.position)}, {"nbt", QString::fromLatin1(e.nbt.toBase64())}});
@@ -221,6 +223,8 @@ QJsonObject StructureAsset::toJson(bool includeBlocks) const {
             {"markers", m},
             {"blocks", b},
             {"entities", entitiesJson},
+            {"parts", partsJson},
+            {"modelOrigin", vec3(modelOrigin)},
             {"diagnostic", diagnostic},
             {"defaultRotation", vec3(defaultRotation)},
             {"defaultScale", vec3(defaultScale)}};
@@ -242,6 +246,7 @@ bool StructureAsset::fromJson(const QJsonObject &o, StructureAsset &out, QString
         return false;
     }
     out.placement = o["placement"].toString("place");
+    out.markers.clear();
     for (const auto &v : o["markers"].toArray())
         out.markers << v.toString();
     out.blocks.clear();
@@ -276,6 +281,11 @@ bool StructureAsset::fromJson(const QJsonObject &o, StructureAsset &out, QString
     if (out.category == "plant" || out.category == "building" || out.category == "cave" ||
         out.category.isEmpty())
         out.category = out.isOpen() ? "open" : "closed";
+    out.parts.clear();out.modelOrigin={};
+    if (o.contains("modelOrigin") && !readVec3(o["modelOrigin"], out.modelOrigin)) { error="建筑原点无效"; return false; }
+    if (o.contains("parts") && (!o["parts"].isArray() || o["parts"].toArray().size()>4096)) {error="部件列表无效";return false;}
+    for (auto v : o["parts"].toArray()) { StructurePart part; if (!StructurePart::fromJson(v.toObject(), part, error)) return false; out.parts.push_back(std::move(part)); }
+    if (!validModel(out,error)) return false;
     out.diagnostic = o["diagnostic"].toString();
     if (o.contains("defaultRotation") && !readVec3(o["defaultRotation"], out.defaultRotation)) {
         error = "资产默认旋转无效";
@@ -349,9 +359,11 @@ bool RoadEdge::fromJson(const QJsonObject &o, RoadEdge &out, QString &error) {
 }
 QJsonObject CaveMarker::toJson() const {
     return {{"id", id},         {"assetId", assetId}, {"kind", kind}, {"position", vec3(position)},
-            {"end", vec3(end)}, {"enabled", enabled}};
+            {"end", vec3(end)}, {"enabled", enabled}, {"name",name}, {"rotation",vec3(rotation)}};
 }
 bool CaveMarker::fromJson(const QJsonObject &o, CaveMarker &out, QString &error) {
+    out.name=o["name"].toString();
+    if(o.contains("rotation")&&!readVec3(o["rotation"],out.rotation)){error="开口旋转无效";return false;}
     if (!text(o, "id", out.id) || !text(o, "assetId", out.assetId) || !text(o, "kind", out.kind) ||
         !readVec3(o["position"], out.position)) {
         error = "洞穴标记数据无效";

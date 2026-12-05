@@ -29,6 +29,7 @@ Rectangle {
                 }
                 ViewportIconButton {objectName:"snapToggle";glyph:"magnet";hint:"变换吸附 · 位移4格 / 旋转15° / 缩放10%（Ctrl临时开启）";checkable:true;checked:viewport.snapEnabled;onClicked:{viewport.snapEnabled=!viewport.snapEnabled;viewport.forceActiveFocus()}}
                 Rectangle{Layout.preferredWidth:1;Layout.preferredHeight:16;color:Theme.border;Layout.margins:5}
+                ViewportIconButton {objectName:"instanceIconsToggle";glyph:"eye";hint:"显示 / 隐藏全部实例图标与名称";checkable:true;checked:viewport.showInstanceIcons;onClicked:viewport.showInstanceIcons=!viewport.showInstanceIcons}
                 ViewportIconButton {objectName:"blockGridToggle";glyph:"grid";hint:"显示 / 隐藏方块网格线";checkable:true;checked:viewport.blockGrid;onClicked:viewport.blockGrid=!viewport.blockGrid}
                 ViewportIconButton {objectName:"environmentToggle";glyph:"sun";hint:"环境光照预览 · 参数见环境组件";checkable:true;checked:editor.environmentDetails.enabled;onClicked:editor.setEnvironment({enabled:!editor.environmentDetails.enabled})}
                 ViewportIconButton {objectName:"frameWorld";glyph:"map";hint:"显示全图 · 双击远处地表进入精确编辑";onClicked:{viewport.frameWorld();viewport.forceActiveFocus()}}

@@ -1196,13 +1196,16 @@ int main(int argc, char **argv) {
         check(panel->property("kind") == "closed", "cave opens marker editor");
         QTest::qWait(250);
         auto *assetEditor = window->findChild<QObject *>("assetEditor");
-        auto *sliceY = window->findChild<QObject *>("assetSliceY");
-        auto *showAnalysis = window->findChild<QObject *>("assetShowAnalysis");
-        check(assetEditor && sliceY && showAnalysis, "cave analysis controls present");
-        assetEditor->setProperty("analysis", editor.caveAnalysis(caveId));
-        showAnalysis->setProperty("checked", true);
-        sliceY->setProperty("value", 3);
-        QMetaObject::invokeMethod(assetEditor, "refreshSlice");
+        auto builder=editor.structureEditor();
+        builder->setTool("opening");
+        std::function<QQuickItem *(QQuickItem *)> openingButton = [&](QQuickItem *item) -> QQuickItem * {
+            if(item->objectName()=="builderAddOpening" && item->isVisible()) return item;
+            for(auto child:item->childItems()) if(auto found=openingButton(child)) return found;
+            return nullptr;
+        };
+        check(assetEditor && QTest::qWaitFor([&]{return openingButton(window->contentItem())!=nullptr;},3000), "viewport opening controls present");
+        builder->checkClosure();
+        check(QTest::qWaitFor([&]{return builder->state()["analysis"].toMap()["status"].toString()=="pass";},30000),"building closure inspection passes");
         check(QTest::qWaitFor([&] { return !inspector->meshBusy(); }, 30000), "cave asset preview settles");
         QTest::qWait(250);
         check(window->grabWindow().save(out + "/05-cave-markers.png"), "cave asset reference capture");

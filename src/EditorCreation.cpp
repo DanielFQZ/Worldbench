@@ -597,10 +597,12 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
             }
             QJsonObject obj;
             wb::SharedValues<wb::StructureBlock> shared;
+            std::vector<wb::StructurePart> sharedParts;
             if (action != "add") {
                 if constexpr (std::is_same_v<T, wb::StructureAsset>) {
                     obj = it->toJson(false);
                     shared = it->blocks;
+                    sharedParts=it->parts;
                 } else
                     obj = it->toJson();
             }
@@ -612,9 +614,10 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
             T value;
             if (!T::fromJson(obj, value, error))
                 return false;
-            if constexpr (std::is_same_v<T, wb::StructureAsset>)
-                if (action != "add" && !changes.contains("blocks"))
-                    value.blocks = shared;
+            if constexpr (std::is_same_v<T, wb::StructureAsset>) {
+                if(action!="add"&&!changes.contains("blocks"))value.blocks=shared;
+                if(action!="add"&&!changes.contains("parts"))value.parts=changes.contains("blocks")?std::vector<wb::StructurePart>{}:sharedParts;
+            }
             if (action == "add")
                 items.push_back(std::move(value));
             else
@@ -1108,6 +1111,10 @@ bool Editor::placeAssetInstance(const QString &id, int x, int y, int z) {
             setSelectedNode(volume.id);
             return true;
         }
+    for(const auto &asset:next.assets)if(asset.id==id&&!asset.isOpen()){
+        auto checked=asset;wb::initializeParts(checked);auto analysis=wb::analyzeAssetCave(checked,next.caveMarkers);
+        if(!analysis.valid){emit failure("封闭结构尚未通过检查，请在资产编辑器中定位开口并保存："+analysis.diagnostics.join("；"));return false;}
+    }
     wb::AssetPreset p;
     p.id = fresh("asset-instance");
     p.assetId = id;

@@ -11,13 +11,19 @@ double distanceToLine(QPointF p, QPointF a, QPointF b) {
     double l = QPointF::dotProduct(d, d);
     return QLineF(p, a + d * std::clamp(l > 0 ? QPointF::dotProduct(p - a, d) / l : 0., 0., 1.)).length();
 }
-std::array<QVector3D, 3> gizmoBasis(const wb::TerrainInstance &i, int mode, QVector3D signs) {
+std::array<QVector3D, 3> gizmoBasis(const wb::TerrainInstance &i, int mode, QVector3D signs, bool builder = false) {
     std::array<QVector3D, 3> basis{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
     if (mode == 2) {
         QMatrix4x4 rotation;
-        rotation.rotate(i.rotationY, 0, 1, 0);
-        rotation.rotate(i.rotationX, 1, 0, 0);
-        rotation.rotate(i.rotationZ, 0, 0, 1);
+        if (builder) {
+            rotation.rotate(i.rotationZ, 0, 0, 1);
+            rotation.rotate(i.rotationY, 0, 1, 0);
+            rotation.rotate(i.rotationX, 1, 0, 0);
+        } else {
+            rotation.rotate(i.rotationY, 0, 1, 0);
+            rotation.rotate(i.rotationX, 1, 0, 0);
+            rotation.rotate(i.rotationZ, 0, 0, 1);
+        }
         for (int k = 0; k < 3; ++k)
             basis[k] = rotation.mapVector(basis[k]) * signs[k];
     }
@@ -50,6 +56,11 @@ void Viewport::setGizmoMode(int mode) {
     emit cameraChanged();
 }
 QVector3D Viewport::gizmoScaleSigns(const QString &id) const {
+    if (m_builder) {
+        QVector3D position, rotation, scale;
+        if (m_builder->transform(position, rotation, scale))
+            return {scale.x() < 0 ? -1.f : 1.f, scale.y() < 0 ? -1.f : 1.f, scale.z() < 0 ? -1.f : 1.f};
+    }
     if (m_editor)
         for (const auto &p : m_editor->renderCreation().presets)
             if (p.id == id)
@@ -61,6 +72,17 @@ QVector3D Viewport::gizmoScaleSigns(const QString &id) const {
 bool Viewport::creationGizmo(wb::TerrainInstance &t, QVector3D &anchor, QString &kind) const {
     if (!m_editor)
         return false;
+    if (m_builder) {
+        QVector3D rotation, scale;
+        if (!m_builder->transform(anchor, rotation, scale)) return false;
+        if (m_builder->tool() != "select" && m_builder->tool() != "pivot" && m_builder->tool() != "opening") return false;
+        if (m_builder->tool() == "pivot" && m_gizmoMode != 0) return false;
+        t = wb::TerrainInstance{}; t.id=m_builder->selected().value(0);t.name="建筑部件";
+        t.x=qRound(anchor.x());t.y=qRound(anchor.y());t.z=qRound(anchor.z());
+        t.rotationX=qRound(rotation.x());t.rotationY=qRound(rotation.y());t.rotationZ=qRound(rotation.z());
+        t.scaleX=qRound(std::abs(scale.x())*100);t.scaleY=qRound(std::abs(scale.y())*100);t.scaleZ=qRound(std::abs(scale.z())*100);
+        kind="builder";return true;
+    }
     const auto &state = m_editor->renderCreation();
     const auto id = m_editor->selectedNode();
     t = wb::TerrainInstance{};
@@ -151,6 +173,7 @@ QVariantMap Viewport::gizmoOverlay() const {
             center = anchor;
         }
     }
+    if (!m_showInstanceIcons || m_builder) markers.clear();
     QVariantMap result{{"markers", markers}, {"axes", axes}, {"mode", m_gizmoMode}};
     if (kind == "road" && m_gizmoMode != 0)
         return result;
@@ -181,7 +204,7 @@ QVariantMap Viewport::gizmoOverlay() const {
     result["hover"] = m_gizmoHover;
     result["axis"] = m_gizmoAxis;
     result["angle"] = m_gizmoAngle;
-    const auto basis = gizmoBasis(*selected, m_gizmoMode, gizmoScaleSigns(selected->id));
+    const auto basis = gizmoBasis(*selected, m_gizmoMode, gizmoScaleSigns(selected->id), bool(m_builder));
     QVariantList planes;
     if (m_gizmoMode != 1) {
         for (int n = 0; n < 3; ++n) {
@@ -317,7 +340,7 @@ bool Viewport::pressGizmo(QPointF p) {
     m_gizmoWorldLength = overlay["length"].toDouble();
     m_gizmoAngle = 0;
     m_gizmoReadout.clear();
-    const auto basis = gizmoBasis(m_gizmoInitial, m_gizmoMode, gizmoScaleSigns(m_gizmoInitial.id));
+    const auto basis = gizmoBasis(m_gizmoInitial, m_gizmoMode, gizmoScaleSigns(m_gizmoInitial.id), bool(m_builder));
     if (axis < 3 && m_gizmoMode != 1)
         m_gizmoScreenAxis =
             projectPoint(m_gizmoCenter + basis[axis] * m_gizmoWorldLength) - m_gizmoScreenCenter;
@@ -334,7 +357,9 @@ bool Viewport::pressGizmo(QPointF p) {
             m_rotationStart = basis[(axis + 1) % 3];
         m_rotationLast = m_rotationStart;
     }
-    if (m_gizmoKind.isEmpty())
+    if (m_builder)
+        m_builder->beginGesture();
+    else if (m_gizmoKind.isEmpty())
         m_editor->beginTerrainEdit();
     else
         m_editor->beginCreationTransform();
@@ -353,7 +378,7 @@ bool Viewport::rotationVector(QPointF p, QVector3D &vector) const {
     if (std::abs(near.w()) < 1e-8 || std::abs(far.w()) < 1e-8)
         return false;
     const auto origin = near.toVector3DAffine(), direction = (far.toVector3DAffine() - origin).normalized();
-    const auto axis = gizmoBasis(m_gizmoInitial, 1, gizmoScaleSigns(m_gizmoInitial.id))[m_gizmoAxis];
+    const auto axis = gizmoBasis(m_gizmoInitial, 1, gizmoScaleSigns(m_gizmoInitial.id), bool(m_builder))[m_gizmoAxis];
     const double denominator = QVector3D::dotProduct(direction, axis);
     if (std::abs(denominator) < .025)
         return false;
@@ -407,7 +432,7 @@ void Viewport::moveGizmo(QPointF p) {
     } else if (m_gizmoMode == 1) {
         const int start[3] = {i.rotationX, i.rotationY, i.rotationZ};
         const QString keys[3] = {"rotationX", "rotationY", "rotationZ"};
-        const auto axis = gizmoBasis(i, 1, gizmoScaleSigns(i.id))[m_gizmoAxis];
+        const auto axis = gizmoBasis(i, 1, gizmoScaleSigns(i.id), bool(m_builder))[m_gizmoAxis];
         if (m_rotationRay) {
             QVector3D current;
             if (!rotationVector(p, current))
@@ -431,15 +456,16 @@ void Viewport::moveGizmo(QPointF p) {
         changes[keys[m_gizmoAxis]] = value;
     } else {
         const int start[3] = {i.scaleX, i.scaleY, i.scaleZ};
+        const int scaleLimit = m_builder && m_builder->tool() == "opening" ? 51200 : 1600;
         const QString keys[3] = {"scaleX", "scaleY", "scaleZ"};
         auto proportional = [&](std::initializer_list<int> axes, double factor) {
             // Snap the shared multiplier, not each component: preserve an existing unequal ratio.
             if (snap)
                 factor = std::round(factor * 10) / 10;
-            double minimum = 0, maximum = 1600;
+            double minimum = 0, maximum = scaleLimit;
             for (int k : axes) {
                 minimum = std::max(minimum, 1. / start[k]);
-                maximum = std::min(maximum, 1600. / start[k]);
+                maximum = std::min(maximum, double(scaleLimit) / start[k]);
             }
             factor = std::clamp(factor, minimum, maximum);
             for (int k : axes)
@@ -453,7 +479,7 @@ void Viewport::moveGizmo(QPointF p) {
             const double amount = length2 > 25 ? QPointF::dotProduct(d, diagonal) / length2 : d.x() / 120;
             proportional({planeAxes[m_gizmoAxis - 4][0], planeAxes[m_gizmoAxis - 4][1]}, 1 + amount);
         } else
-            changes[keys[m_gizmoAxis]] = std::clamp(quantize(start[m_gizmoAxis] * (1 + t), 10), 1, 1600);
+            changes[keys[m_gizmoAxis]] = std::clamp(quantize(start[m_gizmoAxis] * (1 + t), 10), 1, scaleLimit);
     }
     QVariantMap now;
     if (m_gizmoKind.isEmpty()) {
@@ -473,7 +499,8 @@ void Viewport::moveGizmo(QPointF p) {
              {std::pair{"rotationX", i.rotationX}, {"rotationY", i.rotationY}, {"rotationZ", i.rotationZ}})
             if (changes.contains(key))
                 delta[key] = (changes[key].toInt() - start) * (m_gizmoKind == "asset" ? -1 : 1);
-        m_editor->previewCreationTransform(delta);
+        if(m_builder)m_builder->previewTransform(delta);
+        else m_editor->previewCreationTransform(delta);
         wb::TerrainInstance current;
         QVector3D anchor;
         QString kind;
@@ -518,7 +545,9 @@ void Viewport::finishGizmo(bool cancel) {
     m_gizmoDragging = false;
     m_gizmoReadout.clear();
     m_gizmoHover = -1;
-    if (m_gizmoKind.isEmpty())
+    if (m_builder)
+        m_builder->endGesture(cancel);
+    else if (m_gizmoKind.isEmpty())
         m_editor->endTerrainEdit(cancel);
     else
         m_editor->endCreationTransform(cancel);

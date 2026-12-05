@@ -46,7 +46,11 @@ ApplicationWindow {
         activate(id)
         tabStrip.positionViewAtEnd()
     }
+    property string pendingAssetClose: ""
+    property bool approvingAssetClose:false
     function closeTab(id) {
+        if(!approvingAssetClose && editor.structureEditor.isModified(id)){pendingAssetClose=id;assetUnsaved.open();return}
+        editor.structureEditor.discard(id)
         for (let i=0; i<openTabs.count; ++i) {
             if (openTabs.get(i).assetId !== id) continue
             if (activeId === id) activate("")
@@ -63,11 +67,30 @@ ApplicationWindow {
             else if (asset.name !== tab.caption) openTabs.setProperty(i,"caption",asset.name)
         }
     }
+    MessageDialog {
+        id:assetUnsaved;title:"保存建筑草稿？";text:"此资产有未保存的部件、枢轴或开口修改。";buttons:MessageDialog.Save|MessageDialog.Discard|MessageDialog.Cancel
+        onButtonClicked:function(button,role){
+            if(button===MessageDialog.Cancel)return
+            if(button===MessageDialog.Save){editor.structureEditor.open(win.pendingAssetClose);if(!editor.structureEditor.save())return}
+            win.approvingAssetClose=true;win.closeTab(win.pendingAssetClose);win.approvingAssetClose=false
+        }
+    }
+    MessageDialog {
+        id:allAssetsUnsaved;title:"保存建筑草稿？";text:"操作前请选择如何处理尚未保存的建筑草稿。";buttons:MessageDialog.Save|MessageDialog.Discard|MessageDialog.Cancel
+        onButtonClicked:function(button,role){
+            if(button===MessageDialog.Cancel){win.pendingAction="";return}
+            if(button===MessageDialog.Save){if(!editor.structureEditor.saveAll())return}
+            else editor.structureEditor.discardAll()
+            if(editor.modified)unsaved.open();else win.finishAction()
+        }
+    }
+    readonly property bool inBuilder:!!activeId && (activeAsset.kind==="open"||activeAsset.kind==="closed")
     property string browserScope:editor.libraryScope
     onBrowserScopeChanged:{win.activate("");openTabs.clear()}
     onCatalogChanged: if (openTabs.count) syncTabs()
     onActiveChanged:if(active&&!editor.commandBusy&&!editor.exportBusy)editor.refreshLibrary()
     Connections { target:editor; function onWorldReset(){win.activate("");openTabs.clear()} }
+    Connections { target:editor.structureEditor; function onAssetOpened(id){if(win.inBuilder&&win.activeId!==id)win.openAsset(id)} }
     function newGraph(material) {
         if (editor.createPcgGraph("",material)) openAsset(editor.pcgGraphs[editor.pcgGraphs.length-1].id)
     }
@@ -204,8 +227,8 @@ ApplicationWindow {
         }
         WorkbenchMenu {
             title: "编辑"
-            Action { text: "撤销    Ctrl+Z"; enabled: editor.canUndo && !editor.assetBusy; onTriggered: editor.undo() }
-            Action { text: "重做    Ctrl+Y"; enabled: editor.canRedo && !editor.assetBusy; onTriggered: editor.redo() }
+            Action { text: "撤销    Ctrl+Z"; enabled: (win.inBuilder?editor.structureEditor.state.canUndo:editor.canUndo) && !editor.assetBusy; onTriggered: win.inBuilder?editor.structureEditor.undo():editor.undo() }
+            Action { text: "重做    Ctrl+Y"; enabled: (win.inBuilder?editor.structureEditor.state.canRedo:editor.canRedo) && !editor.assetBusy; onTriggered: win.inBuilder?editor.structureEditor.redo():editor.redo() }
             Action {text:"清除选区    Ctrl+D";enabled:editor.selection.valid&&!editor.commandBusy;onTriggered:editor.clearSelection()}
             Action {text:"删除地貌实例    Delete";enabled:win.inScene&&editor.terrainDetails.valid&&!editor.commandBusy&&!editor.exportBusy;onTriggered:editor.removeTerrain()}
             MenuSeparator {}
@@ -274,7 +297,7 @@ ApplicationWindow {
                     RowLayout {
                         anchors.fill:parent;spacing:0
                         WorkbenchButton {
-                            id:label;objectName:"openTab-"+tab.assetId;text:tab.caption;background:Item{}
+                            id:label;objectName:"openTab-"+tab.assetId;text:(editor.structureEditor.anyModified&&editor.structureEditor.isModified(tab.assetId)?"● ":"")+tab.caption;background:Item{}
                             flat:true;Layout.fillWidth:true;Layout.minimumWidth:0;Layout.fillHeight:true
                             onClicked:win.activate(tab.assetId)
                         }
@@ -296,7 +319,7 @@ ApplicationWindow {
     function requestAction(action) {
         if (editor.exportBusy || editor.assetBusy) { errorBox.text = editor.regionBusy ? "请等待区域操作完成，或点击底栏的取消区域操作。" : "请等待当前资源处理或导出完成，导出可从底栏取消。"; errorBox.open(); return }
         pendingAction = action
-        if (editor.modified) unsaved.open(); else finishAction()
+        if(editor.structureEditor.anyModified)allAssetsUnsaved.open();else if (editor.modified) unsaved.open(); else finishAction()
     }
     function finishAction() {
         const action = pendingAction; pendingAction = ""
@@ -316,6 +339,7 @@ ApplicationWindow {
     function chooseSave() { saveDialog.currentFolder=editor.dialogFolder("saveProject"); saveDialog.open() }
     function saveCurrent() {
         if (editor.assetBusy) return
+        if(win.inBuilder&&!pendingAction){editor.structureEditor.save();return}
         if (editor.projectPath.length === 0) chooseSave()
         else if (editor.save()) finishAction()
     }
@@ -484,8 +508,8 @@ ApplicationWindow {
     Shortcut { sequence: win.shortcut("save"); onActivated: win.saveCurrent() }
     Shortcut { sequence: win.shortcut("open"); onActivated: win.requestAction("open") }
     Shortcut { sequence: win.shortcut("new"); onActivated: win.requestAction("new") }
-    Shortcut { sequence: win.shortcut("undo"); enabled: !win.projectHubOpen && !win.editingText() && !editor.commandBusy; onActivated: editor.undo() }
-    Shortcut { sequences: [win.shortcut("redo"), win.shortcut("redoAlternate")]; enabled: !win.projectHubOpen && !win.editingText() && !editor.commandBusy; onActivated: editor.redo() }
+    Shortcut { sequence: win.shortcut("undo"); enabled: !win.projectHubOpen && !win.editingText() && !editor.commandBusy; onActivated: win.inBuilder?editor.structureEditor.undo():editor.undo() }
+    Shortcut { sequences: [win.shortcut("redo"), win.shortcut("redoAlternate")]; enabled: !win.projectHubOpen && !win.editingText() && !editor.commandBusy; onActivated: win.inBuilder?editor.structureEditor.redo():editor.redo() }
     FileDialog {
         id: saveDialog; title: "保存 Worldbench 工程"; fileMode: FileDialog.SaveFile
         nameFilters: ["Worldbench 工程 (*.wbench)"]; defaultSuffix: "wbench"

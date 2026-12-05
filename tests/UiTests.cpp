@@ -38,6 +38,7 @@ static void check(bool b, const char *what) {
 // These inline integration suites use StabilityBridge declared by StabilityUiTests.
 // clang-format off
 #include "StabilityUiTests.h"
+#include "StructureEditorTests.h"
 #include "InstanceGestureTests.h"
 #include "PlacementFeedbackTests.h"
 #include "ProjectLibraryTests.h"
@@ -177,6 +178,7 @@ int main(int argc, char **argv) {
             std::cout << "PASS " << checks << " instance gesture checks\n";
             return 0;
         }
+        if(app.arguments().contains("--builder-only")){runStructureEditorChecks(editor,engine,win);std::cout<<"PASS "<<checks<<" builder GUI/stdio checks\n";return 0;}
         if (app.arguments().contains("--stability-only")) {
             runStabilityChecks(editor, engine, win);
             std::cout << "PASS " << checks << " stability GUI/stdio checks\n";

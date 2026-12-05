@@ -508,6 +508,7 @@ bool Editor::revealLibraryPath(const QString &folder, const QString &id) {
     return QDesktopServices::openUrl(QUrl::fromLocalFile(path));
 }
 void Editor::setLibraryScope(const QString &scope) {
+    if(m_structureEditor&&m_structureEditor->anyModified()){emit failure("请先保存或放弃建筑草稿，再切换素材库");return;}
     if (commandBusy() || exportBusy() || (scope != "shared" && scope != "project"))
         return;
     const auto path = scope == "shared" ? m_globalLibraryPath : m_projectContentPath;

@@ -172,7 +172,8 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
         object->deleteLater();
         QTest::qWait(100);
     };
-    mouseGesture("qrc:/AssetEditor.qml", "assetId", asset.id, "assetPivot0", {});
+    // Pivot coordinates were replaced by viewport handles; the native gesture,
+    // cancellation and single-undo regression lives in worldbench_builder_ui.
     const auto graphNow = editor.world().creation.graphs.front();
     const auto numeric = std::find_if(graphNow.nodes.begin(), graphNow.nodes.end(), [](const auto &n) { return n.parameters["value"].isDouble(); });
     check(numeric != graphNow.nodes.end(), "graph has numeric input");

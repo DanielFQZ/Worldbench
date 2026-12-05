@@ -23,6 +23,8 @@ struct RenderMetrics {
 
 class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     Q_OBJECT
+    Q_PROPERTY(StructureEditor *builder READ builder WRITE setBuilder NOTIFY editorChanged)
+    Q_PROPERTY(QVariantList builderOverlay READ builderOverlay NOTIFY cameraChanged)
     Q_PROPERTY(Editor *editor READ editor WRITE setEditor NOTIFY editorChanged)
     Q_PROPERTY(QString renderText READ renderText NOTIFY metricsChanged)
     Q_PROPERTY(bool uploadFailed READ uploadFailed NOTIFY metricsChanged)
@@ -38,11 +40,16 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     Q_PROPERTY(bool snapEnabled READ snapEnabled WRITE setSnapEnabled NOTIFY cameraChanged)
     Q_PROPERTY(int rawPackets READ rawPackets NOTIFY cameraChanged)
     Q_PROPERTY(int textureAnisotropy READ textureAnisotropy WRITE setTextureAnisotropy NOTIFY cameraChanged)
+    Q_PROPERTY(bool showInstanceIcons READ showInstanceIcons WRITE setShowInstanceIcons NOTIFY cameraChanged)
     Q_PROPERTY(bool blockGrid READ blockGrid WRITE setBlockGrid NOTIFY cameraChanged)
     Q_PROPERTY(bool antialiasing READ antialiasing WRITE setAntialiasing NOTIFY cameraChanged)
     Q_PROPERTY(int renderScale READ renderScale WRITE setRenderScale NOTIFY cameraChanged)
     Q_PROPERTY(int shadowQuality READ shadowQuality WRITE setShadowQuality NOTIFY cameraChanged)
   public:
+    StructureEditor *builder() const { return m_builder; }
+    void setBuilder(StructureEditor *builder);
+    QVariantList builderOverlay() const;
+    Q_INVOKABLE void builderView(const QString &view);
     explicit Viewport(QQuickItem *parent = nullptr);
     ~Viewport() override;
     bool rawInput() const { return m_rawInput; }
@@ -50,6 +57,8 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     int rawPackets() const { return m_rawPackets; }
     int textureAnisotropy() const { return m_textureAnisotropy; }
     void setTextureAnisotropy(int value);
+    bool showInstanceIcons() const { return m_showInstanceIcons; }
+    void setShowInstanceIcons(bool enabled);
     bool blockGrid() const { return m_blockGrid; }
     void setBlockGrid(bool enabled);
     bool antialiasing() const { return sampleCount() > 1; }
@@ -121,8 +130,19 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     void mouseUngrabEvent() override;
 
   private:
+    QPointer<StructureEditor> m_builder;
+    mutable uint64_t m_builderCacheRevision = ~uint64_t(0);
+    mutable QMap<QString, std::pair<QVector3D, QVector3D>> m_builderBounds;
+    mutable QMap<QString, std::vector<std::array<QVector3D, 4>>> m_builderMasks;
+    mutable wb::SharedValues<wb::StructureBlock> m_builderSolidSource;
+    mutable std::set<std::tuple<int, int, int>> m_builderSolid;
+    QVector3D builderPoint(QPointF p, bool add, bool plane = false) const;
+    bool builderPress(QMouseEvent *event);
+    bool m_builderBox=false;
+    QPointF m_builderBoxStart,m_builderBoxEnd;
+    void finishBuilderBox(bool cancel=false);
     int m_textureAnisotropy = 8;
-    bool m_blockGrid = false;
+    bool m_blockGrid = false, m_showInstanceIcons = true;
     int m_renderScale = 100, m_shadowQuality = 2;
     void updateRenderSize();
     QString m_ghostId, m_ghostName;

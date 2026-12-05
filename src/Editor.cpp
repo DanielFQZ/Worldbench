@@ -349,6 +349,15 @@ bool Editor::commitCreation(wb::CreationState next, const QString &label,
         emit placementChanged(); // Refresh the preview and stable detail controls, without generation.
         return true;
     }
+    for(const auto &p:next.presets)if(p.enabled){
+        auto previous=std::find_if(m_world.creation.presets.begin(),m_world.creation.presets.end(),[&](auto &v){return v.id==p.id;});
+        if(previous!=m_world.creation.presets.end()&&previous->assetId==p.assetId&&previous->enabled)continue;
+        auto a=std::find_if(next.assets.begin(),next.assets.end(),[&](auto &v){return v.id==p.assetId;});
+        if(a!=next.assets.end()&&!a->isOpen()){
+            auto checked=*a;wb::initializeParts(checked);auto result=wb::analyzeAssetCave(checked,next.caveMarkers);
+            if(!result.valid){emit failure("封闭结构尚未通过检查："+result.diagnostics.join("；"));return false;}
+        }
+    }
     auto terrainNames = terrains ? *terrains : m_world.heights.instances;
     QString nameError;
     if (!prepareLibraryNames(next, terrainNames, false, nameError) ||
@@ -819,6 +828,7 @@ void Editor::newWorld() {
 }
 bool Editor::createWorld(int width, int seed, int baseHeight, int variation, int seaLevel, bool flat,
                          int depth) {
+    if(m_structureEditor&&m_structureEditor->anyModified()){emit failure("请先保存或放弃建筑草稿，再新建工程");return false;}
     if (exportBusy() || assetBusy())
         return false;
     wb::World next;
@@ -910,6 +920,7 @@ bool Editor::save(const QUrl &url) {
     return true;
 }
 bool Editor::open(const QUrl &url) {
+    if(m_structureEditor&&m_structureEditor->anyModified()){emit failure("请先保存或放弃建筑草稿，再打开工程");return false;}
     if (exportBusy() || assetBusy())
         return false;
     cancelFullRender();

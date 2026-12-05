@@ -105,6 +105,16 @@ struct StructureEntity {
     QByteArray nbt;
     bool operator==(const StructureEntity &) const = default;
 };
+struct StructurePart {
+    QString id, name;
+    QVector3D position, rotation, scale{1, 1, 1};
+    bool visible = true, subtract = false;
+    SharedValues<StructureBlock> blocks;
+    SharedValues<StructureEntity> entities;
+    bool operator==(const StructurePart &) const = default;
+    QJsonObject toJson(bool includeBlocks = true) const;
+    static bool fromJson(const QJsonObject &, StructurePart &, QString &);
+};
 struct StructureAsset {
     QString id, name, sourcePath, format;
     int width = 0, height = 0, depth = 0;
@@ -114,6 +124,8 @@ struct StructureAsset {
     QStringList markers;
     SharedValues<StructureBlock> blocks;
     SharedValues<StructureEntity> entities;
+    std::vector<StructurePart> parts;
+    QVector3D modelOrigin;
     QString category = "closed"; // open or closed; historical files may use plant/building/cave.
     bool isOpen() const { return placement != "cave" && (category == "open" || category == "plant"); }
     QString diagnostic;
@@ -159,6 +171,8 @@ struct CaveMarker {
     QVector3D position;
     bool enabled = true;
     QVector3D end;
+    QString name;
+    QVector3D rotation;
     bool operator==(const CaveMarker &) const = default;
     QJsonObject toJson() const;
     static bool fromJson(const QJsonObject &, CaveMarker &, QString &error);

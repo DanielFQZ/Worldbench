@@ -119,6 +119,8 @@ Rectangle {
                 WorkbenchButton {visible:root.expanded;text:"+ 新建";flat:true;implicitHeight:26;onClicked:createMenu.popup()
                     Menu{id:createMenu
                         MenuItem{text:"文件夹";onTriggered:{nameDialog.mode="create";nameField.text="";nameDialog.open()}}
+                        MenuItem{text:"开放结构";onTriggered:{let id=editor.structureEditor.create("新建开放结构","open");if(id)root.editorRequested(id)}}
+                        MenuItem{text:"封闭结构";onTriggered:{let id=editor.structureEditor.create("新建封闭结构","closed");if(id)root.editorRequested(id)}}
                         MenuItem{text:"PCG 图";onTriggered:root.graphRequested(false)}
                         MenuItem{text:"地表材质";onTriggered:root.graphRequested(true)}
                     }

@@ -1,3 +1,4 @@
+#include "StructureModel.h"
 #include "NbtPayload.h"
 #include "World.h"
 #include "WorldCreation.h"
@@ -21,7 +22,8 @@ double random01(int x, int z, uint32_t seed) {
     n ^= n >> 31;
     return (n >> 11) * 0x1.0p-53;
 }
-BlockState transformState(BlockState state, int turn, bool mx, bool mz) {
+} // namespace
+BlockState transformStructureState(BlockState state, int turn, bool mx, bool mz) {
     auto dir = [&](QString s) {
         int x = s == "east" ? 1 : s == "west" ? -1 : 0, z = s == "south" ? 1 : s == "north" ? -1 : 0;
         if (x == 0 && z == 0)
@@ -102,7 +104,6 @@ BlockState transformState(BlockState state, int turn, bool mx, bool mz) {
     }
     return state;
 }
-} // namespace
 CaveAnalysis analyzeAssetCave(const StructureAsset &a, const std::vector<CaveMarker> &markers,
                               const std::function<bool()> &keepGoing) {
     CaveAnalysis r;
@@ -127,18 +128,9 @@ CaveAnalysis analyzeAssetCave(const StructureAsset &a, const std::vector<CaveMar
     size_t blockIndex = 0;
     for (auto &b : a.blocks) {
         if ((++blockIndex & 4095) == 0 && cancelled()) return r;
-        if (!air(b.state)) {
-            // Conservative discrete containment: partial models and fluids cannot seal
-            // a voxel. Full glass is sealed; transparency alone is not the criterion.
-            bool partial = (b.state.contains("_slab") && !b.state.contains("type=double")) ||
-                           b.state.contains("_stairs") || b.state.contains("_door") ||
-                           b.state.contains("_trapdoor") || b.state.contains("_fence") ||
-                           b.state.contains("_wall") || b.state.contains("glass_pane") ||
-                           b.state.contains("iron_bars") || b.state.startsWith("minecraft:water") ||
-                           b.state.startsWith("minecraft:lava");
-            if (!partial)
-                solid[index(b.x, b.y, b.z)] = 1;
-        }
+        // The viewport cap mask uses this same discrete containment rule.
+        if (structureSeals(b.state))
+            solid[index(b.x, b.y, b.z)] = 1;
     }
     std::vector<QVector3D> portals, seeds;
     for (auto &m : markers)
@@ -147,27 +139,12 @@ CaveAnalysis analyzeAssetCave(const StructureAsset &a, const std::vector<CaveMar
                 seeds.push_back(m.position);
                 continue;
             }
-            for (int axis = 0; axis < 3; ++axis)
-                if (m.position[axis] < 0 || m.end[axis] < 0 ||
-                    m.position[axis] >= QVector3D(a.width, a.height, a.depth)[axis] ||
-                    m.end[axis] >= QVector3D(a.width, a.height, a.depth)[axis]) {
-                    r.diagnostics << "封口面超出资产范围";
-                    return r;
-                }
-            for (int y = int(std::min(m.position.y(), m.end.y()));
-                 y <= int(std::max(m.position.y(), m.end.y())); ++y)
-                for (int z = int(std::min(m.position.z(), m.end.z()));
-                     z <= int(std::max(m.position.z(), m.end.z())); ++z)
-                    for (int x = int(std::min(m.position.x(), m.end.x()));
-                         x <= int(std::max(m.position.x(), m.end.x())); ++x) {
-                        if ((index(x, y, z) & 4095) == 0 && cancelled()) return r;
-                        auto i = index(x, y, z);
-                        if (!solid[i]) {
-                            solid[i] = 2;
-                            if (m.kind != "seal")
-                                portals.push_back({float(x), float(y), float(z)});
-                        }
-                    }
+            const auto cells=openingCells(a,m);
+            if(cells.empty()){r.diagnostics<<"开口未覆盖结构范围内的方格";continue;}
+            for(auto p:cells){
+                int i=index(int(p.x()),int(p.y()),int(p.z()));
+                if(!solid[i]){solid[i]=2;if(m.kind!="seal")portals.push_back(p);}
+            }
         }
     // All six boundary faces participate. Virtual caps block flood only, never become blocks.
     std::vector<uint8_t> outside(size_t(count), 0);
@@ -247,7 +224,7 @@ CaveAnalysis analyzeAssetCave(const StructureAsset &a, const std::vector<CaveMar
         ++r.chambers;
         std::vector<int> chamber{int(start)};
         visited[start] = 1;
-        bool confirmed = false;
+        bool confirmed = !a.parts.empty();
         for (size_t n = 0; n < chamber.size(); ++n) {
             if ((n & 4095) == 0 && cancelled()) return r;
             const int i = chamber[n], x = i % a.width, z = i / a.width % a.depth, y = i / (a.width * a.depth);
@@ -276,6 +253,16 @@ CaveAnalysis analyzeAssetCave(const StructureAsset &a, const std::vector<CaveMar
     if (r.unconfirmedChambers)
         r.diagnostics << QString("%1 个孤立腔室未确认（紫色）；为每个需挖空的腔室添加内部种子。")
                              .arg(r.unconfirmedChambers);
+    // Every declared portal must border an interior region. A small sealed pocket
+    // must not certify an unrelated leaking opening elsewhere in the building.
+    if(!a.parts.empty()) for(const auto &m:markers) if(m.assetId==a.id&&m.enabled&&m.kind!="interior"&&m.kind!="seal"){
+        bool adjacent=false;
+        for(auto p:openingCells(a,m))for(auto delta:{QVector3D(1,0,0),QVector3D(-1,0,0),QVector3D(0,1,0),QVector3D(0,-1,0),QVector3D(0,0,1),QVector3D(0,0,-1)}){
+            auto q=p+delta;int x=int(q.x()),y=int(q.y()),z=int(q.z());
+            if(x>=0&&y>=0&&z>=0&&x<a.width&&y<a.height&&z<a.depth&&r.labels[index(x,y,z)]==1)adjacent=true;
+        }
+        if(!adjacent)r.diagnostics<<"开口“"+(m.name.isEmpty()?m.id:m.name)+"”未连接到封闭内部空间";
+    }
     r.interior = int(std::count(r.labels.begin(), r.labels.end(), 1));
     r.portals = int(std::count(r.labels.begin(), r.labels.end(), 2));
     r.valid = r.diagnostics.isEmpty();
@@ -501,7 +488,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                     QString e;
                     if (!parseCreationBlock(b.state, state, e))
                         throw std::runtime_error(e.toStdString());
-                    auto transformed = transformState(state, turn, mx, mz);
+                    auto transformed = transformStructureState(state, turn, mx, mz);
                     Block value = a->placement == "carve" ? Air : block(transformed.label());
                     for (int yy = 0; yy < sy; ++yy)
                         for (int zz = 0; zz < sz; ++zz)

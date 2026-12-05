@@ -15,7 +15,9 @@ static void runInstanceGestureChecks(Editor &editor, QQmlApplicationEngine &engi
         wb::StructureAsset a;
         a.id = "gesture-" + category; a.name = a.id; a.category = category;
         a.width = a.height = a.depth = 4;
-        for (int y = 0; y < 4; ++y) a.blocks.push_back({0, y, 0, "minecraft:stone"});
+        if(category=="closed"){
+            for(int y=0;y<4;++y)for(int z=0;z<4;++z)for(int x=0;x<4;++x)if(x==0||x==3||y==0||y==3||z==0||z==3)a.blocks.push_back({x,y,z,"minecraft:stone"});
+        }else for (int y = 0; y < 4; ++y) a.blocks.push_back({0, y, 0, "minecraft:stone"});
         check(editor.creationEdit("add", {{"kind", "assets"}, {"changes", a.toJson().toVariantMap()}}), "gesture structure fixture");
         check(editor.placeAssetInstance(a.id, 0, 12, 0), "gesture placed structure");
         instanceIds << editor.world().creation.presets.back().id;

@@ -19,9 +19,12 @@
 #include <QVariantList>
 #include <set>
 class McpServer;
+#include "StructureEditor.h"
 
 class Editor : public QObject {
     Q_OBJECT
+    friend class StructureEditor;
+    Q_PROPERTY(StructureEditor *structureEditor READ structureEditor CONSTANT)
     Q_PROPERTY(bool shortcutRecording READ shortcutRecording WRITE setShortcutRecording NOTIFY shortcutRecordingChanged)
     Q_PROPERTY(int tool READ tool WRITE setTool NOTIFY changed)
     Q_PROPERTY(int radius READ radius WRITE setRadius NOTIFY changed)
@@ -67,6 +70,7 @@ class Editor : public QObject {
     Q_PROPERTY(QVariantMap layerDetails READ layerDetails NOTIFY changed)
     Q_PROPERTY(QVariantMap terrainDetails READ terrainDetails NOTIFY placementChanged)
     Q_PROPERTY(QVariantMap surfaceTheme READ surfaceTheme NOTIFY changed)
+    Q_PROPERTY(QString structureMaterial READ structureMaterial NOTIFY changed)
     Q_PROPERTY(QString materialLabel READ materialLabel NOTIFY changed)
     Q_PROPERTY(QVariantList materialProperties READ materialProperties NOTIFY changed)
     Q_PROPERTY(QStringList resourceSources READ resourceSources NOTIFY changed)
@@ -91,6 +95,7 @@ class Editor : public QObject {
     Q_PROPERTY(QVariantList roadEdges READ roadEdges NOTIFY changed)
     Q_PROPERTY(QVariantList caveMarkers READ caveMarkers NOTIFY changed)
   public:
+    StructureEditor *structureEditor();
     QVariantList libraryAssets() const;
     Q_INVOKABLE QString assetThumbnail(const QString &id, const QString &key) const;
     Q_PROPERTY(QStringList libraryFolders READ libraryFolders NOTIFY changed)
@@ -215,6 +220,7 @@ class Editor : public QObject {
     Q_INVOKABLE void renameSculptLayer(const QString &name);
     Q_INVOKABLE void setActiveSculptLayer(const QString &id);
     bool terrainEditing() const { return bool(m_terrainStart); }
+    QString structureMaterial() const { return m_world.palette[m_material].label(); }
     QString materialLabel() const;
     QVariantList materialProperties() const;
     QStringList resourceSources() const { return m_world.resourcePaths; }
@@ -308,7 +314,7 @@ class Editor : public QObject {
     uint64_t revision() const { return m_revision; }
     bool commandBusy() const {
         return bool(m_stroke) || bool(m_terrainStart) || bool(m_creationStart) || bool(m_environmentStart) || bool(m_seaStart) ||
-               bool(m_parameterStart) || assetBusy();
+               bool(m_parameterStart) || (m_structureEditor && m_structureEditor->gestureActive()) || assetBusy();
     }
     QJsonObject worldInfo() const;
     QJsonObject executeTool(const QString &name, const QJsonObject &args);
@@ -411,6 +417,7 @@ class Editor : public QObject {
     int selectedTerrainIndex() const;
     void commitTerrain(std::vector<wb::TerrainInstance> next, const QString &label);
     void commitLayers(std::vector<wb::SculptLayer> next, const QString &label);
+    std::unique_ptr<StructureEditor> m_structureEditor;
     std::unique_ptr<Editor> m_assetInspector;
     bool m_inspectionOnly = false;
     QString m_sharedLibraryPath, m_globalLibraryPath, m_projectContentPath, m_lastLibraryImportId;

@@ -1,0 +1,242 @@
+#pragma once
+static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engine, QQuickWindow *window) {
+    QTemporaryDir temp;
+    check(editor.setLibraryPath(QUrl::fromLocalFile(temp.filePath("Library"))), "isolated building library");
+    check(editor.createWorld(32, 1, 4, 0, -64, true), "builder test world");
+    auto b = editor.structureEditor();
+    auto id = b->create("Model test", "open");
+    check(!id.isEmpty(), "empty asset created");
+    editor.setMcpEnabled(true);
+    StabilityBridge bridge(editor);
+    auto write = [&](QString operation, QJsonObject data = QJsonObject{}) {
+        data["draft_revision"] = double(b->revision());
+        return bridge.call("creation", {{"action", "model"},
+                                        {"operation", operation},
+                                        {"data", data},
+                                        {"expected_revision", double(editor.revision())}});
+    };
+    write("shape", {{"shape", "cuboid"}, {"size", QJsonArray{4, 3, 4}}, {"position", QJsonArray{0, 0, 0}}});
+    check(b->asset()->blocks.size() == 48 && b->modified(), "MCP builds draft shape");
+    auto libraryAsset =
+        std::find_if(editor.world().creation.assets.begin(), editor.world().creation.assets.end(),
+                     [&](auto &a) { return a.id == id; });
+    check(libraryAsset->blocks.empty(), "draft does not publish to scene");
+    auto part = b->asset()->parts.back().id;
+    auto staleSelectionRevision = b->revision();
+    b->select(b->asset()->parts.back().id);
+    check(b->revision() != staleSelectionRevision, "GUI selection changes draft revision");
+    auto originalDraft = b->asset()->toJson();
+    check(!b->command("transform", {{"id", part}, {"position", QVariantList{"bad", 0, 0}}}) &&
+              b->asset()->toJson() == originalDraft,
+          "malformed coordinate rejected atomically");
+    write("visible", {{"id", part}, {"visible", false}});
+    check(b->asset()->blocks.empty(), "hide part composes empty preview");
+    write("undo");
+    check(b->asset()->blocks.size() == 48, "draft undo restores visibility");
+    write("save");
+    check(!b->modified(), "MCP saves native asset");
+    check(editor.placeAssetInstance(id, 2, 12, 2), "saved open building places");
+    auto sceneBefore = editor.world().creation.presets.back().position;
+    QQmlComponent component(&engine, QUrl("qrc:/AssetEditor.qml"));
+    auto object = std::unique_ptr<QObject>(component.create(engine.rootContext()));
+    if (!object)
+        std::cerr << component.errorString().toStdString();
+    check(bool(object), "new building QML loads");
+    auto item = qobject_cast<QQuickItem *>(object.get());
+    item->setParentItem(window->contentItem());
+    item->setWidth(window->width());
+    item->setHeight(window->height());
+    item->setZ(10000);
+    item->setProperty("assetId", id);
+    item->setProperty("kind", "open");
+    auto viewport = item->findChild<Viewport *>("assetPreviewViewport");
+    check(viewport, "native building viewport exists");
+    window->requestActivate();
+    check(QTest::qWaitForWindowActive(window), "building window active");
+    b->setTool("pivot");
+    viewport->setGizmoMode(0);
+    viewport->resetCamera();
+    QTest::qWait(150);
+    auto before = b->asset()->pivot;
+    auto overlay = viewport->gizmoOverlay();
+    check(overlay["active"].toBool(), "pivot gizmo active");
+    auto axis = overlay["axes"].toList().front().toMap()["points"].toList();
+    auto end = axis.back().toMap();
+    QPointF center(overlay["cx"].toDouble(), overlay["cy"].toDouble()),
+        delta = QPointF(end["x"].toDouble(), end["y"].toDouble()) - center;
+    auto start = viewport->mapToScene(center + delta * .8).toPoint(),
+         finish = viewport->mapToScene(center + delta * 1.6).toPoint();
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, start);
+    QTest::mouseMove(window, finish, 40);
+    QTest::qWait(100);
+    check(b->gestureActive() && editor.commandBusy() &&
+              editor.world().creation.presets.back().position == sceneBefore,
+          "native drag leaves scene unchanged");
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, finish);
+    QTest::qWait(80);
+    check(b->asset()->pivot != before, "native pivot drag changes draft");
+    b->undo();
+    check(b->asset()->pivot == before, "one undo restores entire pivot drag");
+    b->redo();
+    auto moved = b->asset()->pivot;
+    check(b->save(), "save viewport pivot");
+    check(editor.world().creation.presets.back().position == sceneBefore + (moved - before),
+          "pivot save compensates placed instance");
+    b->beginGesture();
+    b->previewTransform({{"x", 3}});
+    b->endGesture(true);
+    check(b->asset()->pivot == moved && !b->modified(), "escape cancellation restores saved pivot");
+    b->setTool("select");
+    b->select(part);
+    write("copy");
+    check(b->asset()->parts.size() == 3, "copy creates independent part");
+    write("undo");
+    bridge.call("creation",
+                {{"action", "model"},
+                 {"operation", "remove"},
+                 {"data", QJsonObject{{"id", part}, {"draft_revision", 0}}},
+                 {"expected_revision", double(editor.revision())}},
+                true);
+    check(b->asset()->blocks.size() == 48, "stale draft revision rejected");
+    b->setTool("shape");
+    b->setOption("height", 3);
+    viewport->applyCamera({{"position", QJsonArray{14, -49, 18}}, {"yaw", -30}, {"pitch", -35}});
+    auto screen = [&](QVector3D p) {
+        auto q = viewport->viewProjection() * QVector4D(p, 1);
+        return viewport
+            ->mapToScene(
+                {(q.x() / q.w() + 1) * viewport->width() / 2, (1 - q.y() / q.w()) * viewport->height() / 2})
+            .toPoint();
+    };
+    auto first = screen({6.2f, -63, 0.2f}), last = screen({8.2f, -63, 2.2f});
+    auto count = b->asset()->parts.size();
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, first);
+    QTest::mouseMove(window, last, 50);
+    QTest::qWait(70);
+    check(b->drawing() && b->asset()->parts.size() == count, "shape drag previews before committing");
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, last);
+    QTest::qWait(50);
+    check(b->asset()->parts.size() == count + 1 && b->asset()->blocks.size() > 48,
+          "native shape drag creates independent geometry");
+    b->undo();
+    check(b->asset()->parts.size() == count && b->asset()->blocks.size() == 48,
+          "one undo removes complete shape drag");
+    b->discard(id);
+    check(b->open(id) && b->asset()->parts.size() == 2, "reload restores editable native parts");
+    auto saved = b->asset()->toJson();
+    check(b->command("shape", {{"size", QVariantList{512, 384, 512}}}) == false &&
+              b->asset()->toJson() == saved,
+          "oversize edit preserves draft");
+    b->setTool("select");
+    b->setOption("selectionMode", "block");
+    b->selectCells({QVector3D(0, 2, 0)});
+    b->setSelectionNormal({0, 1, 0});
+    check(b->command("push", {{"distance", 2}}) && b->asset()->blocks.size() == 50,
+          "selected face push adds requested layers");
+    b->undo();
+    b->discardAll();
+    auto closed = b->create("Closed shell", "closed");
+    check(!closed.isEmpty(), "empty closed asset");
+    check(!editor.placeAssetInstance(closed, 0, 8, 0), "unvalidated empty closed asset blocked");
+    check(b->command("shape", {{"size", QVariantList{5, 5, 5}}, {"hollow", true}}) && b->save(),
+          "save sealed shell");
+    check(editor.placeAssetInstance(closed, 0, 8, 0), "validated sealed closed shell allowed");
+    item->setProperty("assetId", closed);
+    item->setProperty("kind", "closed");
+    check(b->command(
+              "shape",
+              {{"size", QVariantList{1, 2, 1}}, {"position", QVariantList{2, 1, 0}}, {"subtract", true}}),
+          "cut native doorway");
+    check(b->command("opening", {{"position", QVariantList{2, 1, 0}}}), "add visible opening");
+    auto opening = b->selected().front();
+    check(b->command("openingTransform", {{"id", opening}, {"size", QVariantList{1, 2, 1}}}),
+          "match opening to doorway");
+    auto markerSize = b->markers().back().end - b->markers().back().position;
+    check(b->command("openingTransform", {{"id", opening}, {"position", QVariantList{3, 1, 0}}}) &&
+              b->markers().back().end - b->markers().back().position == markerSize,
+          "opening translation preserves size");
+    b->undo();
+    b->checkClosure();
+    check(QTest::qWaitFor([&] { return b->state()["analysis"].toMap()["valid"].toBool(); }, 10000),
+          "asynchronous closure passes matching opening");
+    viewport->resetCamera();
+    QTest::qWait(100);
+    auto openingBefore = b->markers();
+    b->beginGesture();
+    b->previewTransform({{"rotationY", 30}, {"scaleX", 2}});
+    check(b->state()["analysis"].toMap()["status"] == "pending", "drag invalidates prior closure success");
+    b->endGesture(true);
+    check(b->markers() == openingBefore, "cancel opening rotation/scale restores exact markers");
+    item->setVisible(false);
+    object.reset();
+    check(QMetaObject::invokeMethod(window, "openAsset", Q_ARG(QVariant, closed)),
+          "open actual building tab");
+    QTest::qWait(100);
+    auto actual = window->findChild<QObject *>("assetEditor");
+    check(actual, "actual tab hosts structure editor");
+    auto actualViewport = actual->findChild<Viewport *>("assetPreviewViewport");
+    check(actualViewport, "actual tab viewport");
+    b->setTool("opening");
+    actualViewport->setBlockGrid(true);
+    b->select({});
+    actualViewport->builderView("front");
+    QTest::qWait(50);
+    auto openingPoint = QVector3D(2.5f, 2, .5f) + b->asset()->modelOrigin + b->worldOffset();
+    auto projected = actualViewport->viewProjection() * QVector4D(openingPoint, 1);
+    auto click = actualViewport
+                     ->mapToScene({(projected.x() / projected.w() + 1) * actualViewport->width() / 2,
+                                   (1 - projected.y() / projected.w()) * actualViewport->height() / 2})
+                     .toPoint();
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, click);
+    QTest::qWait(50);
+    check(b->selected().contains(opening), "native click selects opening volume");
+    actualViewport->builderView("problem");
+    check((actualViewport->orbitPivot() - openingPoint).length() < .01,
+          "problem focus frames selected opening fallback");
+
+    check(
+        b->command("openingTransform",
+                   {{"id", opening}, {"position", QVariantList{-8, 1, 0}}, {"size", QVariantList{20, 2, 1}}}),
+        "large editable opening setup");
+    actualViewport->setGizmoMode(2);
+    actualViewport->builderView("front");
+    QTest::qWait(50);
+    auto scaleOverlay = actualViewport->gizmoOverlay();
+    auto scaleAxis = scaleOverlay["axes"].toList().front().toMap()["points"].toList().back().toMap();
+    QPointF scaleCenter(scaleOverlay["cx"].toDouble(), scaleOverlay["cy"].toDouble());
+    auto scaleDelta = QPointF(scaleAxis["x"].toDouble(), scaleAxis["y"].toDouble()) - scaleCenter;
+    auto scaleStart = actualViewport->mapToScene(scaleCenter + scaleDelta * .9).toPoint();
+    auto scaleEnd = actualViewport->mapToScene(scaleCenter + scaleDelta * 1.5).toPoint();
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, scaleStart);
+    QTest::mouseMove(window, scaleEnd, 50);
+    QTest::qWait(50);
+    check(b->gestureActive() && b->markers().back().end.x() - b->markers().back().position.x() + 1 > 20,
+          "native opening scale exceeds ordinary part scale limit");
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, scaleEnd);
+    b->undo();
+    actualViewport->setGizmoMode(0);
+    actualViewport->applyCamera({{"position", QJsonArray{10, -53, -13}}, {"yaw", -154}, {"pitch", -23}});
+    check(QTest::qWaitFor([&] { return !editor.assetInspector()->meshBusy(); }, 10000),
+          "building mesh settled for visual inspection");
+    QTest::qWait(250);
+    QDir().mkpath(QCoreApplication::applicationDirPath() + "/builder-evidence");
+    check(window->grabWindow().save(QCoreApplication::applicationDirPath() + "/builder-evidence/editor.png"),
+          "building editor screenshot captured");
+    auto *sceneViewport = window->findChild<Viewport *>("voxelViewport");
+    check(sceneViewport, "scene viewport found");
+    editor.setSelectedNode(editor.world().creation.presets.back().id);
+    editor.setTool(-1);
+    sceneViewport->setShowInstanceIcons(false);
+    check(sceneViewport->gizmoOverlay()["markers"].toList().empty(),
+          "global icon switch removes badge hit targets");
+    sceneViewport->setShowInstanceIcons(true);
+    check(b->saveAs("Closed shell variant"), "building save as succeeds");
+    check(window->property("activeId").toString() == b->assetId() && b->assetId() != closed,
+          "save as activates independent matching tab");
+    b->selectCells({QVector3D(0, 0, 0)});
+    check(!b->selectedCells().empty(), "cell selection exists before asset switch");
+    check(b->open(id) && b->selectedCells().empty(), "switching asset clears prior voxel selection");
+    b->discardAll();
+    bridge.kill();
+}
