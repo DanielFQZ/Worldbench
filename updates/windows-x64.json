@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v0.26.4-pre.16",
+      "tag_name": "v0.26.4-pre.17",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v0.26.4-pre.16",
-      "body": "项目和共享资产库统一采用真实文件夹与 `.wbasset` 文件。\n\n- 新增项目启动界面、最近项目、新建目录项目和另存项目副本。\n- 每个项目有独立 Content；共享素材放置前连同依赖复制到项目。\n- 文件夹/资产支持改名、移动、删除、回收目录及外部变更刷新，两种库使用相同操作。\n- 统一新资产格式为 `.wbasset`，旧格式仍可导入；旧共享库保留原数据并转换为可辨识文件。\n- 拒绝同目录重名覆盖、过期版本覆盖、重复身份及不可读目录误判为空库。\n- 更新保护保留项目与共享资产文件。\n\n文件操作不进入场景撤销；删除内容保留在库内 `.trash`。不同版本不会自动替换已有工程实例。旧测试工程历史地形数据不做猜测性修复，精确范围与资产编辑器暂不扩展。\n\n开发验证：完整36/36套件通过；隔离升级1372个程序文件校验一致，项目及资产哨兵保留；升级后226项真实stdio MCP检查通过。用户验收步骤见仓库 TESTING.md（UV）。\n",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v0.26.4-pre.17",
+      "body": "本版可在工程大纲选择“环境 → 水面”，直接输入或拖动海平面高度，无需重建项目。拖动时轻量预览，松手后统一更新实际水体、岸边材质及相关散布；支持一次撤销、重做和Esc取消。\n\n新建“丘陵”改用有固定种子的多层柏林噪波，旧工程继续保留原算法和原地形。采用新丘陵算法的项目使用新工程格式，请使用pre.17或之后支持该格式的版本打开。\n\n地形制作软件公开功能调研和分阶段建议见 DEVELOPMENT.md §12.11，本版未提前实施资产编辑器、侵蚀或河流改版。\n\n发布包经过完整37项测试套件、真实stdio MCP测试和隔离更新核验。项目、共享库与.wbasset保持原有方式，更新保留用户资产。用户验收项见TESTING.md UW01–UW07。\n\nWindows安装器为项目自签名；已安装软件可通过内置更新获取本预发布。\n",
       "assets": [
         {
-          "name": "Worldbench-0.26.4-pre.16-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v0.26.4-pre.16/Worldbench-0.26.4-pre.16-setup.exe",
-          "size": 41515016,
-          "digest": "sha256:d7a300d31ab88d63d134b05e258d70a4867db4218e1dff9d9566dec07841b9b0"
+          "name": "Worldbench-0.26.4-pre.17-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v0.26.4-pre.17/Worldbench-0.26.4-pre.17-setup.exe",
+          "size": 41522656,
+          "digest": "sha256:e054b67563dbeb66f404acb826ad8c3d083af70d9e0470a491d970f33b4a8260"
         },
         {
-          "name": "Worldbench-0.26.4-pre.16-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v0.26.4-pre.16/Worldbench-0.26.4-pre.16-win-x64.zip",
-          "size": 52762618,
-          "digest": "sha256:36289436635a03a5424da7c328816b9ce485a057a25dcabccace98411094e39d"
+          "name": "Worldbench-0.26.4-pre.17-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v0.26.4-pre.17/Worldbench-0.26.4-pre.17-win-x64.zip",
+          "size": 51851457,
+          "digest": "sha256:2ad25339a9695dc882b05e64b0e6778c0d9ae5a80b6adfd187a29f8f2a9e2093"
         }
       ]
     }
