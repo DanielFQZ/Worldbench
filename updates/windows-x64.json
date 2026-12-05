@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.2",
+      "tag_name": "v1.1.0-pre.3",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.2",
-      "body": "建筑编辑器工具栏参照地形模式重新排版：最左侧为固定图标栏，选择工具后才展开对应参数，右侧部件大纲保留。\n\n- 选择、形状、放置、敲除、枢轴、开口、设置均有独立图标和悬停名称。\n- 参数按用途分组，统一间距、标签和按钮宽度；同图标再次点击或标题箭头可收起。\n- 框选、选面、内部定位保留所属菜单，P/O快捷键同步展开。\n- 不改变资产格式或建模数据；测试步骤见仓库唯一TESTING.md（BT）。\n\n验证：干净源码b3a13e1完整39/39自动套件通过，包含原生工具栏点击、1100×680窗口、快捷键和子工具联动，以及既有建模/场景/存储/更新/MCP回归。\n",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.3",
+      "body": "本版优化开放／封闭结构编辑器：\n\n- 部件大纲改为与场景一致的紧凑列表，支持整行选择及右侧显隐。\n- 复用场景材质搜索与缩略图，支持中文、拼音、ID和方块状态。\n- 方块编辑合并为左键敲除、右键放置；悬停即显示线框，按住拖动不连续增删。\n- 独立立体选框工具，支持多框并集、位置／尺寸调整及Ctrl+D清空；精确选择方块。\n- 普通拖动框选只选部件，保留二维矩形。\n\n立体选框先拖底面并使用初始高度，可在参数中进一步调整。选框只用于本次编辑，不写入资产；几何操作后清除。方块编辑模式下使用Alt+鼠标或中键操作镜头。\n\n此版本为预发布；1.0.0仍为稳定版。请在工程副本上测试，验收步骤见仓库TESTING.md。\n\n验证：39/39自动回归通过；隔离pre.2升级后1372个文件摘要一致，测试资产保留，安装后真实stdio MCP检查通过。源码703be447d1971a7433fb2ef6d5068484beda2952。\n",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.2-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.2/Worldbench-1.1.0-pre.2-setup.exe",
-          "size": 41668576,
-          "digest": "sha256:23657ae0436d32b16cac5ba8e46662c4b593f518d128b96261585854506d7c84"
+          "name": "Worldbench-1.1.0-pre.3-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.3/Worldbench-1.1.0-pre.3-setup.exe",
+          "size": 41681376,
+          "digest": "sha256:8a46b0f92b0e46e29cf9b9085d12679aeaebf66630e74f7d7ea9e03c32acd4d4"
         },
         {
-          "name": "Worldbench-1.1.0-pre.2-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.2/Worldbench-1.1.0-pre.2-win-x64.zip",
-          "size": 52067511,
-          "digest": "sha256:d2ec3bd8aad0ce5afda8656ade02d07e8dbe6613be9244f3d8019f78f6453198"
+          "name": "Worldbench-1.1.0-pre.3-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.3/Worldbench-1.1.0-pre.3-win-x64.zip",
+          "size": 52076534,
+          "digest": "sha256:b561d595aeb72660283ccfd455dc31253362edb10d282f61a1c3a4128ba91a8a"
         }
       ]
     }

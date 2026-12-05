@@ -1,8 +1,8 @@
 # Worldbench 1.1.0-pre.3 建筑交互验收（BU）
 
-> 候选版，尚未发布。开发基准 DEVELOPMENT.md §12.15；原BT单按“收到六项新反馈，未逐项验收”归档至仓库外。正式构建提交以安装目录 build-info.json 的 source_commit 为准。
+> 已发布1.1.0-pre.3，源码 `703be447d1971a7433fb2ef6d5068484beda2952`。39/39自动套件及隔离升级后的真实MCP检查通过；公开更新下载核验待补记。开发基准 DEVELOPMENT.md §12.15；原BT单按“收到六项新反馈，未逐项验收”归档至仓库外。正式构建提交以安装目录 build-info.json 的 source_commit 为准。
 
-发布后入口：软件“检查更新”，或 [GitHub预发布](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.3)。请使用工程副本，双击开放或封闭结构资产。材质缩略图来自已加载的Minecraft资源，未加载时使用占位预览。
+入口：软件“检查更新”，或 [GitHub预发布](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.3)。请使用工程副本，双击开放或封闭结构资产。材质缩略图来自已加载的Minecraft资源，未加载时使用占位预览。
 
 | 编号 | 操作 | 预期 |
 | --- | --- | --- |
