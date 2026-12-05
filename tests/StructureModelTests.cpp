@@ -129,6 +129,49 @@ int main(int argc, char **argv) {
         a.parts = {entityPart};
         check(wb::composeParts(a, error) && a.entities.size() == 2 && a.entities[0].nbt != a.entities[1].nbt,
               "part entities keep independent generated identities");
+        for (auto shape : {"cone", "pyramid", "polygon", "verticalSlope", "dome", "wall", "floor"}) {
+            wb::StructurePart p;
+            check(wb::shapePart(shape, {9, 8, 9}, "minecraft:stone", false, 1, p, error, 5) &&
+                      !p.blocks.empty(),
+                  "extended shape creates real voxels");
+            wb::StructurePart roundtrip;
+            check(wb::StructurePart::fromJson(p.toJson(), roundtrip, error) && roundtrip == p,
+                  "shape recipe survives serialization");
+            auto id = p.id;
+            check(wb::resizeModelPart(p, {2, 1, 3}, {11, 10, 11}, error) && p.id == id && !p.shape.isEmpty(),
+                  "parametric resize retains component identity");
+        }
+        a = original;
+        wb::StructurePart erase;
+        check(wb::shapePart("block", {1, 1, 1}, "minecraft:stone", false, 1, erase, error),
+              "single voxel edit mask");
+        erase.subtract = true;
+        erase.editOperation = true;
+        a.parts.push_back(erase);
+        check(wb::foldModelEdits(a, original.parts[0].id, error) && a.parts.size() == 1 &&
+                  a.blocks.size() == 97 && a.parts[0].id == original.parts[0].id,
+              "single voxel deletion folds into original component");
+        check(a.parts[0].shape.isEmpty(),
+              "hand editing clears procedural recipe instead of resurrecting deleted voxels later");
+        auto edited = a;
+        auto hidden = original.parts[0];
+        hidden.id = "hidden";
+        hidden.visible = false;
+        a.parts.push_back(hidden);
+        erase.subtract = false;
+        erase.position = {5, 0, 0};
+        a.parts.push_back(erase);
+        check(wb::foldModelEdits(a, original.parts[0].id, error) && a.parts.size() == 2 &&
+                  a.blocks.size() == 98 && a.parts[1] == hidden,
+              "placement preserves hidden independent components and adds no operation row");
+        auto resized = edited.parts[0], beforeResize = resized;
+        check(!wb::resizeModelPart(resized, {0, 0, 0}, {0, 1, 1}, error) && resized == beforeResize,
+              "invalid resize preserves component atomically");
+        check(wb::resizeModelPart(resized, {0, 0, 0}, {10, 10, 10}, error),
+              "hand-edited geometry supports resampling resize");
+        check(std::none_of(resized.blocks.begin(), resized.blocks.end(),
+                           [](auto &b) { return b.x < 2 && b.y < 2 && b.z < 2; }),
+              "resizing hand-edited geometry preserves removed corner");
         std::cout << "PASS " << checks << " structure model checks\n";
         return 0;
     } catch (const std::exception &e) {

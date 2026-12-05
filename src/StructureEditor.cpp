@@ -27,6 +27,7 @@ StructureEditor *Editor::structureEditor() {
     return m_structureEditor.get();
 }
 StructureEditor::StructureEditor(Editor *owner) : QObject(owner), m_owner(owner) {
+    connect(&m_audio, &BuildingAudio::changed, this, &StructureEditor::changed);
     m_checkTimer.setSingleShot(true);
     m_checkTimer.setInterval(180);
     connect(&m_checkTimer, &QTimer::timeout, this, &StructureEditor::checkClosure);
@@ -112,13 +113,17 @@ QVariantMap StructureEditor::state() const {
                                  {"rotation", vec(p.rotation)},
                                  {"scale", vec(p.scale)},
                                  {"subtract", p.subtract},
+                                 {"shape", p.shape},
+                                 {"shapeSize", vec(p.shapeSize)},
                                  {"blocks", qulonglong(p.blocks.size())}});
     for (auto &m : d->current.markers) {
         auto row = m.toJson().toVariantMap();
         row["selected"] = m_selected.contains(m.id);
         openings.append(row);
     }
-    return {{"selectionBoxes", boxes},
+    return {{"soundStatus", m_audio.status()},
+            {"soundSource", m_audio.lastSource()},
+            {"selectionBoxes", boxes},
             {"activeBox", m_activeBox},
             {"draft_revision", qulonglong(m_revision)},
             {"name", d->current.asset.name},
@@ -140,6 +145,8 @@ QVariantMap StructureEditor::state() const {
             {"depth", d->current.asset.depth}};
 }
 bool StructureEditor::open(const QString &id) {
+    if (m_boxGesture)
+        endBoxGesture(true);
     if (m_gesture)
         endGesture(true);
     if (!m_drafts.contains(id)) {
@@ -162,6 +169,14 @@ bool StructureEditor::open(const QString &id) {
         // Migration itself isn't an unsaved user edit; preserve the exact source for conflict detection
         // separately.
         d.saved = d.current;
+        for (auto &p : d.current.asset.parts)
+            if (p.shape.isEmpty() &&
+                QStringList{"放置方块", "敲除方块", "选区移除", "选区部件", "面拉伸", "面压入"}.contains(
+                    p.name))
+                p.editOperation = true;
+        QString migrationError;
+        if (!wb::foldModelEdits(d.current.asset, {}, migrationError))
+            d.current = d.saved;
         m_drafts.insert(id, std::move(d));
     }
     if (m_id == id) {
@@ -205,6 +220,8 @@ void StructureEditor::setTool(const QString &tool) {
         return;
     if (m_gesture)
         endGesture(true);
+    if (m_boxGesture)
+        endBoxGesture(true);
     m_tool = tool;
     ++m_revision;
     emit changed();
@@ -237,12 +254,15 @@ void StructureEditor::refresh(bool geometry) {
     emit changed();
     emit previewChanged();
 }
-bool StructureEditor::apply(Snapshot candidate, bool rebuild) {
+bool StructureEditor::apply(Snapshot candidate, bool rebuild, const QString &preferredPart) {
     auto d = draft();
     if (!d)
         return false;
     QString error;
     auto oldOrigin = candidate.asset.modelOrigin;
+    if (rebuild && !wb::foldModelEdits(candidate.asset,
+                                       preferredPart.isEmpty() ? m_selected.value(0) : preferredPart, error))
+        return fail(error);
     if (rebuild && !wb::composeParts(candidate.asset, error))
         return fail(error);
     if (candidate.asset.modelOrigin.y() < 0 || candidate.asset.modelOrigin.y() + candidate.asset.height > 384)
@@ -262,25 +282,8 @@ bool StructureEditor::apply(Snapshot candidate, bool rebuild) {
         return fail(error);
     if (candidate == d->current)
         return true;
-    if (!m_gesture) {
-        d->undo.push_back(d->current);
-        auto snapshotBytes = [](const Snapshot &snapshot) {
-            size_t bytes = snapshot.asset.blocks.size() * sizeof(wb::StructureBlock) +
-                           snapshot.asset.entities.size() * sizeof(wb::StructureEntity);
-            for (const auto &part : snapshot.asset.parts)
-                bytes += part.blocks.size() * sizeof(wb::StructureBlock) +
-                         part.entities.size() * sizeof(wb::StructureEntity);
-            return bytes;
-        };
-        size_t bytes = 0;
-        for (auto &s : d->undo)
-            bytes += snapshotBytes(s);
-        while (d->undo.size() > 1 && (d->undo.size() > 128 || bytes > 256 * 1024 * 1024)) {
-            bytes -= snapshotBytes(d->undo.front());
-            d->undo.erase(d->undo.begin());
-        }
-        d->redo.clear();
-    }
+    if (!m_gesture)
+        pushHistory();
     d->current = std::move(candidate);
     refresh(rebuild);
     return true;
@@ -432,8 +435,9 @@ void StructureEditor::selectCells(const std::vector<QVector3D> &points, bool tog
     emit previewChanged();
 }
 void StructureEditor::clearSelectionBoxes() {
-    if (m_gesture)
+    if (m_gesture || (m_boxes.empty() && m_cells.empty() && m_selected.empty()))
         return;
+    pushHistory();
     m_boxes.clear();
     m_activeBox.clear();
     m_cells.clear();
@@ -540,6 +544,10 @@ bool StructureEditor::selectionBox(const QString &action, const QVariantMap &dat
         block.z = qRound(point.z());
         cells.push_back(block);
     }
+    if (boxes == m_boxes)
+        return true;
+    if (!m_boxGesture)
+        pushHistory();
     m_boxes = std::move(boxes);
     m_activeBox = active;
     m_cells = std::move(cells);
@@ -571,17 +579,51 @@ bool StructureEditor::editBlock(QVector3D point, bool remove) {
     part.name = remove ? "敲除方块" : "放置方块";
     part.position = local;
     part.subtract = remove;
+    part.editOperation = true;
+    auto soundState = m_options["state"].toString();
+    if (remove) {
+        auto relative = local - d->current.asset.modelOrigin;
+        for (auto &b : d->current.asset.blocks)
+            if (b.x == relative.x() && b.y == relative.y() && b.z == relative.z()) {
+                soundState = b.state;
+                break;
+            }
+    }
+    QString owner = m_selected.value(0);
+    if (owner.isEmpty()) {
+        for (auto &p : d->current.asset.parts)
+            if (p.visible && !p.subtract) {
+                auto inv = wb::partMatrix(p).inverted();
+                for (auto shift : {QVector3D(), QVector3D(1, 0, 0), QVector3D(-1, 0, 0), QVector3D(0, 1, 0),
+                                   QVector3D(0, -1, 0), QVector3D(0, 0, 1), QVector3D(0, 0, -1)}) {
+                    auto at = integer(inv.map(local + shift + QVector3D(.5, .5, .5)));
+                    if (std::any_of(p.blocks.begin(), p.blocks.end(), [&](auto &b) {
+                            return b.x == at.x() && b.y == at.y() && b.z == at.z();
+                        })) {
+                        owner = p.id;
+                        break;
+                    }
+                }
+                if (!owner.isEmpty())
+                    break;
+            }
+    }
     next.asset.parts.push_back(part);
-    return apply(std::move(next));
+    if (!apply(std::move(next), true, owner))
+        return false;
+    if (m_options["sound"].toBool())
+        m_audio.play(m_owner->resourceSources(), soundState, remove);
+    return true;
 }
-void StructureEditor::extractCells(Snapshot &snapshot, bool remove, bool copy) {
+QString StructureEditor::extractCells(Snapshot &snapshot, bool remove, bool copy) {
     if (m_cells.empty())
-        return;
+        return {};
     if (remove) {
         wb::StructurePart mask;
         mask.id = fresh();
         mask.name = "选区移除";
         mask.subtract = true;
+        mask.editOperation = true;
         for (auto b : m_cells)
             mask.blocks.push_back(b);
         snapshot.asset.parts.push_back(mask);
@@ -590,6 +632,7 @@ void StructureEditor::extractCells(Snapshot &snapshot, bool remove, bool copy) {
         wb::StructurePart p;
         p.id = m_selectionPart;
         p.name = "选区部件";
+        p.editOperation = true;
         QVector3D lo(1e9, 1e9, 1e9);
         for (auto &b : m_cells) {
             lo.setX(std::min(lo.x(), float(b.x)));
@@ -607,11 +650,13 @@ void StructureEditor::extractCells(Snapshot &snapshot, bool remove, bool copy) {
         if (!m_gesture)
             p.id = fresh();
         snapshot.asset.parts.push_back(p);
-        m_selected = {p.id};
+        return p.id;
     }
+    return {};
 }
 void StructureEditor::beginGesture() {
     if (auto d = draft(); d && !m_gesture) {
+        m_gestureHistory = history();
         m_gesture = d->current;
         m_selectionPart = fresh();
         invalidate();
@@ -623,23 +668,35 @@ void StructureEditor::endGesture(bool cancel) {
     auto d = draft();
     if (!d || !m_gesture)
         return;
-    auto before = *m_gesture;
+    auto before = m_gestureHistory.value_or(history());
+    before.snapshot = *m_gesture;
+    auto candidate = d->current;
+    auto selectedAfter = m_selected;
     m_gesture.reset();
+    m_gestureHistory.reset();
     m_drawing = false;
+    d->current = before.snapshot;
+    m_boxes = before.boxes;
+    m_activeBox = before.activeBox;
+    m_cells = before.cells;
+    m_selected = before.selected;
     emit m_owner->placementChanged();
-    if (cancel)
-        d->current = before;
-    else if (d->current != before) {
-        auto candidate = d->current;
-        d->current = before;
-        if (!apply(std::move(candidate))) {
-            refresh();
-            return;
+    if (!cancel && candidate != before.snapshot) {
+        if (apply(std::move(candidate))) {
+            m_cells.clear();
+            m_selected = selectedAfter;
+            m_selected.removeIf([&](const QString &id) {
+                return std::none_of(d->current.asset.parts.begin(), d->current.asset.parts.end(),
+                                    [&](const auto &p) { return p.id == id; }) &&
+                       std::none_of(d->current.markers.begin(), d->current.markers.end(),
+                                    [&](const auto &m) { return m.id == id; });
+            });
         }
     }
-    if (!cancel)
-        m_cells.clear();
-    refresh();
+    invalidate();
+    preview();
+    emit changed();
+    emit previewChanged();
 }
 bool StructureEditor::transform(QVector3D &position, QVector3D &rotation, QVector3D &scale) const {
     auto d = draft();
@@ -697,7 +754,7 @@ void StructureEditor::previewTransform(const QVariantMap &delta) {
         return;
     d->current = *m_gesture;
     if (!m_cells.empty() && m_tool == "select")
-        extractCells(d->current, true, true);
+        m_selected = {extractCells(d->current, true, true)};
     QVector3D move;
     for (int k = 0; k < 3; ++k)
         move[k] = float(std::round(delta.value(QStringList{"x", "y", "z"}[k], 0).toDouble()));
@@ -748,23 +805,107 @@ void StructureEditor::previewTransform(const QVariantMap &delta) {
     emit changed();
     emit previewChanged();
 }
+StructureEditor::History StructureEditor::history() const {
+    return {draft() ? draft()->current : Snapshot{}, m_boxes, m_activeBox, m_cells, m_selected};
+}
+void StructureEditor::pushHistory() {
+    auto d = draft();
+    if (!d)
+        return;
+    d->undo.push_back(history());
+    d->redo.clear();
+    size_t bytes = 0;
+    auto size = [](const History &h) {
+        size_t n = h.snapshot.asset.blocks.size() * sizeof(wb::StructureBlock) +
+                   h.cells.size() * sizeof(wb::StructureBlock);
+        for (auto &p : h.snapshot.asset.parts)
+            n += p.blocks.size() * sizeof(wb::StructureBlock) +
+                 p.entities.size() * sizeof(wb::StructureEntity);
+        return n;
+    };
+    for (auto &h : d->undo)
+        bytes += size(h);
+    while (d->undo.size() > 1 && (d->undo.size() > 128 || bytes > 256 * 1024 * 1024)) {
+        bytes -= size(d->undo.front());
+        d->undo.erase(d->undo.begin());
+    }
+}
+void StructureEditor::restoreHistory(const History &h) {
+    auto d = draft();
+    if (!d)
+        return;
+    bool geometry = d->current != h.snapshot;
+    d->current = h.snapshot;
+    m_boxes = h.boxes;
+    m_activeBox = h.activeBox;
+    m_cells = h.cells;
+    m_selected = h.selected;
+    m_selected.removeIf([&](const QString &id) {
+        return std::none_of(d->current.asset.parts.begin(), d->current.asset.parts.end(),
+                            [&](const auto &p) { return p.id == id; }) &&
+               std::none_of(d->current.markers.begin(), d->current.markers.end(),
+                            [&](const auto &m) { return m.id == id; });
+    });
+    if (geometry) {
+        invalidate();
+        preview();
+    } else
+        ++m_revision;
+    emit changed();
+    emit previewChanged();
+}
+void StructureEditor::beginBoxGesture() {
+    if (!gestureActive()) {
+        m_boxGesture = history();
+        emit m_owner->placementChanged();
+    }
+}
+void StructureEditor::endBoxGesture(bool cancel) {
+    if (!m_boxGesture)
+        return;
+    auto before = *m_boxGesture;
+    m_boxGesture.reset();
+    if (cancel)
+        restoreHistory(before);
+    else if (before.boxes != m_boxes) {
+        auto after = history();
+        restoreHistory(before);
+        pushHistory();
+        restoreHistory(after);
+    }
+    emit m_owner->placementChanged();
+}
+bool StructureEditor::resizePart(const QString &id, QVector3D position, QVector3D size) {
+    auto d = draft();
+    if (!d)
+        return false;
+    auto next = m_gesture ? *m_gesture : d->current;
+    auto p =
+        std::find_if(next.asset.parts.begin(), next.asset.parts.end(), [&](auto &p) { return p.id == id; });
+    if (p == next.asset.parts.end())
+        return fail("部件不存在");
+    QString error;
+    if (!wb::resizeModelPart(*p, position, size, error))
+        return fail(error);
+    return apply(std::move(next));
+}
 void StructureEditor::undo() {
     auto d = draft();
-    if (!d || d->undo.empty() || m_gesture)
+    if (!d || d->undo.empty() || gestureActive())
         return;
-    d->redo.push_back(d->current);
-    d->current = d->undo.back();
+    auto before = d->undo.back();
     d->undo.pop_back();
-    refresh();
+    d->redo.push_back(history());
+    restoreHistory(before);
 }
 void StructureEditor::redo() {
     auto d = draft();
-    if (!d || d->redo.empty() || m_gesture)
+    if (!d || d->redo.empty() || gestureActive())
         return;
-    d->undo.push_back(d->current);
-    d->current = d->redo.back();
+    auto after = d->redo.back();
     d->redo.pop_back();
-    refresh();
+    d->undo.push_back(history());
+    restoreHistory(after);
 }
 bool StructureEditor::command(const QString &action, const QVariantMap &data) try {
     auto d = draft();
@@ -787,9 +928,13 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
                 if (!v.isDouble() || !std::isfinite(v.toDouble()) || std::abs(v.toDouble()) > 1e6)
                     return fail("坐标、尺寸和变换必须是有限数字");
         }
+    if (action == "resize")
+        return resizePart(data.value("id", m_selected.value(0)).toString(), vector(data["position"]),
+                          vector(data["size"]));
     QString error;
     QString id = data.value("id", m_selected.value(0)).toString();
-    auto chosen = [&](const QString &v) { return data.contains("id") ? v == id : m_selected.contains(v); };
+    auto editSelection = m_selected;
+    auto chosen = [&](const QString &v) { return data.contains("id") ? v == id : editSelection.contains(v); };
     if (QStringList{"remove", "rename", "visible", "transform", "copy", "array", "mirror", "merge",
                     "material", "openingTransform"}
             .contains(action) &&
@@ -814,7 +959,8 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
         if (!wb::shapePart(shape, vector(data.value("size"), {4, 4, 4}),
                            data.value("state", m_options["state"]).toString(),
                            data.value("hollow", m_options["hollow"]).toBool(),
-                           data.value("thickness", m_options["thickness"]).toInt(), p, error))
+                           data.value("thickness", m_options["thickness"]).toInt(), p, error,
+                           data.value("sides", m_options["sides"]).toInt()))
             return fail(error);
         p.position = integer(vector(data.value("position")));
         p.subtract = data.value("subtract", m_options["subtract"]).toBool();
@@ -823,7 +969,14 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
                                                            {"ellipsoid", "球 / 椭球"},
                                                            {"slope", "斜坡"},
                                                            {"stairs", "楼梯"},
-                                                           {"block", "方块"}}
+                                                           {"block", "方块"},
+                                                           {"cone", "圆锥"},
+                                                           {"pyramid", "棱锥"},
+                                                           {"polygon", "多边形柱"},
+                                                           {"verticalSlope", "竖直斜面"},
+                                                           {"dome", "穹顶"},
+                                                           {"wall", "墙"},
+                                                           {"floor", "平面"}}
                                         .value(shape))
                      .toString();
         a.parts.push_back(p);
@@ -837,7 +990,7 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
     } else if (action == "extract") {
         if (m_cells.empty())
             return fail("请先选择方块");
-        extractCells(next, true, true);
+        editSelection = {extractCells(next, true, true)};
     } else if (action == "push") {
         if (m_cells.empty())
             return fail("请先选择一个面或方块区域");
@@ -848,6 +1001,7 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
         wb::StructurePart p;
         p.id = fresh();
         p.name = distance > 0 ? "面拉伸" : "面压入";
+        p.editOperation = true;
         p.subtract = distance < 0;
         for (auto &b : m_cells)
             for (int n = distance > 0 ? 1 : 0; n < (distance > 0 ? distance + 1 : -distance); ++n) {
@@ -888,7 +1042,7 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
                 m.enabled = data["visible"].toBool();
     } else if (action == "transform") {
         if (!m_cells.empty())
-            extractCells(next, true, true);
+            editSelection = {extractCells(next, true, true)};
         for (auto &p : a.parts)
             if (chosen(p.id)) {
                 if (data.contains("position"))
@@ -900,7 +1054,7 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
             }
     } else if (action == "copy" || action == "array") {
         if (!m_cells.empty())
-            extractCells(next, false, true);
+            editSelection = {extractCells(next, false, true)};
         int count = action == "copy" ? 2 : data.value("count", m_options["count"]).toInt();
         if (count < 2 || count > 128)
             return fail("阵列数量为2至128");
@@ -930,7 +1084,7 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
         }
     } else if (action == "mirror") {
         if (!m_cells.empty())
-            extractCells(next, true, true);
+            editSelection = {extractCells(next, true, true)};
         int axis = data.value("axis", 0).toInt();
         if (axis != 0 && axis != 2)
             return fail("镜像轴为X或Z");
@@ -981,7 +1135,7 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
         return true;
     } else if (action == "material") {
         if (!m_cells.empty())
-            extractCells(next, false, true);
+            editSelection = {extractCells(next, false, true)};
         wb::BlockState material;
         QString state = data.value("state", m_options["state"]).toString();
         if (!wb::parseCreationBlock(state, material, error))
@@ -1067,6 +1221,7 @@ void StructureEditor::drawBegin(QVector3D point) {
     if (!m_gesture)
         return;
     m_drawing = true;
+    m_drawHeight = 1;
     m_drawStart = m_drawCurrent = integer(point - worldOffset());
     drawMove(point);
 }
@@ -1074,6 +1229,11 @@ void StructureEditor::drawMove(QVector3D point) {
     if (!m_drawing)
         return;
     m_drawCurrent = integer(point - worldOffset());
+    emit previewChanged();
+}
+void StructureEditor::setDrawHeight(int height) {
+    m_drawHeight = std::clamp(height, 1, 384);
+    emit changed();
     emit previewChanged();
 }
 void StructureEditor::drawEnd(bool cancel) {
@@ -1188,6 +1348,7 @@ void StructureEditor::discard(const QString &id) {
         m_boxes.clear();
         m_activeBox.clear();
         m_gesture.reset();
+        m_boxGesture.reset();
         m_drawing = false;
         m_id.clear();
         m_selected.clear();
@@ -1201,6 +1362,7 @@ void StructureEditor::discard(const QString &id) {
 void StructureEditor::discardAll() {
     m_boxes.clear();
     m_activeBox.clear();
+    m_boxGesture.reset();
     m_gesture.reset();
     m_drawing = false;
     m_drafts.clear();

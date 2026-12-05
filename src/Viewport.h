@@ -144,6 +144,18 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     bool m_builderPointerInside = false;
     bool m_builderBox=false, m_builderVolumeBox=false, m_builderBoxAppend=false;
     bool m_builderHoverValid=false, m_builderEraseValid=false;
+    bool m_builderFaceValid=false, m_builderHeightStage=false, m_builderHandleDrag=false, m_builderHandleShape=false;
+    QVector3D m_builderFaceNormal;
+    QPointF m_builderHeightAnchor, m_builderHandleStart;
+    QString m_builderHandleId;
+    int m_builderHandleAxis=-1, m_builderHandleCorner=0;
+    QVector3D m_builderHandleLo, m_builderHandleHi, m_builderHandlePreviewLo, m_builderHandlePreviewHi;
+    QVariantList builderHandles() const;
+    bool pressBuilderHandle(QPointF point);
+    void moveBuilderHandle(QPointF point);
+    void finishBuilderHandle(bool cancel=false);
+    void updateBuilderHeight(QPointF point);
+    QString pickBuilderBox(QPointF point) const;
     QVector3D m_builderHoverCell, m_builderEraseCell, m_builderBoxFrom, m_builderBoxTo;
     void updateBuilderHover(QPointF position);
     QVector3D builderBoxPoint(QPointF position) const;

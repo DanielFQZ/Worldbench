@@ -114,6 +114,11 @@ QJsonObject StructurePart::toJson(bool includeBlocks) const {
         e.append(QJsonObject{{"position", vec(v.position)}, {"nbt", QString::fromLatin1(v.nbt.toBase64())}});
     return {{"id", id},
             {"name", name},
+            {"shape", shape},
+            {"shapeSize", vec(shapeSize)},
+            {"shapeHollow", shapeHollow},
+            {"shapeThickness", shapeThickness},
+            {"shapeSides", shapeSides},
             {"position", vec(position)},
             {"rotation", vec(rotation)},
             {"scale", vec(scale)},
@@ -131,6 +136,23 @@ bool StructurePart::fromJson(const QJsonObject &o, StructurePart &out, QString &
         !readVec(o["scale"], p.scale, 16) || !o["blocks"].isArray() ||
         size_t(o["blocks"].toArray().size()) > ModelBlockLimit) {
         error = "建筑部件数据无效或超过预算";
+        return false;
+    }
+    p.shape = o["shape"].toString();
+    if (!p.shape.isEmpty() && !readVec(o["shapeSize"], p.shapeSize, 512)) {
+        error = "形状配方尺寸无效";
+        return false;
+    }
+    p.shapeHollow = o["shapeHollow"].toBool();
+    p.shapeThickness = o["shapeThickness"].toInt(1);
+    p.shapeSides = o["shapeSides"].toInt(6);
+    if (!p.shape.isEmpty() &&
+        (!QStringList{"cuboid", "cylinder", "ellipsoid", "slope", "stairs", "block", "cone", "pyramid",
+                      "polygon", "verticalSlope", "dome", "wall", "floor"}
+              .contains(p.shape) ||
+         p.shapeSize.x() < 1 || p.shapeSize.y() < 1 || p.shapeSize.z() < 1 || p.shapeThickness < 1 ||
+         p.shapeThickness > 128 || p.shapeSides < 3 || p.shapeSides > 32)) {
+        error = "形状配方无效";
         return false;
     }
     p.visible = o["visible"].toBool(true);
@@ -181,6 +203,10 @@ std::pair<QVector3D, QVector3D> partBounds(const StructurePart &p) {
             localLo[k] = std::min(localLo[k], v[k]);
             localHi[k] = std::max(localHi[k], v[k] + 1);
         }
+    }
+    if (!p.shape.isEmpty()) {
+        localLo = {};
+        localHi = p.shapeSize;
     }
     QVector3D lo(1e9, 1e9, 1e9), hi(-1e9, -1e9, -1e9);
     auto m = partMatrix(p);
@@ -410,8 +436,10 @@ bool composeParts(StructureAsset &a, QString &error) try {
     return false;
 }
 bool shapePart(const QString &shape, QVector3D size, const QString &state, bool hollow, int thickness,
-               StructurePart &out, QString &error) {
-    if (!QStringList{"cuboid", "cylinder", "ellipsoid", "slope", "stairs", "block"}.contains(shape)) {
+               StructurePart &out, QString &error, int sides) {
+    if (!QStringList{"cuboid", "cylinder", "ellipsoid", "slope", "stairs", "block", "cone", "pyramid",
+                     "polygon", "verticalSlope", "dome", "wall", "floor"}
+             .contains(shape)) {
         error = "未知建筑形状";
         return false;
     }
@@ -427,15 +455,41 @@ bool shapePart(const QString &shape, QVector3D size, const QString &state, bool 
             error = "形状尺寸须为1至512的整数";
             return false;
         }
-    if (double(size.x()) * size.y() * size.z() > ModelBlockLimit || thickness < 1 || thickness > 128) {
+    if (double(size.x()) * size.y() * size.z() > ModelBlockLimit || thickness < 1 || thickness > 128 ||
+        sides < 3 || sides > 32) {
         error = "形状超出单次200万格预算或壁厚无效";
         return false;
     }
+    if (shape == "floor")
+        size.setY(1);
+    if (shape == "wall")
+        size.setZ(1);
     auto contains = [&](int x, int y, int z) {
         if (x < 0 || y < 0 || z < 0 || x >= size.x() || y >= size.y() || z >= size.z())
             return false;
         double nx = (x + .5) / size.x() * 2 - 1, ny = (y + .5) / size.y() * 2 - 1,
                nz = (z + .5) / size.z() * 2 - 1;
+        double level = (y + .5) / size.y(), radius = 1. - level;
+        double centerX = int(size.x()) % 2 ? 0. : 1. / size.x(),
+               centerZ = int(size.z()) % 2 ? 0. : 1. / size.z();
+        if (shape == "cone")
+            return nx * nx + nz * nz <=
+                   std::max(radius * radius, centerX * centerX + centerZ * centerZ) + 1e-8;
+        if (shape == "pyramid")
+            return std::max(std::abs(nx), std::abs(nz)) <= std::max({radius, centerX, centerZ}) + 1e-8;
+        if (shape == "polygon") {
+            constexpr double pi = 3.14159265358979323846;
+            for (int k = 0; k < sides; ++k) {
+                double angle = (k + .5) * 2 * pi / sides;
+                if (nx * std::cos(angle) + nz * std::sin(angle) > std::cos(pi / sides))
+                    return false;
+            }
+            return true;
+        }
+        if (shape == "verticalSlope")
+            return (x + .5) / size.x() <= (z + 1.) / size.z();
+        if (shape == "dome")
+            return nx * nx + nz * nz + level * level <= 1;
         if (shape == "cylinder")
             return nx * nx + nz * nz <= 1;
         if (shape == "ellipsoid")
@@ -450,6 +504,11 @@ bool shapePart(const QString &shape, QVector3D size, const QString &state, bool 
     StructurePart p;
     p.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     p.name = shape;
+    p.shape = shape;
+    p.shapeSize = size;
+    p.shapeHollow = hollow;
+    p.shapeThickness = thickness;
+    p.shapeSides = sides;
     for (int y = 0; y < int(size.y()); ++y)
         for (int z = 0; z < int(size.z()); ++z)
             for (int x = 0; x < int(size.x()); ++x) {
@@ -462,6 +521,194 @@ bool shapePart(const QString &shape, QVector3D size, const QString &state, bool 
                 p.blocks.push_back({x, y, z, material});
             }
     out = std::move(p);
+    return true;
+}
+
+namespace {
+using EditKey = std::tuple<int, int, int>;
+EditKey editKey(const StructureBlock &b, QVector3D origin) {
+    return {b.x + qRound(origin.x()), b.y + qRound(origin.y()), b.z + qRound(origin.z())};
+}
+bool bakePart(StructurePart &part, QString &error) {
+    StructureAsset single;
+    single.id = "bake";
+    single.name = "bake";
+    single.category = "open";
+    auto p = part;
+    p.visible = true;
+    p.subtract = false;
+    p.editOperation = false;
+    single.parts = {p};
+    if (!composeParts(single, error))
+        return false;
+    part.position = single.modelOrigin;
+    part.rotation = {};
+    part.scale = {1, 1, 1};
+    part.blocks = single.blocks;
+    part.entities = single.entities;
+    return true;
+}
+} // namespace
+bool foldModelEdits(StructureAsset &asset, const QString &preferredPart, QString &error) {
+    if (std::none_of(asset.parts.begin(), asset.parts.end(), [](const auto &p) { return p.editOperation; }))
+        return true;
+    auto desired = asset;
+    if (!composeParts(desired, error))
+        return false;
+    auto result = asset;
+    std::erase_if(result.parts, [](const auto &p) { return p.editOperation; });
+    if (result.parts.empty()) {
+        StructurePart p;
+        p.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        p.name = "原始结构";
+        result.parts.push_back(p);
+    }
+    if (!composeParts(result, error))
+        return false;
+    std::map<EditKey, StructureBlock> before, after;
+    for (auto b : result.blocks)
+        before[editKey(b, result.modelOrigin)] = b;
+    for (auto b : desired.blocks)
+        after[editKey(b, desired.modelOrigin)] = b;
+    std::set<EditKey> removed;
+    std::map<EditKey, StructureBlock> added;
+    for (auto &[k, b] : before) {
+        auto i = after.find(k);
+        if (i == after.end() || i->second.state != b.state || i->second.nbt != b.nbt)
+            removed.insert(k);
+    }
+    for (auto &[k, b] : after) {
+        auto i = before.find(k);
+        if (i == before.end() || i->second.state != b.state || i->second.nbt != b.nbt)
+            added[k] = b;
+    }
+    size_t target = 0;
+    bool found = false;
+    for (size_t i = 0; i < result.parts.size(); ++i)
+        if (result.parts[i].visible && !result.parts[i].subtract) {
+            if (!found || result.parts[i].id == preferredPart) {
+                target = i;
+                found = true;
+            }
+            if (result.parts[i].id == preferredPart)
+                break;
+        }
+    if (!found && !added.empty()) {
+        error = "请先显示一个可编辑部件";
+        return false;
+    }
+    std::map<EditKey, size_t> owners;
+    std::vector<StructurePart> baked = result.parts;
+    for (size_t i = 0; i < baked.size(); ++i) {
+        auto &p = baked[i];
+        if (!p.visible)
+            continue;
+        if (!bakePart(p, error))
+            return false;
+        if (!p.subtract)
+            for (auto &b : p.blocks) {
+                auto k = editKey(b, p.position);
+                if (added.contains(k))
+                    owners[k] = i;
+            }
+    }
+    for (size_t i = 0; i < baked.size(); ++i) {
+        auto &p = baked[i];
+        if (!p.visible)
+            continue;
+        SharedValues<StructureBlock> blocks;
+        bool changed = false;
+        for (auto b : p.blocks) {
+            auto k = editKey(b, p.position);
+            if ((!p.subtract && removed.contains(k)) || (p.subtract && added.contains(k))) {
+                changed = true;
+                continue;
+            }
+            blocks.push_back(b);
+        }
+        if (!p.subtract)
+            for (auto &[k, b] : added)
+                if ((owners.contains(k) ? owners[k] : target) == i) {
+                    auto [x, y, z] = k;
+                    auto cell = b;
+                    cell.x = x - qRound(p.position.x());
+                    cell.y = y - qRound(p.position.y());
+                    cell.z = z - qRound(p.position.z());
+                    blocks.push_back(cell);
+                    changed = true;
+                }
+        if (changed) {
+            p.blocks = std::move(blocks);
+            p.shape.clear();
+            result.parts[i] = p;
+        }
+    }
+    if (!composeParts(result, error))
+        return false;
+    asset = std::move(result);
+    return true;
+}
+bool resizeModelPart(StructurePart &part, QVector3D position, QVector3D size, QString &error) {
+    for (int k = 0; k < 3; ++k)
+        if (!std::isfinite(position[k]) || std::abs(position[k]) > 4096 ||
+            position[k] != std::round(position[k]) || !std::isfinite(size[k]) || size[k] < 1 ||
+            size[k] > 512 || size[k] != std::round(size[k])) {
+            error = "尺寸须为1至512格，位置须为整数";
+            return false;
+        }
+    if (double(size.x()) * size.y() * size.z() > ModelBlockLimit) {
+        error = "调整尺寸超过200万格预算";
+        return false;
+    }
+    auto p = part;
+    if (!p.shape.isEmpty() && p.rotation == QVector3D() && p.scale == QVector3D(1, 1, 1)) {
+        StructurePart generated;
+        auto state = p.blocks.empty() ? QString("minecraft:stone") : p.blocks[0].state;
+        if (!shapePart(p.shape, size, state, p.shapeHollow, p.shapeThickness, generated, error, p.shapeSides))
+            return false;
+        p.blocks = generated.blocks;
+        p.shapeSize = generated.shapeSize;
+    } else {
+        if (!bakePart(p, error))
+            return false;
+        if (!p.entities.empty() ||
+            std::any_of(p.blocks.begin(), p.blocks.end(), [](auto &b) { return !b.nbt.isEmpty(); })) {
+            error = "含实体数据的部件请使用原有整数缩放，避免重采样破坏数据";
+            return false;
+        }
+        auto bounds = partBounds(p);
+        auto oldSize = bounds.second - bounds.first;
+        if (oldSize.x() < 1 || oldSize.y() < 1 || oldSize.z() < 1) {
+            error = "空部件不能调整尺寸";
+            return false;
+        }
+        std::map<EditKey, StructureBlock> source;
+        for (auto b : p.blocks)
+            source[editKey(b, p.position - bounds.first)] = b;
+        SharedValues<StructureBlock> blocks;
+        for (int x = 0; x < int(size.x()); ++x)
+            for (int y = 0; y < int(size.y()); ++y)
+                for (int z = 0; z < int(size.z()); ++z) {
+                    auto key =
+                        EditKey{std::min(int(oldSize.x()) - 1, int((x + .5) * oldSize.x() / size.x())),
+                                std::min(int(oldSize.y()) - 1, int((y + .5) * oldSize.y() / size.y())),
+                                std::min(int(oldSize.z()) - 1, int((z + .5) * oldSize.z() / size.z()))};
+                    auto found = source.find(key);
+                    if (found == source.end())
+                        continue;
+                    auto b = found->second;
+                    b.x = x;
+                    b.y = y;
+                    b.z = z;
+                    blocks.push_back(b);
+                }
+        p.blocks = std::move(blocks);
+        p.shape.clear();
+    }
+    p.position = position;
+    p.rotation = {};
+    p.scale = {1, 1, 1};
+    part = std::move(p);
     return true;
 }
 } // namespace wb

@@ -16,7 +16,22 @@ WorkbenchButton {
   id:icon
   onPaint:{
    var c=getContext("2d");c.reset();c.translate(width/2-12,height/2-12);c.strokeStyle=root.checked?Theme.text:Theme.text;c.fillStyle=c.strokeStyle;c.lineWidth=1.6;c.lineCap="round";c.lineJoin="round";c.beginPath()
-   if(root.glyph==="cursor"){
+   if(root.glyph.indexOf("shape_")===0){
+    var shape=root.glyph.slice(6)
+    if(shape==="cuboid"){c.rect(3,7,13,13);c.rect(8,2,13,13);c.moveTo(3,7);c.lineTo(8,2);c.moveTo(16,20);c.lineTo(21,15)}
+    else if(shape==="cylinder"){c.ellipse(3,3,18,6);c.moveTo(3,6);c.lineTo(3,18);c.bezierCurveTo(3,22,21,22,21,18);c.lineTo(21,6)}
+    else if(shape==="ellipsoid"){c.ellipse(3,2,18,20);c.ellipse(8,2,8,20);c.moveTo(3,12);c.lineTo(21,12)}
+    else if(shape==="cone"){c.moveTo(3,19);c.lineTo(12,2);c.lineTo(21,19);c.ellipse(3,16,18,6)}
+    else if(shape==="pyramid"){c.moveTo(12,2);c.lineTo(2,18);c.lineTo(12,22);c.lineTo(22,18);c.closePath();c.moveTo(12,2);c.lineTo(12,22);c.moveTo(2,18);c.lineTo(22,18)}
+    else if(shape==="polygon"){for(var i=0;i<6;i++){var a=i*Math.PI/3;var x=12+10*Math.cos(a),y=12+10*Math.sin(a);if(i)c.lineTo(x,y);else c.moveTo(x,y)}c.closePath()}
+    else if(shape==="slope"){c.moveTo(2,20);c.lineTo(21,3);c.lineTo(21,20);c.closePath();c.moveTo(6,20);c.lineTo(21,7)}
+    else if(shape==="verticalSlope"){c.moveTo(3,2);c.lineTo(3,22);c.lineTo(21,22);c.closePath();c.moveTo(3,2);c.lineTo(8,2);c.lineTo(22,17);c.lineTo(21,22)}
+    else if(shape==="stairs"){c.moveTo(2,21);c.lineTo(2,16);c.lineTo(8,16);c.lineTo(8,10);c.lineTo(14,10);c.lineTo(14,4);c.lineTo(21,4);c.lineTo(21,21);c.closePath()}
+    else if(shape==="dome"){c.arc(12,18,10,Math.PI,2*Math.PI);c.lineTo(2,18);c.moveTo(12,8);c.bezierCurveTo(6,12,6,18,12,18)}
+    else if(shape==="wall"){c.rect(2,3,20,18);c.moveTo(2,9);c.lineTo(22,9);c.moveTo(2,15);c.lineTo(22,15);c.moveTo(9,3);c.lineTo(9,9);c.moveTo(16,9);c.lineTo(16,15)}
+    else {c.moveTo(2,15);c.lineTo(15,6);c.lineTo(23,11);c.lineTo(10,21);c.closePath();c.moveTo(7,12);c.lineTo(15,17)}
+    c.stroke()
+   }else if(root.glyph==="cursor"){
     c.moveTo(5,2);c.lineTo(20,13);c.lineTo(13,14);c.lineTo(10,22);c.closePath();c.stroke()
    }else if(root.glyph==="cube"||root.glyph==="blockAdd"||root.glyph==="blockRemove"){
     c.moveTo(3,7);c.lineTo(11,3);c.lineTo(19,7);c.lineTo(19,16);c.lineTo(11,20);c.lineTo(3,16);c.closePath();c.moveTo(3,7);c.lineTo(11,11);c.lineTo(19,7);c.moveTo(11,11);c.lineTo(11,20);c.stroke()

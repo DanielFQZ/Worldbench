@@ -1,5 +1,25 @@
 #pragma once
+#include <QAudioDecoder>
 static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engine, QQuickWindow *window) {
+    auto audioJar = qEnvironmentVariable("WORLDBENCH_AUDIO_JAR");
+    if (!audioJar.isEmpty()) {
+        BuildingAudio audio;
+        for (bool remove : {false, true}) {
+            auto source = audio.resolve({audioJar}, "minecraft:stone", remove);
+            check(!source.isEmpty() && QFileInfo::exists(source.toLocalFile()),
+                  "resolve vanilla sound from launcher assets outside JAR");
+            QAudioDecoder decoder;
+            decoder.setSource(source);
+            decoder.start();
+            check(QTest::qWaitFor(
+                      [&] { return decoder.bufferAvailable() || decoder.error() != QAudioDecoder::NoError; },
+                      10000) &&
+                      decoder.bufferAvailable(),
+                  "original OGG decodes with Qt multimedia backend");
+            check(decoder.read().byteCount() > 0, "decoder produces actual PCM audio");
+            decoder.stop();
+        }
+    }
     QTemporaryDir temp;
     check(editor.setLibraryPath(QUrl::fromLocalFile(temp.filePath("Library"))), "isolated building library");
     check(editor.createWorld(32, 1, 4, 0, -64, true), "builder test world");
@@ -137,11 +157,24 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     check(b->drawing() && b->asset()->parts.size() == count, "shape drag previews before committing");
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, last);
     QTest::qWait(50);
+    check(b->drawing() && b->asset()->parts.size() == count, "base drag waits for height confirmation");
+    QTest::mouseMove(window, last + QPoint(0, -70), 40);
+    QTest::qWait(50);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, last + QPoint(0, -70));
     check(b->asset()->parts.size() == count + 1 && b->asset()->blocks.size() > 48,
           "native shape drag creates independent geometry");
     b->undo();
     check(b->asset()->parts.size() == count && b->asset()->blocks.size() == 48,
           "one undo removes complete shape drag");
+    b->setTool("shape");
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, first);
+    QTest::mouseMove(window, last, 40);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, last);
+    QTest::qWait(40);
+    check(b->drawing(), "height phase remains active after mouse ungrab");
+    QTest::keyClick(window, Qt::Key_Escape);
+    check(!b->drawing() && b->asset()->blocks.size() == 48,
+          "Escape cancels both shape phases without geometry");
     // Native single-block editing: wireframes precede mutation, holding either button never paints.
     b->clearSelectionBoxes();
     b->setTool("block");
@@ -157,8 +190,17 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     };
     QTest::mouseMove(window, blockPoint, 40);
     QTest::qWait(80);
-    check(hasOverlay("placement-hover") && hasOverlay("erase-hover") && b->asset()->blocks.size() == 48,
+    check(hasOverlay("placement-hover") && hasOverlay("hit-face") && b->asset()->blocks.size() == 48,
           "both hover wireframes visible before first block edit");
+    auto partCountBeforeBlock = b->asset()->parts.size();
+    for (auto v : viewport->builderOverlay()) {
+        auto overlay = v.toMap();
+        if (overlay["id"] == "hit-face")
+            check(overlay["points"].toList().size() == 4, "hover outlines one face only");
+        if (overlay["id"] == "placement-hover")
+            check(overlay["opacity"].toDouble() < .6 && overlay["lineWidth"].toDouble() == 1,
+                  "placement wireframe is thin and translucent");
+    }
     auto cameraBeforeBlock = viewport->viewProjection();
     QTest::mousePress(window, Qt::RightButton, Qt::NoModifier, blockPoint);
     QTest::mouseMove(window, dragPoint, 50);
@@ -166,6 +208,7 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     QTest::mouseRelease(window, Qt::RightButton, Qt::NoModifier, dragPoint);
     check(b->asset()->blocks.size() == 49 && !b->drawing() && viewport->viewProjection() == cameraBeforeBlock,
           "right drag places exactly one block without moving camera");
+    check(b->asset()->parts.size() == partCountBeforeBlock, "placing blocks does not add outliner rows");
     b->undo();
     check(b->asset()->blocks.size() == 48, "one undo reverses right click");
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, blockPoint);
@@ -173,11 +216,15 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     QTest::qWait(80);
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, dragPoint);
     check(b->asset()->blocks.size() == 47 && !b->drawing(), "left drag erases exactly one block");
+    check(b->asset()->parts.size() == partCountBeforeBlock, "erasing blocks does not add outliner rows");
     b->undo();
     check(b->asset()->blocks.size() == 48, "one undo reverses left click");
 
     // A regular marquee selects entire parts; a volume marquee remains voxel-precise.
     b->setTool("select");
+    QTest::mouseMove(window, blockPoint, 40);
+    QTest::qWait(30);
+    check(hasOverlay("hit-face"), "non-block tools retain hovered face feedback");
     b->clearSelectionBoxes();
     auto marqueeStart = screen(QVector3D(-1, 3, -1) + b->worldOffset());
     auto marqueeEnd = screen(QVector3D(5, 3, 5) + b->worldOffset());
@@ -193,6 +240,8 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
           "ordinary drag selects part identities only");
     b->clearSelectionBoxes();
     b->setTool("box");
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, marqueeStart);
+    check(b->selectionBoxes().empty(), "empty click in box tool does not create accidental selection");
     b->setOption("boxHeight", 3);
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, blockPoint);
     QTest::mouseMove(window, dragPoint, 50);
@@ -202,24 +251,42 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, dragPoint);
     check(b->selectionBoxes().size() == 1 && !b->selectedCells().empty() && b->selected().empty(),
           "volume release selects actual cells instead of whole part");
+    auto firstBox = b->selectionBoxes().front();
+    b->undo();
+    check(b->selectionBoxes().empty() && b->asset()->blocks.size() == 48,
+          "selection creation undoes independently of geometry");
+    b->redo();
+    check(b->selectionBoxes().size() == 1, "redo restores selection-only operation");
     auto boxId = b->selectionBoxes().front().id;
     check(b->selectionBox(
               "update",
               {{"id", boxId}, {"position", QVariantList{0, 0, 0}}, {"size", QVariantList{2, 3, 2}}}) &&
               b->selectedCells().size() == 12,
           "resizing selection controls exact voxel coverage");
-    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, blockPoint);
-    QTest::mouseMove(window, dragPoint, 50);
+    // Start away from the first box's newly available resize handles.
+    auto secondBoxStart = screen(QVector3D(3.5f, 3, 3.5f) + b->worldOffset());
+    auto secondBoxEnd = screen(QVector3D(2.5f, 3, 2.5f) + b->worldOffset());
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, secondBoxStart);
+    QTest::mouseMove(window, secondBoxEnd, 50);
     QTest::qWait(50);
     QTest::keyClick(window, Qt::Key_Escape);
-    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, dragPoint);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, secondBoxEnd);
     check(b->selectionBoxes().size() == 1 && b->selectedCells().size() == 12,
           "escape cancels pending frame without clearing previous boxes");
-    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, blockPoint);
-    QTest::mouseMove(window, dragPoint, 50);
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, secondBoxStart);
+    QTest::mouseMove(window, secondBoxEnd, 50);
     QTest::qWait(50);
-    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, dragPoint);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, secondBoxEnd);
     check(b->selectionBoxes().size() == 2, "successive native drags retain multiple boxes");
+    auto oldBoxEdge = screen(QVector3D(0, 3, 1) + b->worldOffset());
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, oldBoxEdge);
+    check(b->selectionBoxes().size() == 2 && b->state()["activeBox"].toString() == boxId,
+          "clicking an inactive box edge selects it without creating a box");
+    b->undo();
+    check(b->selectionBoxes().size() == 1,
+          "selecting a box does not consume an undo step ahead of box creation");
+    b->redo();
+    check(b->selectionBoxes().size() == 2, "redo restores second independent box");
     viewport->forceActiveFocus();
     QTest::keyClick(window, Qt::Key_D, Qt::ControlModifier);
     check(b->selectionBoxes().empty() && b->selectedCells().empty() && b->asset()->blocks.size() == 48,
@@ -238,11 +305,19 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     check(!b->selectionBox("update", {{"axis", "bad"}, {"field", "size"}, {"value", 0}}) &&
               b->revision() == selectionRevision && b->selectedCells().size() == 18,
           "invalid box edit preserves union");
+    auto selectionBeforeFailure = b->selected();
+    auto geometryBeforeFailure = b->asset()->toJson();
+    check(!b->command("mirror", {{"axis", 1}}) && b->selected() == selectionBeforeFailure &&
+              b->selectedCells().size() == 18 && b->asset()->toJson() == geometryBeforeFailure,
+          "failed voxel edit preserves geometry and selection atomically");
     check(b->command("remove") && b->asset()->blocks.size() == 42 && b->selectionBoxes().empty(),
           "delete consumes voxel union and preserves unselected cells");
     b->undo();
     check(b->asset()->blocks.size() == 60, "one undo restores union deletion");
-    b->undo();
+    check(b->selectionBoxes().size() == 2 && b->selectedCells().size() == 18,
+          "undo geometry restores the selection it consumed");
+    b->discard(id);
+    b->open(id);
     check(b->asset()->blocks.size() == 48, "restore first fixture after selection tests");
     b->discard(id);
     check(b->open(id) && b->asset()->parts.size() == 2, "reload restores editable native parts");
@@ -369,6 +444,71 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     boxWidth->forceActiveFocus();
     QTest::keyClick(window, Qt::Key_D, Qt::ControlModifier);
     check(b->selectionBoxes().empty(), "Ctrl+D also clears boxes while parameter panel has focus");
+    // Native face and corner handles commit one history entry per gesture.
+    b->undo();
+    check(b->selectionBoxes().size() == 2, "undo restores Ctrl+D-cleared boxes without geometry undo");
+    actualViewport->builderView("front");
+    QTest::qWait(80);
+    auto findHandle = [&](bool shape, int axis, int corner) {
+        for (auto item : actualViewport->builderOverlay()) {
+            auto h = item.toMap();
+            if (h["handle"].toBool() && h["shape"].toBool() == shape && h["axis"].toInt() == axis &&
+                h["corner"].toInt() == corner)
+                return h;
+        }
+        return QVariantMap{};
+    };
+    auto handlePoint = [&](const QVariantMap &h) {
+        return actualViewport->mapToScene({h["x"].toDouble(), h["y"].toDouble()}).toPoint();
+    };
+    auto widthHandle = findHandle(false, 0, 1);
+    check(!widthHandle.empty(), "selected volume exposes face center handles");
+    auto originalBox = b->selectionBoxes().back();
+    auto originalGeometry = b->asset()->toJson();
+    auto handleStart = handlePoint(widthHandle), handleEnd = handleStart + QPoint(70, 0);
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, handleStart);
+    QTest::mouseMove(window, handleEnd, 50);
+    QTest::qWait(50);
+    check(b->gestureActive() && b->selectionBoxes().back() == originalBox,
+          "face handle previews before commit");
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, handleEnd);
+    check(b->selectionBoxes().back().size.x() > originalBox.size.x() &&
+              b->asset()->toJson() == originalGeometry,
+          "face handle resizes only selected volume");
+    b->undo();
+    check(b->selectionBoxes().back() == originalBox, "one undo restores whole handle gesture");
+    b->redo();
+    check(b->selectionBoxes().back().size.x() > originalBox.size.x(), "redo restores handle gesture");
+    b->undo();
+    auto cornerHandle = findHandle(false, -1, 7);
+    check(!cornerHandle.empty(), "selected volume exposes corner handles");
+    handleStart = handlePoint(cornerHandle);
+    handleEnd = handleStart + QPoint(45, -30);
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, handleStart);
+    QTest::mouseMove(window, handleEnd, 50);
+    QTest::qWait(50);
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, handleEnd);
+    check(b->selectionBoxes().back() == originalBox, "Escape cancels corner resize without history commit");
+    b->clearSelectionBoxes();
+    b->setTool("shape");
+    b->select(firstPartId);
+    actualViewport->builderView("front");
+    QTest::qWait(80);
+    auto heightHandle = findHandle(true, 1, 2);
+    check(!heightHandle.empty(), "selected shape exposes height handle");
+    auto beforeShapeResize = b->asset()->toJson();
+    auto beforePartCount = b->asset()->parts.size();
+    handleStart = handlePoint(heightHandle);
+    handleEnd = handleStart + QPoint(0, -60);
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, handleStart);
+    QTest::mouseMove(window, handleEnd, 50);
+    QTest::qWait(50);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, handleEnd);
+    check(b->asset()->toJson() != beforeShapeResize && b->asset()->parts.size() == beforePartCount,
+          "shape height handle edits original component");
+    b->undo();
+    check(b->asset()->toJson() == beforeShapeResize, "shape resize undoes in one step");
     auto toolsPanel = findTool(window->contentItem(), "builderToolPanel");
     auto rail = findTool(window->contentItem(), "builderToolRail");
     check(toolsPanel && rail && rail->width() == 46, "building uses terrain-sized icon rail");
@@ -376,6 +516,7 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     window->resize(1100, 680);
     QTest::qWait(100);
     QDir().mkpath(QCoreApplication::applicationDirPath() + "/builder-evidence");
+    b->setTool("select");
     for (auto tool : {"shape", "block", "box", "pivot", "opening", "settings", "select"}) {
         clickTool("builderTool_" + QString(tool));
         check(b->tool() == tool && toolsPanel->isVisible(), "icon selects tool and opens its parameters");

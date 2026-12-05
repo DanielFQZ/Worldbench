@@ -30,7 +30,7 @@ Worldbench 是一个面向大型 Minecraft 世界的开源 3D 地形与资产编
 
 ## 构建
 
-构建环境为 Windows x64、Visual Studio 2022、Qt 6.8.3 MSVC x64、CMake 3.24 或更高版本及 Python 3.11+。构建前需要准备 Qt ShaderTools 和可用的 CMake/Ninja。
+构建环境为 Windows x64、Visual Studio 2022、Qt 6.8.3 MSVC x64、CMake 3.24 或更高版本及 Python 3.11+。构建前需要准备 Qt ShaderTools、Qt Multimedia（含 FFmpeg 后端）和可用的 CMake/Ninja。
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/build.ps1 -Package

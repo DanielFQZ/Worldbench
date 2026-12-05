@@ -10,12 +10,13 @@ Item {
     property var controller: editor
     property string assetId: ""
     property string kind: "closed"
+    readonly property alias buildingViewport: preview
     readonly property var builder: controller.structureEditor
     readonly property var viewState: builder.state
     Shortcut {
         sequence: "Ctrl+D"
         enabled: root.visible
-        onActivated: preview.clearBuilderSelection()
+        onActivated: root.buildingViewport.clearBuilderSelection()
     }
     signal placeRequested
     function activate() {
@@ -38,9 +39,9 @@ Item {
         },
         {
             id: "shape",
-            name: "拉出形状",
+            name: "形状工具",
             icon: "cube",
-            hint: "拖出底面，松开创建独立部件。"
+            hint: "拖出底面后松手，移动鼠标确定高度，再次左键确认；Esc 取消。"
         },
         {
             id: "block",
@@ -87,8 +88,8 @@ Item {
         builder.tool = id;
         panelExpanded = !collapse;
         if (id === "pivot")
-            preview.gizmoMode = 0;
-        preview.forceActiveFocus();
+            root.buildingViewport.gizmoMode = 0;
+        root.buildingViewport.forceActiveFocus();
     }
     component SectionTitle: Label {
         Layout.fillWidth: true
@@ -205,8 +206,8 @@ Item {
                         glyph: "focus"
                         hint: "聚焦建筑 · F"
                         onClicked: {
-                            preview.resetCamera();
-                            preview.forceActiveFocus();
+                            root.buildingViewport.resetCamera();
+                            root.buildingViewport.forceActiveFocus();
                         }
                     }
                 }
@@ -278,52 +279,103 @@ Item {
                                         spacing: 8
                                         visible: root.activeTool === "shape"
                                         SectionTitle {
-                                            text: "形状设置"
+                                            text: "结构类型"
                                             Layout.topMargin: 0
                                         }
-                                        WorkbenchComboBox {
+                                        GridLayout {
+                                            columns: 3
                                             Layout.fillWidth: true
-                                            model: [
-                                                {
-                                                    id: "cuboid",
-                                                    name: "长方体"
-                                                },
-                                                {
-                                                    id: "cylinder",
-                                                    name: "圆柱"
-                                                },
-                                                {
-                                                    id: "ellipsoid",
-                                                    name: "球 / 椭球"
-                                                },
-                                                {
-                                                    id: "slope",
-                                                    name: "斜坡"
-                                                },
-                                                {
-                                                    id: "stairs",
-                                                    name: "楼梯"
+                                            rowSpacing: 8
+                                            columnSpacing: 6
+                                            Repeater {
+                                                model: [
+                                                    {
+                                                        id: "cuboid",
+                                                        name: "长方体"
+                                                    },
+                                                    {
+                                                        id: "cylinder",
+                                                        name: "圆柱"
+                                                    },
+                                                    {
+                                                        id: "ellipsoid",
+                                                        name: "椭球"
+                                                    },
+                                                    {
+                                                        id: "cone",
+                                                        name: "圆锥"
+                                                    },
+                                                    {
+                                                        id: "pyramid",
+                                                        name: "棱锥"
+                                                    },
+                                                    {
+                                                        id: "polygon",
+                                                        name: "多边形"
+                                                    },
+                                                    {
+                                                        id: "slope",
+                                                        name: "斜坡"
+                                                    },
+                                                    {
+                                                        id: "verticalSlope",
+                                                        name: "竖直斜面"
+                                                    },
+                                                    {
+                                                        id: "stairs",
+                                                        name: "楼梯"
+                                                    },
+                                                    {
+                                                        id: "dome",
+                                                        name: "穹顶"
+                                                    },
+                                                    {
+                                                        id: "wall",
+                                                        name: "墙"
+                                                    },
+                                                    {
+                                                        id: "floor",
+                                                        name: "平面"
+                                                    }
+                                                ]
+                                                delegate: ColumnLayout {
+                                                    required property var modelData
+                                                    Layout.fillWidth: true
+                                                    spacing: 2
+                                                    ViewportIconButton {
+                                                        objectName: "builderShape_" + modelData.id
+                                                        Layout.alignment: Qt.AlignHCenter
+                                                        implicitWidth: 44
+                                                        implicitHeight: 36
+                                                        glyph: "shape_" + modelData.id
+                                                        hint: modelData.name
+                                                        checkable: true
+                                                        checked: builder.options.shape === modelData.id
+                                                        onClicked: builder.setOption("shape", modelData.id)
+                                                    }
+                                                    Label {
+                                                        text: modelData.name
+                                                        font.pixelSize: 11
+                                                        Layout.alignment: Qt.AlignHCenter
+                                                        color: Theme.secondary
+                                                    }
                                                 }
-                                            ]
-                                            textRole: "name"
-                                            valueRole: "id"
-                                            currentIndex: Math.max(0, model.findIndex(t => t.id === builder.options.shape))
-                                            onActivated: builder.setOption("shape", currentValue)
+                                            }
                                         }
                                         RowLayout {
+                                            visible: builder.options.shape === "polygon"
                                             Layout.fillWidth: true
                                             Label {
-                                                text: "高度 / 格"
-                                                color: Theme.secondary
+                                                text: "多边形边数"
                                                 Layout.fillWidth: true
+                                                color: Theme.secondary
                                             }
                                             WorkbenchSpinBox {
-                                                objectName: "builderShapeHeight"
-                                                Layout.preferredWidth: 128
-                                                from: 1
-                                                to: 384
-                                                value: builder.options.height
-                                                onValueModified: builder.setOption("height", value)
+                                                from: 3
+                                                to: 32
+                                                value: builder.options.sides
+                                                Layout.preferredWidth: 110
+                                                onValueModified: builder.setOption("sides", value)
                                             }
                                         }
                                         WorkbenchCheckBox {
@@ -407,7 +459,7 @@ Item {
                                         }
                                         Label {
                                             visible: !(root.viewState.selectionBoxes || []).length
-                                            text: "在视口拖动以添加选框"
+                                            text: "拖动新建；单击已有线框选中。选中后可拖动面或顶点控制柄。"
                                             color: Theme.muted
                                             Layout.fillWidth: true
                                             wrapMode: Text.WordWrap
@@ -431,6 +483,8 @@ Item {
                                                         color: Theme.secondary
                                                     }
                                                     WorkbenchSpinBox {
+                                                        onScrubStarted: builder.beginBoxGesture()
+                                                        onScrubFinished: cancelled => builder.endBoxGesture(cancelled)
                                                         objectName: "builderBoxPosition" + index
                                                         Layout.preferredWidth: 140
                                                         from: -4096
@@ -460,6 +514,8 @@ Item {
                                                         color: Theme.secondary
                                                     }
                                                     WorkbenchSpinBox {
+                                                        onScrubStarted: builder.beginBoxGesture()
+                                                        onScrubFinished: cancelled => builder.endBoxGesture(cancelled)
                                                         objectName: "builderBoxSize" + index
                                                         Layout.preferredWidth: 140
                                                         from: 1
@@ -492,7 +548,7 @@ Item {
                                             checked: builder.tool === "face"
                                             onClicked: {
                                                 builder.tool = "face";
-                                                preview.forceActiveFocus();
+                                                root.buildingViewport.forceActiveFocus();
                                             }
                                         }
                                         Label {
@@ -601,6 +657,12 @@ Item {
                                             onClicked: builder.command("merge")
                                         }
                                     }
+                                    WorkbenchCheckBox {
+                                        visible: root.activeTool === "block"
+                                        text: "放置 / 敲除音效"
+                                        checked: builder.options.sound
+                                        onToggled: builder.setOption("sound", checked)
+                                    }
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         spacing: 8
@@ -671,7 +733,7 @@ Item {
                                             text: "＋ 添加开口"
                                             onClicked: {
                                                 builder.command("opening");
-                                                preview.forceActiveFocus();
+                                                root.buildingViewport.forceActiveFocus();
                                             }
                                         }
                                         SectionTitle {
@@ -700,7 +762,7 @@ Item {
                                                     checked: modelData.selected
                                                     onClicked: {
                                                         builder.select(modelData.id);
-                                                        preview.forceActiveFocus();
+                                                        root.buildingViewport.forceActiveFocus();
                                                     }
                                                 }
                                                 WorkbenchButton {
@@ -741,7 +803,7 @@ Item {
                                             checked: builder.tool === "inside"
                                             onClicked: {
                                                 builder.tool = "inside";
-                                                preview.forceActiveFocus();
+                                                root.buildingViewport.forceActiveFocus();
                                             }
                                         }
                                         SectionTitle {
@@ -769,7 +831,7 @@ Item {
                                         ToolAction {
                                             text: root.viewState.analysis?.focus ? "定位问题位置" : "查看所选开口"
                                             enabled: root.viewState.analysis?.status === "fail"
-                                            onClicked: preview.builderView("problem")
+                                            onClicked: root.buildingViewport.builderView("problem")
                                         }
                                     }
                                     ColumnLayout {
@@ -862,12 +924,12 @@ Item {
                                 glyph: modelData.glyph
                                 hint: modelData.hint
                                 checkable: true
-                                checked: preview.gizmoMode === index
+                                checked: root.buildingViewport.gizmoMode === index
                                 onClicked: {
                                     if (builder.tool !== "pivot" && builder.tool !== "opening")
                                         builder.tool = "select";
-                                    preview.gizmoMode = index;
-                                    preview.forceActiveFocus();
+                                    root.buildingViewport.gizmoMode = index;
+                                    root.buildingViewport.forceActiveFocus();
                                 }
                             }
                         }
@@ -906,15 +968,15 @@ Item {
                             delegate: WorkbenchButton {
                                 required property var modelData
                                 text: modelData.name
-                                onClicked: preview.builderView(modelData.id)
+                                onClicked: root.buildingViewport.builderView(modelData.id)
                             }
                         }
                         ViewportIconButton {
                             glyph: "grid"
                             hint: "方块网格"
                             checkable: true
-                            checked: preview.blockGrid
-                            onClicked: preview.blockGrid = !preview.blockGrid
+                            checked: root.buildingViewport.blockGrid
+                            onClicked: root.buildingViewport.blockGrid = !root.buildingViewport.blockGrid
                         }
                         ViewportIconButton {
                             objectName: "assetLighting"
@@ -942,7 +1004,7 @@ Item {
                         Canvas {
                             id: overlay
                             anchors.fill: parent
-                            property var boxes: preview.builderOverlay
+                            property var boxes: root.buildingViewport.builderOverlay
                             onBoxesChanged: requestPaint()
                             onPaint: {
                                 let c = getContext("2d");
@@ -954,7 +1016,38 @@ Item {
                                         c.strokeRect(...b.rectangle);
                                         continue;
                                     }
+                                    if (b.handle) {
+                                        c.globalAlpha = .9;
+                                        c.lineWidth = 1;
+                                        c.strokeStyle = "#e9d69b";
+                                        c.fillStyle = "#273744";
+                                        c.beginPath();
+                                        if (b.axis >= 0)
+                                            c.rect(b.x - 4, b.y - 4, 8, 8);
+                                        else
+                                            c.arc(b.x, b.y, 3.5, 0, Math.PI * 2);
+                                        c.fill();
+                                        c.stroke();
+                                        c.globalAlpha = 1;
+                                        continue;
+                                    }
                                     let p = b.points;
+                                    if (b.face) {
+                                        c.globalAlpha = .8;
+                                        c.lineWidth = 1.2;
+                                        c.strokeStyle = b.color;
+                                        c.beginPath();
+                                        p.forEach((v, i) => {
+                                            if (i)
+                                                c.lineTo(v.x, v.y);
+                                            else
+                                                c.moveTo(v.x, v.y);
+                                        });
+                                        c.closePath();
+                                        c.stroke();
+                                        c.globalAlpha = 1;
+                                        continue;
+                                    }
                                     if (b.mask) {
                                         c.beginPath();
                                         p.forEach((v, i) => {
@@ -975,7 +1068,7 @@ Item {
                                     }
                                     c.strokeStyle = b.color;
                                     c.fillStyle = b.color;
-                                    c.lineWidth = 1.5;
+                                    c.lineWidth = b.lineWidth || 1.5;
                                     for (let face of faces) {
                                         c.beginPath();
                                         face.forEach((v, i) => {
@@ -990,8 +1083,18 @@ Item {
                                             c.fill();
                                             c.globalAlpha = 1;
                                         }
-                                        c.stroke();
                                     }
+                                    c.globalAlpha = b.opacity === undefined ? 1 : b.opacity;
+                                    c.beginPath();
+                                    for (let i = 0; i < 8; i++)
+                                        for (let axis = 0; axis < 3; axis++)
+                                            if (!(i & (1 << axis))) {
+                                                let j = i | (1 << axis);
+                                                c.moveTo(p[i].x, p[i].y);
+                                                c.lineTo(p[j].x, p[j].y);
+                                            }
+                                    c.stroke();
+                                    c.globalAlpha = 1;
                                 }
                             }
                         }
@@ -1070,7 +1173,7 @@ Item {
                             onClicked: {
                                 builder.tool = "select";
                                 builder.selectFromUi(modelData.id);
-                                preview.forceActiveFocus();
+                                root.buildingViewport.forceActiveFocus();
                             }
                             ViewportIconButton {
                                 objectName: "partVisible_" + partRow.modelData.id
@@ -1128,7 +1231,7 @@ Item {
                             wrapMode: Text.WordWrap
                             color: Theme.muted
                             font.pixelSize: 11
-                            text: "下方部件覆盖上方部件；减去部件只影响其上方内容。"
+                            text: "形状是独立部件；方块编辑与选区修改记录为撤销步骤。选中部件可拖动尺寸控制柄。"
                         }
                     }
                 }

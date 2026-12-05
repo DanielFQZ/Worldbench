@@ -1,4 +1,5 @@
 #pragma once
+#include "BuildingAudio.h"
 #include "core/StructureModel.h"
 #include <QFutureWatcher>
 #include <QObject>
@@ -37,7 +38,7 @@ class StructureEditor : public QObject {
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
     Q_INVOKABLE void selectFromUi(const QString &id);
-    bool gestureActive() const { return bool(m_gesture); }
+    bool gestureActive() const { return bool(m_gesture) || bool(m_boxGesture); }
     uint64_t revision() const { return m_revision; }
     Q_INVOKABLE void select(const QString &id, bool toggle = false);
     void beginGesture();
@@ -53,10 +54,14 @@ class StructureEditor : public QObject {
     struct SelectionBox {
         QString id;
         QVector3D position, size;
+        bool operator==(const SelectionBox &) const = default;
     };
     const std::vector<SelectionBox> &selectionBoxes() const { return m_boxes; }
     Q_INVOKABLE bool selectionBox(const QString &action, const QVariantMap &data = {});
     Q_INVOKABLE void clearSelectionBoxes();
+    Q_INVOKABLE void beginBoxGesture();
+    Q_INVOKABLE void endBoxGesture(bool cancel = false);
+    bool resizePart(const QString &id, QVector3D position, QVector3D size);
     bool editBlock(QVector3D point, bool remove);
     void selectParts(const QStringList &ids, bool append);
     const std::vector<wb::StructureBlock> &selectedCells() const { return m_cells; }
@@ -68,7 +73,8 @@ class StructureEditor : public QObject {
     bool drawing() const { return m_drawing; }
     QVector3D drawStart() const { return m_drawStart; }
     QVector3D drawCurrent() const { return m_drawCurrent; }
-    float drawHeight() const { return m_options.value("height", 4).toFloat(); }
+    float drawHeight() const { return m_drawHeight; }
+    void setDrawHeight(int height);
     Q_INVOKABLE void checkClosure();
   signals:
     void assetOpened(const QString &id);
@@ -81,13 +87,21 @@ class StructureEditor : public QObject {
         std::vector<wb::CaveMarker> markers;
         bool operator==(const Snapshot &) const = default;
     };
+    struct History {
+        Snapshot snapshot;
+        std::vector<SelectionBox> boxes;
+        QString activeBox;
+        std::vector<wb::StructureBlock> cells;
+        QStringList selected;
+    };
     struct Draft {
         Snapshot current, saved;
-        std::vector<Snapshot> undo, redo;
+        std::vector<History> undo, redo;
         QVector3D center;
         QString path;
     };
     Editor *m_owner;
+    BuildingAudio m_audio;
     QMap<QString, Draft> m_drafts;
     QString m_id, m_tool = "select";
     QStringList m_selected;
@@ -95,15 +109,15 @@ class StructureEditor : public QObject {
     std::vector<SelectionBox> m_boxes;
     QString m_activeBox;
     QVector3D m_normal{0, 1, 0};
-    QVariantMap m_options{{"shape", "cuboid"}, {"height", 4},
-                          {"boxHeight", 4},    {"width", 4},
-                          {"depth", 4},        {"state", "minecraft:stone"},
-                          {"hollow", false},   {"thickness", 1},
-                          {"subtract", false}, {"selectionMode", "part"},
-                          {"through", false},  {"pushDistance", 1},
-                          {"clipHeight", 384}, {"count", 3},
-                          {"spacing", 5},      {"rotationStep", 15}};
+    QVariantMap m_options{
+        {"shape", "cuboid"}, {"height", 4},       {"sides", 6},        {"sound", true},
+        {"boxHeight", 4},    {"width", 4},        {"depth", 4},        {"state", "minecraft:stone"},
+        {"hollow", false},   {"thickness", 1},    {"subtract", false}, {"selectionMode", "part"},
+        {"through", false},  {"pushDistance", 1}, {"clipHeight", 384}, {"count", 3},
+        {"spacing", 5},      {"rotationStep", 15}};
     std::optional<Snapshot> m_gesture;
+    std::optional<History> m_boxGesture, m_gestureHistory;
+    int m_drawHeight = 1;
     bool m_drawing = false;
     QVector3D m_drawStart, m_drawCurrent;
     QString m_selectionPart;
@@ -112,12 +126,15 @@ class StructureEditor : public QObject {
     QFutureWatcher<wb::CaveAnalysis> m_check;
     QTimer m_checkTimer;
     QVariantMap m_analysis{{"status", "pending"}};
-    bool apply(Snapshot candidate, bool rebuild = true);
+    History history() const;
+    void pushHistory();
+    void restoreHistory(const History &entry);
+    bool apply(Snapshot candidate, bool rebuild = true, const QString &preferredPart = {});
     void refresh(bool geometry = true);
     void preview();
     void invalidate();
     Draft *draft();
     const Draft *draft() const;
     bool fail(const QString &error);
-    void extractCells(Snapshot &snapshot, bool remove, bool copy);
+    QString extractCells(Snapshot &snapshot, bool remove, bool copy);
 };

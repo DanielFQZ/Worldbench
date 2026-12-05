@@ -1,5 +1,5 @@
-Worldbench 0.19.0 - third-party component notices
-Private development testing build. Final public project licensing is recorded in DEVELOPMENT.md.
+Worldbench - third-party component notices
+Worldbench is licensed under GPL-3.0; see LICENSE.
 
 pypinyin 0.55.0: Copyright (c) 2016 mozillazg, hotoo.
 MIT license, reproduced in pypinyin-MIT.txt.
@@ -1587,3 +1587,19 @@ Source: https://github.com/zeux/meshoptimizer/tree/6daea4695c48338363b08022d2fb1
 Copyright (c) 2016-2025 Arseny Kapoulkine. MIT license; see meshoptimizer-MIT.txt.
 Used for derived structure LOD triangle simplification and vertex compaction.
 Terrain height sampling and exported Minecraft blocks are not simplified by it.
+
+Qt Multimedia 6.8.3: Copyright The Qt Company Ltd. and contributors.
+Dynamically linked, LGPL-3.0; license included in LGPL-3.0-only.txt.
+Source: https://download.qt.io/archive/qt/6.8/6.8.3/submodules/qtmultimedia-everywhere-src-6.8.3.tar.xz
+
+FFmpeg 7.1: Copyright the FFmpeg developers.
+Dynamically linked by Qt Multimedia, LGPL-2.1-or-later.
+License: FFmpeg-LGPL-2.1.txt
+Corresponding source: https://ffmpeg.org/releases/ffmpeg-7.1.tar.xz
+Upstream: https://github.com/FFmpeg/FFmpeg/tree/n7.1
+Qt-distributed binary build configuration (avutil_configuration):
+--prefix=installed --disable-programs --disable-doc --disable-debug --enable-network
+--disable-lzma --enable-pic --disable-vulkan --disable-v4l2-m2m
+--disable-decoder=truemotion1 --toolchain=msvc --enable-shared --disable-static
+These libraries remain replaceable shared DLLs. Worldbench does not bundle Minecraft audio;
+block sounds are read from the user's existing local game/resource-pack files.
