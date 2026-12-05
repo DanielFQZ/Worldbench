@@ -211,10 +211,18 @@ int main(int argc, char **argv) {
         auto legacy = root;
         legacy["format"] = 7;
         legacy.remove("environment");
-        writeRoot(legacy, output + "/legacy-v7.wbench");
         wb::World migration;
+        writeRoot(legacy, output + "/mislabeled-v7.wbench");
+        check(!wb::loadProject(output + "/mislabeled-v7.wbench", migration, error),
+              "new algorithm cannot be disguised as an old project version");
+        auto legacyTerrain = legacy["terrain"].toObject();
+        legacyTerrain.remove("generator");
+        legacy["terrain"] = legacyTerrain;
+        legacy.remove("terrainEditLayers");
+        legacy.remove("activeTerrainTarget");
+        writeRoot(legacy, output + "/legacy-v7.wbench");
         check(wb::loadProject(output + "/legacy-v7.wbench", migration, error) &&
-                  !migration.environment.enabled,
+                  !migration.environment.enabled && migration.heights.generator == 0,
               "v7 migrates to neutral editing illumination");
         auto invalid = root;
         invalid["environment"] = QJsonObject{{"enabled", true}};
