@@ -671,7 +671,8 @@ void Viewport::mouseReleaseEvent(QMouseEvent *e) {
     if(m_builderHandleDrag&&e->button()==Qt::LeftButton){moveBuilderHandle(e->position());finishBuilderHandle();e->accept();return;}
     if(m_builderBox&&e->button()==Qt::LeftButton){m_builderBoxEnd=e->position();if(m_builderVolumeBox)m_builderBoxTo=builderBoxPoint(e->position());finishBuilderBox();e->accept();return;}
     if(m_builder && m_builder->drawing() && e->button()==Qt::LeftButton){
-        m_builder->drawMove(builderPoint(e->position(),true,true));
+        m_builder->constrainDraw(e->modifiers().testFlag(Qt::ShiftModifier));
+        auto point=builderPoint(e->position(),true,true);if(std::isfinite(point.x()))m_builder->drawMove(point);
         if(!m_builderHeightStage){m_builderHeightStage=true;m_builderHeightAnchor=e->position();}
         m_buttons=e->buttons();e->accept();return;
     }
@@ -706,7 +707,8 @@ void Viewport::mouseMoveEvent(QMouseEvent *e) {
     if(m_builder&&m_builder->tool()=="block"&&!m_altNav&&!m_buttons.testFlag(Qt::MiddleButton)){updateBuilderHover(e->position());e->accept();return;}
     if(m_builderBox){m_builderBoxEnd=e->position();if(m_builderVolumeBox)m_builderBoxTo=builderBoxPoint(e->position());emit cameraChanged();e->accept();return;}
     if(m_builder && m_builder->drawing()){
-        m_builder->drawMove(builderPoint(e->position(),true,true));e->accept();return;
+        m_builder->constrainDraw(e->modifiers().testFlag(Qt::ShiftModifier));
+        auto point=builderPoint(e->position(),true,true);if(std::isfinite(point.x()))m_builder->drawMove(point);e->accept();return;
     }
     if (m_gizmoDragging) {
         moveGizmo(e->position());

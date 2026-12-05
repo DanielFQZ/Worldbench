@@ -16,7 +16,12 @@ WorkbenchButton {
   id:icon
   onPaint:{
    var c=getContext("2d");c.reset();c.translate(width/2-12,height/2-12);c.strokeStyle=root.checked?Theme.text:Theme.text;c.fillStyle=c.strokeStyle;c.lineWidth=1.6;c.lineCap="round";c.lineJoin="round";c.beginPath()
-   if(root.glyph.indexOf("shape_")===0){
+   if(root.glyph.indexOf("mode_")===0){
+    if(root.glyph==="mode_hollow"){c.rect(2,2,20,20);c.rect(7,7,10,10)}
+    else if(root.glyph==="mode_frame"){c.rect(2,7,14,14);c.rect(8,2,14,14);c.moveTo(2,7);c.lineTo(8,2);c.moveTo(16,21);c.lineTo(22,16);c.moveTo(2,21);c.lineTo(8,16);c.moveTo(16,7);c.lineTo(22,2)}
+    else {c.rect(2,3,13,14);c.rect(9,9,13,13);c.moveTo(12,16);c.lineTo(20,16);if(root.glyph==="mode_replace"){c.moveTo(17,13);c.lineTo(20,16);c.lineTo(17,19)}}
+    c.stroke()
+   }else if(root.glyph.indexOf("shape_")===0){
     var shape=root.glyph.slice(6)
     if(shape==="cuboid"){c.rect(3,7,13,13);c.rect(8,2,13,13);c.moveTo(3,7);c.lineTo(8,2);c.moveTo(16,20);c.lineTo(21,15)}
     else if(shape==="cylinder"){c.ellipse(3,3,18,6);c.moveTo(3,6);c.lineTo(3,18);c.bezierCurveTo(3,22,21,22,21,18);c.lineTo(21,6)}

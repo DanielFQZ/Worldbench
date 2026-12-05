@@ -14,6 +14,13 @@ bool shapePart(const QString &shape, QVector3D size, const QString &state, bool 
 std::pair<QVector3D, QVector3D> partBounds(const StructurePart &part);
 bool foldModelEdits(StructureAsset &asset, const QString &preferredPart, QString &error);
 bool resizeModelPart(StructurePart &part, QVector3D position, QVector3D size, QString &error);
+struct ShapeSurface {
+    std::vector<QVector3D> vertices;
+    std::vector<std::vector<int>> faces;
+};
+ShapeSurface shapeSurface(const StructurePart &part);
+std::vector<std::pair<int, int>> shapeEdges(const ShapeSurface &surface);
+bool regenerateShape(StructurePart &part, QString &error);
 bool validModel(const StructureAsset &asset, QString &error);
 QMatrix4x4 openingMatrix(const CaveMarker &marker);
 std::vector<QVector3D> openingCells(const StructureAsset &asset, const CaveMarker &marker);

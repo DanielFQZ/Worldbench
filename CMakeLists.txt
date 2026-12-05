@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(Worldbench VERSION 1.1.0 LANGUAGES CXX)
-set(WORLDBENCH_APP_VERSION "1.1.0-pre.4" CACHE STRING "Displayed application version")
+set(WORLDBENCH_APP_VERSION "1.1.0-pre.5" CACHE STRING "Displayed application version")
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -44,7 +44,7 @@ add_library(worldbench_core STATIC
   src/core/TerrainLayers.cpp
   src/core/FullMapRender.cpp
   src/core/ProjectChunks.cpp src/core/ProjectCompression.cpp src/core/HeightDeltas.cpp src/core/RegionEdit.cpp
-  src/core/Environment.cpp src/core/RenderSupport.cpp src/core/World.cpp src/core/WorldCreation.cpp src/core/StructureModel.cpp src/core/Pcg.cpp src/core/StructureImport.cpp src/core/CreationGenerate.cpp src/core/NbtPayload.cpp src/core/SkyImage.cpp src/core/SurfaceTheme.cpp src/core/HeightField.cpp src/core/Heightmap.cpp src/core/HeightmapRay.cpp src/core/TerrainProject.cpp src/core/Search.cpp src/core/Assets.cpp src/core/Project.cpp src/core/Mesh.cpp src/core/MinecraftExport.cpp)
+  src/core/Environment.cpp src/core/RenderSupport.cpp src/core/World.cpp src/core/WorldCreation.cpp src/core/StructureModel.cpp src/core/ShapeGeometry.cpp src/core/Pcg.cpp src/core/StructureImport.cpp src/core/CreationGenerate.cpp src/core/NbtPayload.cpp src/core/SkyImage.cpp src/core/SurfaceTheme.cpp src/core/HeightField.cpp src/core/Heightmap.cpp src/core/HeightmapRay.cpp src/core/TerrainProject.cpp src/core/Search.cpp src/core/Assets.cpp src/core/Project.cpp src/core/Mesh.cpp src/core/MinecraftExport.cpp)
 target_include_directories(worldbench_core PUBLIC src)
 target_link_libraries(worldbench_core PUBLIC Qt6::Core Qt6::Gui PRIVATE Qt6::CorePrivate meshoptimizer)
 qt_add_resources(worldbench_core block_names PREFIX /translations BASE src/core/resources FILES src/core/resources/zh_cn_blocks_1.20.1.json src/core/resources/pinyin_search.json src/core/resources/legacy_blockstates.json src/core/resources/block_properties_1.20.1.json)

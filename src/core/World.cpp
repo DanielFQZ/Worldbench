@@ -290,7 +290,7 @@ static bool boxIntersect(QVector3D o, QVector3D d, QVector3D lo, QVector3D hi, f
     normal = n;
     return true;
 }
-Hit World::raycast(QVector3D o, QVector3D d, float maxDistance, bool terrainOnly) const {
+Hit World::raycast(QVector3D o, QVector3D d, float maxDistance, bool terrainOnly, bool generatedOnly) const {
     if (d.lengthSquared() < 1e-12f || !std::isfinite(d.lengthSquared()) ||
         !std::isfinite(o.lengthSquared()) || !std::isfinite(maxDistance) || maxDistance < 0)
         return {};
@@ -326,9 +326,10 @@ Hit World::raycast(QVector3D o, QVector3D d, float maxDistance, bool terrainOnly
         if (c[0] != lastX || c[2] != lastZ) {
             lastX = c[0];
             lastZ = c[2];
-            columnHeight = terrainOnly ? int(heights[column(c[0], c[2])]) : height(c[0], c[2]);
+            columnHeight = generatedOnly ? MinY : terrainOnly ? int(heights[column(c[0], c[2])]) : height(c[0], c[2]);
         }
-        const Block b = terrainOnly ? terrainBlock(c[0], c[1], c[2], columnHeight)
+        const auto *generatedCell = generatedOnly && generated ? generated->cells.get(key(c[0],c[1],c[2])) : nullptr;
+        const Block b = generatedOnly ? (generatedCell ? *generatedCell : Air) : terrainOnly ? terrainBlock(c[0], c[1], c[2], columnHeight)
                                     : blockAtHeight(c[0], c[1], c[2], columnHeight);
         float closest = modelMaxDistance + 1;
         QVector3D normal;

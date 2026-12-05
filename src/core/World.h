@@ -195,7 +195,7 @@ class World {
     Block blockAtHeight(int x, int y, int z, int h, const GeneratedCreation *layer) const;
     void setBlock(int x, int y, int z, Block value);
     Hit raycast(QVector3D origin, QVector3D direction, float maxDistance = 1500,
-                bool terrainOnly = false) const;
+                bool terrainOnly = false, bool generatedOnly = false) const;
     void apply(const Command &command, bool forward);
 };
 

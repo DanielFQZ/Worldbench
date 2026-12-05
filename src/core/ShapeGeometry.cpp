@@ -1,0 +1,281 @@
+#include "StructureModel.h"
+#include <algorithm>
+#include <cmath>
+#include <set>
+
+namespace wb {
+ShapeSurface shapeSurface(const StructurePart &p) {
+    ShapeSurface m;
+    const auto s = p.shapeSize;
+    const float pi = 3.14159265358979323846f;
+    auto ring = [&](int n, float y, float r, float phase = 0.f) {
+        const int start = int(m.vertices.size());
+        for (int i = 0; i < n; ++i) {
+            float a = phase + 2 * pi * i / n;
+            m.vertices.push_back(
+                {s.x() * (.5f + r * std::cos(a) * .5f), y, s.z() * (.5f + r * std::sin(a) * .5f)});
+        }
+        return start;
+    };
+    auto cap = [&](int start, int n) {
+        std::vector<int> f;
+        for (int i = 0; i < n; ++i)
+            f.push_back(start + i);
+        m.faces.push_back(f);
+    };
+    auto bridge = [&](int a, int b, int n) {
+        for (int i = 0; i < n; ++i)
+            m.faces.push_back({a + i, a + (i + 1) % n, b + (i + 1) % n, b + i});
+    };
+    if (p.shape == "cone" || p.shape == "pyramid" || p.shape == "polygon" || p.shape == "cylinder") {
+        int n = p.shape == "cone" || p.shape == "cylinder" ? 32 : std::clamp(p.shapeSides, 3, 32);
+        const bool square = p.shape == "pyramid" && n == 4;
+        const float radius = square ? std::sqrt(2.f) : 1.f;
+        int bottom = ring(n, 0, radius, square ? pi / 4 : 0);
+        cap(bottom, n);
+        if (p.shape == "cone" || p.shape == "pyramid") {
+            int top = int(m.vertices.size());
+            m.vertices.push_back({s.x() / 2, s.y(), s.z() / 2});
+            for (int i = 0; i < n; ++i)
+                m.faces.push_back({i, (i + 1) % n, top});
+        } else {
+            int top = ring(n, s.y(), 1);
+            cap(top, n);
+            bridge(bottom, top, n);
+        }
+    } else if (p.shape == "ellipsoid" || p.shape == "dome") {
+        constexpr int n = 20, layers = 8;
+        bool dome = p.shape == "dome";
+        // Pole caps avoid degenerate duplicated vertices.
+        m.vertices.push_back({s.x() / 2, dome ? s.y() : 0, s.z() / 2});
+        for (int j = 1; j < layers; ++j) {
+            float angle = (dome ? pi / 2 : pi) * j / layers;
+            float y = dome ? s.y() * std::cos(angle) : s.y() * (1 - std::cos(angle)) / 2;
+            int start = ring(n, y, std::sin(angle));
+            if (j == 1)
+                for (int i = 0; i < n; ++i)
+                    m.faces.push_back({0, start + i, start + (i + 1) % n});
+            else
+                bridge(start - n, start, n);
+        }
+        if (dome) {
+            int last = ring(n, 0, 1);
+            bridge(last - n, last, n);
+            cap(last, n);
+        } else {
+            int top = int(m.vertices.size());
+            m.vertices.push_back({s.x() / 2, s.y(), s.z() / 2});
+            for (int i = 0; i < n; ++i)
+                m.faces.push_back({top, top - n + i, top - n + (i + 1) % n});
+        }
+    } else {
+        // Extrude a cross-section; stairs have explicit treads while slope has one inclined face.
+        std::vector<QVector3D> section;
+        if (p.shape == "slope")
+            section = {{0, 0, 0}, {0, 0, s.z()}, {0, s.y(), s.z()}};
+        else if (p.shape == "stairs") {
+            section = {{0, 0, 0}, {0, 0, s.z()}, {0, s.y(), s.z()}};
+            int steps = std::max(1, int(std::ceil(s.z() / std::max(1, p.shapeStepDepth))));
+            for (int i = steps - 1; i >= 0; --i) {
+                float z = std::min(s.z(), float(i * p.shapeStepDepth));
+                section.push_back({0, s.y() * (i + 1) / steps, z});
+                if (i)
+                    section.push_back({0, s.y() * i / steps, z});
+            }
+        } else if (p.shape == "verticalSlope") {
+            m.vertices = {{0, 0, 0},     {s.x(), 0, s.z()},     {0, 0, s.z()},
+                          {0, s.y(), 0}, {s.x(), s.y(), s.z()}, {0, s.y(), s.z()}};
+            m.faces = {{0, 1, 2}, {3, 4, 5}, {0, 1, 4, 3}, {1, 2, 5, 4}, {2, 0, 3, 5}};
+        } else
+            section = {{0, 0, 0}, {0, 0, s.z()}, {0, s.y(), s.z()}, {0, s.y(), 0}};
+        if (!section.empty()) {
+            int n = int(section.size());
+            m.vertices = section;
+            for (auto v : section) {
+                v.setX(s.x());
+                m.vertices.push_back(v);
+            }
+            cap(0, n);
+            cap(n, n);
+            bridge(0, n, n);
+        }
+    }
+    for (auto &v : m.vertices)
+        for (int k = 0; k < 3; ++k)
+            if (std::abs(v[k] - std::round(v[k])) < .00001f)
+                v[k] = std::round(v[k]);
+    if (p.shapeVertices.size() == m.vertices.size())
+        m.vertices = p.shapeVertices;
+    return m;
+}
+std::vector<std::pair<int, int>> shapeEdges(const ShapeSurface &m) {
+    std::set<std::pair<int, int>> unique;
+    for (const auto &f : m.faces)
+        for (size_t i = 0; i < f.size(); ++i) {
+            int a = f[i], b = f[(i + 1) % f.size()];
+            if (a > b)
+                std::swap(a, b);
+            unique.insert({a, b});
+        }
+    return {unique.begin(), unique.end()};
+}
+bool regenerateShape(StructurePart &part, QString &error) {
+    if (part.shapeStepDepth < 1 || part.shapeStepDepth > 128 || part.shapeVertices.size() > 4096 ||
+        (part.shapeHollow && part.shapeFrame)) {
+        error = "形状模式或台阶参数无效";
+        return false;
+    }
+    StructurePart generated;
+    if (!shapePart(part.shape, part.shapeSize, part.blocks.empty() ? "minecraft:stone" : part.blocks[0].state,
+                   part.shapeHollow, part.shapeThickness, generated, error, part.shapeSides))
+        return false;
+    // Undeformed primitives retain their exact analytic voxelization.
+    if (part.shapeVertices.empty() && !part.shapeFrame && part.shape != "stairs") {
+        part.blocks = generated.blocks;
+        part.shapeSize = generated.shapeSize;
+        return true;
+    }
+    if (part.shapeVertices.empty() && !part.shapeFrame && part.shape == "stairs") {
+        const auto s = part.shapeSize;
+        int steps = std::max(1, int(std::ceil(s.z() / part.shapeStepDepth)));
+        auto inside = [&](int x, int y, int z) {
+            return x >= 0 && x < s.x() && y >= 0 && z >= 0 && z < s.z() &&
+                   y + .5 <= s.y() * std::min(steps, z / part.shapeStepDepth + 1) / steps;
+        };
+        SharedValues<StructureBlock> blocks;
+        int r = part.shapeThickness;
+        const auto state = part.blocks.empty() ? QString("minecraft:stone") : part.blocks[0].state;
+        for (int y = 0; y < s.y(); ++y)
+            for (int z = 0; z < s.z(); ++z)
+                for (int x = 0; x < s.x(); ++x)
+                    if (inside(x, y, z) &&
+                        (!part.shapeHollow || !inside(x - r, y, z) || !inside(x + r, y, z) ||
+                         !inside(x, y - r, z) || !inside(x, y + r, z) || !inside(x, y, z - r) ||
+                         !inside(x, y, z + r)))
+                        blocks.push_back({x, y, z, state});
+        part.blocks = std::move(blocks);
+        return true;
+    }
+    auto recipe = part;
+    recipe.shapeVertices.clear();
+    auto mesh = shapeSurface(recipe);
+    if (mesh.vertices.empty() ||
+        (!part.shapeVertices.empty() && part.shapeVertices.size() != mesh.vertices.size())) {
+        error = "形状控制点数量不匹配";
+        return false;
+    }
+    if (!part.shapeVertices.empty())
+        mesh.vertices = part.shapeVertices;
+    QVector3D lo(1e9, 1e9, 1e9), hi(-1e9, -1e9, -1e9);
+    for (auto v : mesh.vertices)
+        for (int k = 0; k < 3; ++k) {
+            if (!std::isfinite(v[k]) || std::abs(v[k]) > 4096) {
+                error = "形状顶点超出范围";
+                return false;
+            }
+            lo[k] = std::min(lo[k], float(std::floor(v[k])));
+            hi[k] = std::max(hi[k], float(std::ceil(v[k])));
+        }
+    auto extent = hi - lo;
+    if (extent.x() < 1 || extent.y() < 1 || extent.z() < 1 ||
+        double(extent.x()) * extent.y() * extent.z() > ModelBlockLimit) {
+        error = "形状退化或超出单次200万格预算";
+        return false;
+    }
+    const int nx = int(extent.x()), ny = int(extent.y()), nz = int(extent.z());
+    if (!part.shapeFrame && double(mesh.vertices.size()) * ny * nz > 50000000) {
+        error = "复杂形状计算量超出预算，请拆分为较小部件";
+        return false;
+    }
+    std::vector<uint8_t> filled(size_t(nx) * ny * nz);
+    auto index = [&](int x, int y, int z) { return (size_t(y) * nz + z) * nx + x; };
+    if (part.shapeFrame) {
+        int r = std::clamp(part.shapeThickness, 1, 128);
+        for (auto [a, b] : shapeEdges(mesh)) {
+            auto first = mesh.vertices[a], last = mesh.vertices[b];
+            int steps = std::max(1, int(std::ceil((last - first).length() * 3)));
+            for (int t = 0; t <= steps; ++t) {
+                auto p = first + (last - first) * (float(t) / steps) - lo;
+                int x = std::clamp(int(std::floor(p.x())), 0, nx - 1),
+                    y = std::clamp(int(std::floor(p.y())), 0, ny - 1),
+                    z = std::clamp(int(std::floor(p.z())), 0, nz - 1);
+                filled[index(x, y, z)] = 1;
+            }
+        }
+        // Separable box dilation bounds thick frames to O(voxel budget), rather
+        // than multiplying every edge sample by thickness cubed.
+        if (r > 1)
+            for (int axis = 0; axis < 3; ++axis) {
+                auto source = filled;
+                int dims[3] = {nx, ny, nz};
+                int u = (axis + 1) % 3, v = (axis + 2) % 3;
+                for (int a = 0; a < dims[u]; ++a)
+                    for (int b = 0; b < dims[v]; ++b) {
+                        std::vector<int> prefix(size_t(dims[axis]) + 1);
+                        int xyz[3] = {};
+                        xyz[u] = a;
+                        xyz[v] = b;
+                        for (int t = 0; t < dims[axis]; ++t) {
+                            xyz[axis] = t;
+                            prefix[t + 1] = prefix[t] + source[index(xyz[0], xyz[1], xyz[2])];
+                        }
+                        for (int t = 0; t < dims[axis]; ++t) {
+                            xyz[axis] = t;
+                            filled[index(xyz[0], xyz[1], xyz[2])] =
+                                prefix[std::min(dims[axis], t + (r - 1) / 2 + 1)] >
+                                prefix[std::max(0, t - r / 2)];
+                        }
+                    }
+            }
+    } else {
+        // Intersect horizontal scanlines with triangulated surface. Odd/even fill
+        // handles independently moved corners and concave polygon contours.
+        for (int y = 0; y < ny; ++y)
+            for (int z = 0; z < nz; ++z) {
+                double py = lo.y() + y + .500013, pz = lo.z() + z + .500029;
+                std::vector<double> hits;
+                for (const auto &f : mesh.faces)
+                    for (size_t i = 1; i + 1 < f.size(); ++i) {
+                        auto a = mesh.vertices[f[0]], b = mesh.vertices[f[i]], c = mesh.vertices[f[i + 1]];
+                        double det = (b.y() - a.y()) * (c.z() - a.z()) - (b.z() - a.z()) * (c.y() - a.y());
+                        if (std::abs(det) < 1e-9)
+                            continue;
+                        double u = ((py - a.y()) * (c.z() - a.z()) - (pz - a.z()) * (c.y() - a.y())) / det;
+                        double v = ((b.y() - a.y()) * (pz - a.z()) - (b.z() - a.z()) * (py - a.y())) / det;
+                        if (u >= 0 && v >= 0 && u + v <= 1)
+                            hits.push_back(a.x() + u * (b.x() - a.x()) + v * (c.x() - a.x()));
+                    }
+                std::sort(hits.begin(), hits.end());
+                hits.erase(std::unique(hits.begin(), hits.end(),
+                                       [](double a, double b) { return std::abs(a - b) < 1e-6; }),
+                           hits.end());
+                for (size_t i = 0; i + 1 < hits.size(); i += 2)
+                    for (int x = std::max(0, int(std::ceil(hits[i] - lo.x() - .5)));
+                         x < nx && lo.x() + x + .5 <= hits[i + 1]; ++x)
+                        filled[index(x, y, z)] = 1;
+            }
+    }
+    auto inside = [&](int x, int y, int z) {
+        return x >= 0 && x < nx && y >= 0 && y < ny && z >= 0 && z < nz && filled[index(x, y, z)];
+    };
+    SharedValues<StructureBlock> blocks;
+    auto state = generated.blocks.empty() ? QString("minecraft:stone") : generated.blocks[0].state;
+    int r = part.shapeThickness;
+    for (int y = 0; y < ny; ++y)
+        for (int z = 0; z < nz; ++z)
+            for (int x = 0; x < nx; ++x) {
+                if (!inside(x, y, z))
+                    continue;
+                if (part.shapeHollow && !part.shapeFrame && inside(x - r, y, z) && inside(x + r, y, z) &&
+                    inside(x, y - r, z) && inside(x, y + r, z) && inside(x, y, z - r) && inside(x, y, z + r))
+                    continue;
+                blocks.push_back({x + int(lo.x()), y + int(lo.y()), z + int(lo.z()), state});
+            }
+    if (blocks.empty()) {
+        error = "当前形状未覆盖任何方块，请扩大尺寸";
+        return false;
+    }
+    part.blocks = std::move(blocks);
+    return true;
+}
+} // namespace wb

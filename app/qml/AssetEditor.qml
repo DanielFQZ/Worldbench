@@ -41,7 +41,7 @@ Item {
             id: "shape",
             name: "形状工具",
             icon: "cube",
-            hint: "拖出底面后松手，移动鼠标确定高度，再次左键确认；Esc 取消。"
+            hint: "拖出底面后松手，移动鼠标确定高度，再次左键确认；Shift 等比例，Esc 取消。"
         },
         {
             id: "block",
@@ -187,7 +187,7 @@ Item {
                             width: 36
                             height: 36
                             glyph: modelData.icon
-                            hint: modelData.name + (modelData.key ? " · " + modelData.key : "")
+                            hint: modelData.id === "slope" ? "斜坡：连续倾斜表面，落成方块后形成细密坡面。" : modelData.id === "stairs" ? "楼梯：具有明确踏面；可设置每级台阶深度。" : modelData.id === "wall" ? "墙：拖动两个端点确定方向，可以沿斜线建墙，再拉出高度。" : modelData.name + (modelData.key ? " · " + modelData.key : "")
                             visible: modelData.id !== "opening" || root.viewState.category === "closed"
                             checkable: true
                             checked: root.activeTool === modelData.id
@@ -363,7 +363,7 @@ Item {
                                             }
                                         }
                                         RowLayout {
-                                            visible: builder.options.shape === "polygon"
+                                            visible: builder.options.shape === "polygon" || builder.options.shape === "pyramid"
                                             Layout.fillWidth: true
                                             Label {
                                                 text: "多边形边数"
@@ -378,16 +378,40 @@ Item {
                                                 onValueModified: builder.setOption("sides", value)
                                             }
                                         }
-                                        WorkbenchCheckBox {
-                                            text: "空心结构"
-                                            checked: builder.options.hollow
-                                            onToggled: builder.setOption("hollow", checked)
+                                        RowLayout {
+                                            spacing: 6
+                                            Repeater {
+                                                model: [
+                                                    {key:"hollow", name:"空心", hint:"仅生成外壳，保留内部空腔。与框架模式互斥。"},
+                                                    {key:"frame", name:"框架", hint:"只生成结构边缘骨架。与空心模式互斥，可调整骨架粗细。"},
+                                                    {key:"subtract", name:"减去", hint:"删除形状覆盖的已有方块，不新增部件。与替换互斥。"},
+                                                    {key:"replace", name:"替换", hint:"只替换与形状相交的已有方块材质，不填充空气。与减去互斥。"}
+                                                ]
+                                                delegate: ColumnLayout {
+                                                    required property var modelData
+                                                    spacing: 2
+                                                    ViewportIconButton {
+                                                        objectName: "builderMode_"+modelData.key
+                                                        implicitWidth:44; implicitHeight:36
+                                                        glyph:"mode_"+modelData.key
+                                                        hint:modelData.hint
+                                                        checked: !!builder.options[modelData.key]
+                                                        onClicked: builder.setOption(modelData.key,!builder.options[modelData.key])
+                                                    }
+                                                    Label { text:modelData.name; color:Theme.secondary; font.pixelSize:11; Layout.alignment:Qt.AlignHCenter }
+                                                }
+                                            }
+                                        }
+                                        RowLayout {
+                                            visible: builder.options.shape === "stairs"
+                                            Label { text:"台阶深度 / 格"; color:Theme.secondary; Layout.fillWidth:true }
+                                            WorkbenchSpinBox { from:1; to:128; value:builder.options.stepDepth; Layout.preferredWidth:100; onValueModified:builder.setOption("stepDepth",value) }
                                         }
                                         RowLayout {
                                             Layout.fillWidth: true
-                                            visible: builder.options.hollow
+                                            visible: builder.options.hollow || builder.options.frame
                                             Label {
-                                                text: "壁厚 / 格"
+                                                text: builder.options.frame ? "骨架粗细 / 格" : "壁厚 / 格"
                                                 color: Theme.secondary
                                                 Layout.fillWidth: true
                                             }
@@ -399,11 +423,7 @@ Item {
                                                 onValueModified: builder.setOption("thickness", value)
                                             }
                                         }
-                                        WorkbenchCheckBox {
-                                            text: "减去已有方块"
-                                            checked: builder.options.subtract
-                                            onToggled: builder.setOption("subtract", checked)
-                                        }
+
                                     }
                                     ColumnLayout {
                                         Layout.fillWidth: true
@@ -1016,11 +1036,24 @@ Item {
                                         c.strokeRect(...b.rectangle);
                                         continue;
                                     }
+                                    if (b.axisGizmo) {
+                                        c.globalAlpha=1; c.strokeStyle=b.color; c.fillStyle=b.color; c.lineWidth=2;
+                                        c.beginPath();c.moveTo(b.fromX,b.fromY);c.lineTo(b.x,b.y);c.stroke();
+                                        c.beginPath();c.arc(b.x,b.y,4,0,Math.PI*2);c.fill();
+                                        c.font="bold 12px sans-serif";c.fillText(["X","Y","Z"][b.axis],b.x+7,b.y-5);
+                                        continue;
+                                    }
+                                    if (b.surface) {
+                                        c.strokeStyle=b.color;c.fillStyle=b.color;c.lineWidth=1.2;c.beginPath();
+                                        b.points.forEach((p,i)=>{if(i)c.lineTo(p.x,p.y);else c.moveTo(p.x,p.y);});
+                                        if(!b.line){c.closePath();c.globalAlpha=b.opacity;c.fill();}
+                                        c.globalAlpha=b.line?b.opacity:.6;c.stroke();c.globalAlpha=1;continue;
+                                    }
                                     if (b.handle) {
                                         c.globalAlpha = .9;
                                         c.lineWidth = 1;
                                         c.strokeStyle = "#e9d69b";
-                                        c.fillStyle = "#273744";
+                                        c.fillStyle = b.selected ? "#e9d69b" : "#273744";
                                         c.beginPath();
                                         if (b.axis >= 0)
                                             c.rect(b.x - 4, b.y - 4, 8, 8);
@@ -1225,6 +1258,25 @@ Item {
                             color: Theme.secondary
                             text: root.selectedPart.id ? ((root.selectedPart.subtract ? "减去部件" : "实体部件") + " · " + root.selectedPart.blocks + " 方块") : "选择部件以查看详情"
                         }
+                        RowLayout {
+                            visible: root.selectedPart.shape === "pyramid" || root.selectedPart.shape === "polygon"
+                            Layout.fillWidth:true
+                            Label { text: root.selectedPart.shape === "pyramid" ? "底面棱数" : "多边形边数"; color:Theme.secondary; Layout.fillWidth:true }
+                            WorkbenchSpinBox {
+                                objectName:"builderSelectedSides"
+                                from:3;to:32;value:root.selectedPart.shapeSides||4;Layout.preferredWidth:100
+                                onValueModified:builder.command("shapeParameters",{id:root.selectedPart.id,sides:value})
+                            }
+                        }
+                        Label {
+                            visible: root.selectedPart.shape === "pyramid" || root.selectedPart.shape === "polygon"
+                            text:"改变边数会重建规则轮廓，可撤销。";color:Theme.muted;font.pixelSize:11;wrapMode:Text.WordWrap;Layout.fillWidth:true
+                        }
+                        RowLayout {
+                            visible:root.selectedPart.shape === "stairs";Layout.fillWidth:true
+                            Label { text:"台阶深度"; color:Theme.secondary;Layout.fillWidth:true }
+                            WorkbenchSpinBox { from:1;to:128;value:root.selectedPart.shapeStepDepth||2;Layout.preferredWidth:100;onValueModified:builder.command("shapeParameters",{id:root.selectedPart.id,stepDepth:value}) }
+                        }
                         ToolAction {
                             text: "删除选中 · Delete"
                             enabled: (root.viewState.selection || []).length > 0
@@ -1235,7 +1287,7 @@ Item {
                             wrapMode: Text.WordWrap
                             color: Theme.muted
                             font.pixelSize: 11
-                            text: "形状是独立部件；方块编辑与选区修改记录为撤销步骤。选中部件可拖动尺寸控制柄。"
+                            text: "形状是独立部件；方块编辑与选区修改记录为撤销步骤。点击顶点、边或面后，拖动 XYZ 轴调整。部件变换围绕资产枢轴。"
                         }
                     }
                 }

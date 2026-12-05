@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QTemporaryDir>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
@@ -172,6 +173,61 @@ int main(int argc, char **argv) {
         check(std::none_of(resized.blocks.begin(), resized.blocks.end(),
                            [](auto &b) { return b.x < 2 && b.y < 2 && b.z < 2; }),
               "resizing hand-edited geometry preserves removed corner");
+        wb::StructurePart frame;
+        check(wb::shapePart("cuboid", {5, 5, 5}, "minecraft:stone", false, 1, frame, error), "frame source");
+        frame.shapeFrame = true;
+        check(wb::regenerateShape(frame, error) && frame.blocks.size() == 44,
+              "cube frame contains exactly twelve voxel edges");
+        check(std::none_of(frame.blocks.begin(), frame.blocks.end(),
+                           [](auto &b) { return b.x == 2 && b.y == 2 && b.z == 0; }),
+              "frame does not fill face centers");
+        wb::StructurePart pyramid;
+        check(wb::shapePart("pyramid", {14, 12, 14}, "minecraft:stone", false, 1, pyramid, error, 3),
+              "triangular pyramid");
+        check(wb::shapeSurface(pyramid).vertices.size() == 4,
+              "three-sided pyramid has three base vertices and apex");
+        auto triangleBlocks = pyramid.blocks;
+        pyramid.shapeSides = 7;
+        check(wb::regenerateShape(pyramid, error) && pyramid.blocks != triangleBlocks &&
+                  wb::shapeSurface(pyramid).vertices.size() == 8,
+              "pyramid side count changes actual geometry");
+        pyramid.shapeVertices = wb::shapeSurface(pyramid).vertices;
+        pyramid.shapeVertices.back().setX(23);
+        check(wb::regenerateShape(pyramid, error), "off-center pyramid apex voxelizes");
+        check(std::any_of(pyramid.blocks.begin(), pyramid.blocks.end(), [](auto &b) { return b.x >= 14; }),
+              "shifted apex changes geometry beyond original bounds");
+        wb::StructurePart restored;
+        check(wb::StructurePart::fromJson(pyramid.toJson(), restored, error) && restored == pyramid,
+              "deformed vertices and modes persist exactly");
+        auto savedPyramid = pyramid;
+        pyramid.shapeVertices[0].setX(std::numeric_limits<float>::infinity());
+        auto previousBlocks = pyramid.blocks;
+        check(!wb::regenerateShape(pyramid, error) && pyramid.blocks == previousBlocks,
+              "invalid deformation cannot partially replace geometry");
+        wb::StructurePart cone;
+        check(wb::shapePart("cone", {16, 16, 16}, "minecraft:stone", false, 1, cone, error),
+              "cone deformation source");
+        cone.shapeVertices = wb::shapeSurface(cone).vertices;
+        cone.shapeVertices.back().setX(28);
+        check(wb::regenerateShape(cone, error) &&
+                  std::any_of(cone.blocks.begin(), cone.blocks.end(), [](auto &b) { return b.x >= 20; }),
+              "cone supports a strongly eccentric apex");
+        wb::StructurePart polygon;
+        check(wb::shapePart("polygon", {14, 8, 14}, "minecraft:stone", false, 1, polygon, error, 5),
+              "polygon source");
+        auto regular = polygon.blocks;
+        polygon.shapeVertices = wb::shapeSurface(polygon).vertices;
+        polygon.shapeVertices[1] += QVector3D(3, 0, -2);
+        polygon.shapeVertices[6] += QVector3D(-2, 3, 4);
+        check(wb::regenerateShape(polygon, error) && polygon.blocks != regular,
+              "polygon top and bottom vertices deform independently");
+        wb::StructurePart treadShape, slope;
+        check(wb::shapePart("stairs", {6, 8, 12}, "minecraft:stone", false, 1, treadShape, error) &&
+                  wb::shapePart("slope", {6, 8, 12}, "minecraft:stone", false, 1, slope, error),
+              "slope and stair sources");
+        treadShape.shapeStepDepth = 3;
+        check(wb::regenerateShape(treadShape, error) && treadShape.blocks != slope.blocks,
+              "stairs have configurable discrete treads distinct from a slope");
         std::cout << "PASS " << checks << " structure model checks\n";
         return 0;
     } catch (const std::exception &e) {

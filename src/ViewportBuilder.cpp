@@ -1,6 +1,7 @@
 #include "Viewport.h"
 #include <QMouseEvent>
 #include <cmath>
+#include <limits>
 
 void Viewport::finishBuilderBox(bool cancel) {
     if (!m_builderBox)
@@ -82,7 +83,7 @@ void Viewport::updateBuilderHover(QPointF p) {
     auto inv = viewProjection().inverted();
     auto far = inv * QVector4D(float(p.x() / width() * 2 - 1), float(1 - p.y() / height() * 2), 1, 1);
     auto ray = (far.toVector3DAffine() - m_camera).normalized();
-    auto hit = m_editor->pickWorld().raycast(m_camera, ray, 10000);
+    auto hit = m_editor->pickWorld().raycast(m_camera, ray, 10000, false, true);
     auto offset = m_builder->worldOffset();
     if (hit.valid) {
         auto local = QVector3D(hit.x, hit.y, hit.z) - offset;
@@ -96,17 +97,21 @@ void Viewport::updateBuilderHover(QPointF p) {
             world.generated && world.generated->cells.contains(world.key(hit.x, hit.y, hit.z));
         m_builderHoverCell = local + hit.normal;
         m_builderHoverValid = true;
-    } else if (std::abs(ray.y()) > .0001f) {
-        auto t = (-63 - m_camera.y()) / ray.y();
-        if (t > 0 && t < 10000) {
-            auto v = m_camera + ray * t - offset;
-            m_builderHoverCell = {float(std::floor(v.x())), 0, float(std::floor(v.z()))};
+    } else {
+        auto point = builderPoint(p, true);
+        if (std::isfinite(point.x())) {
+            m_builderHoverCell = {float(std::floor(point.x() - offset.x())),
+                                  float(std::floor(point.y() - offset.y())),
+                                  float(std::floor(point.z() - offset.z()))};
             m_builderHoverValid = true;
+            m_builderEraseCell = m_builderHoverCell - QVector3D(0, 1, 0);
+            m_builderFaceNormal = {0, 1, 0};
+            m_builderFaceValid = true;
         }
     }
     if (m_builderHoverValid &&
-        (m_builderHoverCell.y() < 0 || m_builderHoverCell.y() > 383 ||
-         std::abs(m_builderHoverCell.x()) > 4096 || std::abs(m_builderHoverCell.z()) > 4096))
+        (std::abs(m_builderHoverCell.x()) > 4096 || std::abs(m_builderHoverCell.z()) > 4096 ||
+         std::abs(m_builderHoverCell.y()) > 4096))
         m_builderHoverValid = false;
     emit cameraChanged();
     update();
@@ -118,6 +123,9 @@ void Viewport::setBuilder(StructureEditor *builder) {
     if (m_builder)
         disconnect(m_builder, nullptr, this, nullptr);
     m_builder = builder;
+    m_builderControlKey.clear();
+    m_builderLastOffset = builder ? builder->worldOffset() : QVector3D();
+    m_builderOffsetAssetId = builder ? builder->assetId() : QString();
     m_builderCacheRevision = ~uint64_t(0);
     m_builderBounds.clear();
     m_builderMasks.clear();
@@ -125,6 +133,15 @@ void Viewport::setBuilder(StructureEditor *builder) {
     m_builderSolid.clear();
     if (builder)
         connect(builder, &StructureEditor::previewChanged, this, [this] {
+            auto offset = m_builder->worldOffset();
+            if (m_builderOffsetAssetId == m_builder->assetId()) {
+                m_camera += offset - m_builderLastOffset;
+                m_pivot += offset - m_builderLastOffset;
+            } else {
+                m_builderOffsetAssetId = m_builder->assetId();
+                m_builderControlKey.clear();
+            }
+            m_builderLastOffset = offset;
             if (!m_builder->drawing())
                 m_builderHeightStage = false;
             if (!m_builder->gestureActive())
@@ -137,27 +154,40 @@ void Viewport::setBuilder(StructureEditor *builder) {
     emit editorChanged();
     emit cameraChanged();
 }
+std::pair<QVector3D, QVector3D> Viewport::builderGround() const {
+    auto a = m_builder->asset();
+    auto pivot = a->pivot + a->modelOrigin;
+    const float margin = std::clamp(float(std::max(a->width, a->depth)) * .15f, 4.f, 32.f);
+    return {{std::min(a->modelOrigin.x(), pivot.x()) - margin, pivot.y(),
+             std::min(a->modelOrigin.z(), pivot.z()) - margin},
+            {std::max(a->modelOrigin.x() + a->width, pivot.x() + 1) + margin, pivot.y(),
+             std::max(a->modelOrigin.z() + a->depth, pivot.z() + 1) + margin}};
+}
 QVector3D Viewport::builderPoint(QPointF p, bool add, bool plane) const {
+    const auto invalid = QVector3D(std::numeric_limits<float>::quiet_NaN(), 0, 0);
+    if (!m_builder || !m_builder->asset() || width() <= 0 || height() <= 0)
+        return invalid;
     auto inv = viewProjection().inverted();
     auto far = inv * QVector4D(float(p.x() / width() * 2 - 1), float(1 - p.y() / height() * 2), 1, 1);
     auto direction = (far.toVector3DAffine() - m_camera).normalized();
-    float y =
-        m_builder && m_builder->drawing() ? m_builder->drawStart().y() + m_builder->worldOffset().y() : -63;
     if (!plane && m_editor) {
-        auto hit = m_editor->pickWorld().raycast(m_camera, direction, 10000);
-        if (hit.valid && hit.y >= -63) {
-            auto q = QVector3D(hit.x, hit.y, hit.z);
-            if (add)
-                q += hit.normal;
-            return q;
-        }
+        auto hit = m_editor->pickWorld().raycast(m_camera, direction, 10000, false, true);
+        if (hit.valid)
+            return QVector3D(hit.x, hit.y, hit.z) + (add ? hit.normal : QVector3D());
     }
+    auto bounds = builderGround();
+    auto offset = m_builder->worldOffset();
+    float y = (plane && m_builder->drawing() ? m_builder->drawStart().y() : bounds.first.y()) + offset.y();
     if (std::abs(direction.y()) > .0001f) {
-        auto t = (y - m_camera.y()) / direction.y();
-        if (t > 0 && t < 10000)
-            return m_camera + direction * t;
+        float t = (y - m_camera.y()) / direction.y();
+        auto hit = m_camera + direction * t;
+        auto local = hit - offset;
+        if (t > 0 && t < 10000 &&
+            (plane || (local.x() >= bounds.first.x() && local.x() < bounds.second.x() &&
+                       local.z() >= bounds.first.z() && local.z() < bounds.second.z())))
+            return hit;
     }
-    return m_builder ? m_builder->drawCurrent() + m_builder->worldOffset() : QVector3D(0, -63, 0);
+    return invalid;
 }
 bool Viewport::builderPress(QMouseEvent *e) {
     if (e->modifiers().testFlag(Qt::AltModifier) || e->button() == Qt::MiddleButton)
@@ -190,8 +220,18 @@ bool Viewport::builderPress(QMouseEvent *e) {
         m_builderBoxAppend = e->modifiers().testFlag(Qt::ShiftModifier);
         m_builderBoxStart = m_builderBoxEnd = e->position();
         auto point = builderPoint(e->position(), false) - m_builder->worldOffset();
-        m_builderBoxFrom = m_builderBoxTo = QVector3D(
-            std::floor(point.x()), std::max(0.f, float(std::floor(point.y()))), std::floor(point.z()));
+        if (!std::isfinite(point.x())) {
+            if (m_builderVolumeBox) {
+                m_builderBox = false;
+                auto id = pickBuilderBox(e->position());
+                if (!id.isEmpty())
+                    m_builder->selectionBox("select", {{"id", id}});
+                return true;
+            }
+            point = {};
+        }
+        m_builderBoxFrom = m_builderBoxTo =
+            QVector3D(std::floor(point.x()), float(std::floor(point.y())), std::floor(point.z()));
         emit cameraChanged();
         return true;
     }
@@ -236,6 +276,8 @@ bool Viewport::builderPress(QMouseEvent *e) {
     }
     auto tool = m_builder->tool();
     auto point = builderPoint(e->position(), tool != "erase" && tool != "select" && tool != "face");
+    if (!std::isfinite(point.x()))
+        return true;
     if (tool == "select" || tool == "face") {
         pick(e->position());
         m_builder->setSelectionNormal(m_hit.valid ? m_hit.normal : QVector3D(0, 1, 0));
@@ -279,11 +321,14 @@ bool Viewport::builderPress(QMouseEvent *e) {
         } else
             m_builder->selectAt(point, e->modifiers().testFlag(Qt::ShiftModifier));
     } else if (tool == "inside")
-        m_builder->command(
-            "inside", {{"position", QVariantList{point.x() - m_builder->worldOffset().x(), point.y() + 63,
-                                                 point.z() - m_builder->worldOffset().z()}}});
-    else if (tool == "shape")
+        m_builder->command("inside", {{"position", QVariantList{point.x() - m_builder->worldOffset().x(),
+                                                                point.y() - m_builder->worldOffset().y(),
+                                                                point.z() - m_builder->worldOffset().z()}}});
+    else if (tool == "shape") {
+        m_builderControlKey.clear();
+        m_builder->constrainDraw(e->modifiers().testFlag(Qt::ShiftModifier));
         m_builder->drawBegin(point);
+    }
     return true;
 }
 void Viewport::builderView(const QString &view) {
@@ -335,6 +380,46 @@ QVariantList Viewport::builderOverlay() const {
         return result;
     auto a = m_builder->asset();
     auto offset = m_builder->worldOffset();
+    auto polygon = [&](const std::vector<QVector3D> &vertices, const QString &color, const QString &id,
+                       bool line = false, double opacity = .12) {
+        QVariantList points;
+        for (auto v : vertices) {
+            bool visible;
+            auto p = projectPoint(v + offset, &visible);
+            if (!visible)
+                return;
+            points.append(QVariantMap{{"x", p.x()}, {"y", p.y()}});
+        }
+        result.append(QVariantMap{{"points", points},
+                                  {"surface", true},
+                                  {"line", line},
+                                  {"color", color},
+                                  {"id", id},
+                                  {"opacity", opacity}});
+    };
+    auto surface = [&](const wb::StructurePart &part, const QString &id, const QString &color) {
+        auto mesh = wb::shapeSurface(part);
+        auto pose = wb::partMatrix(part);
+        if (!part.shapeFrame)
+            for (auto &face : mesh.faces) {
+                std::vector<QVector3D> points;
+                for (int i : face)
+                    points.push_back(pose.map(mesh.vertices[i]));
+                polygon(points, color, id);
+            }
+        else
+            for (auto [a, b] : wb::shapeEdges(mesh))
+                polygon({pose.map(mesh.vertices[a]), pose.map(mesh.vertices[b])}, color, id, true, .8);
+    };
+    auto ground = builderGround();
+    auto lo = ground.first, hi = ground.second;
+    polygon({lo, {hi.x(), lo.y(), lo.z()}, hi, {lo.x(), lo.y(), hi.z()}}, "#7794a4", "editing-ground", false,
+            .07);
+    const int step = std::max(1, int(std::ceil(std::max(hi.x() - lo.x(), hi.z() - lo.z()) / 24)));
+    for (float x = std::ceil(lo.x() / step) * step; x < hi.x(); x += step)
+        polygon({{x, lo.y(), lo.z()}, {x, hi.y(), hi.z()}}, "#7794a4", "ground-grid", true, .18);
+    for (float z = std::ceil(lo.z() / step) * step; z < hi.z(); z += step)
+        polygon({{lo.x(), lo.y(), z}, {hi.x(), hi.y(), z}}, "#7794a4", "ground-grid", true, .18);
     if (m_builderCacheRevision != m_builder->revision()) {
         m_builderCacheRevision = m_builder->revision();
         m_builderBounds.clear();
@@ -434,10 +519,37 @@ QVariantList Viewport::builderOverlay() const {
             result.append(
                 QVariantMap{{"points", points}, {"face", true}, {"color", "#eacb78"}, {"id", "hit-face"}});
     }
-    if (m_builderHandleDrag)
+    if (m_builderHandleDrag && !m_builderHandlePart)
         box(m_builderHandlePreviewLo, m_builderHandlePreviewHi, {}, "#eacb78", false, "resize-preview");
-    for (auto handle : builderHandles())
+    if (m_builderHandleDrag && m_builderHandlePart)
+        surface(*m_builderHandlePart, "deformation-preview", "#a7e8b8");
+    for (auto handle : builderHandles()) {
         result.append(handle);
+        auto h = handle.toMap();
+        if (h["selected"].toBool()) {
+            auto p = h["point"].toList();
+            QVector3D world(p[0].toFloat(), p[1].toFloat(), p[2].toFloat());
+            world += offset;
+            bool visible;
+            auto start = projectPoint(world, &visible);
+            for (int k = 0; k < 3; ++k) {
+                QVector3D unit;
+                unit[k] = 1;
+                auto direction = projectPoint(world + unit, &visible) - start;
+                auto length = std::hypot(direction.x(), direction.y());
+                if (length < .1)
+                    continue;
+                auto end = start + direction * ((64 + k * 18) / length);
+                result.append(QVariantMap{{"axisGizmo", true},
+                                          {"axis", k},
+                                          {"x", end.x()},
+                                          {"y", end.y()},
+                                          {"fromX", start.x()},
+                                          {"fromY", start.y()},
+                                          {"color", QStringList{"#eb7777", "#8bd584", "#7caaf1"}[k]}});
+            }
+        }
+    }
     for (auto &p : a->parts)
         if (p.visible && m_builder->selected().contains(p.id)) {
             auto bounds = m_builderBounds.value(p.id);
@@ -490,15 +602,11 @@ QVariantList Viewport::builderOverlay() const {
                 }
             }
     if (m_builder->drawing()) {
-        QVector3D lo, hi;
-        auto start = m_builder->drawStart(), end = m_builder->drawCurrent();
-        for (int k = 0; k < 3; ++k) {
-            lo[k] = std::min(start[k], end[k]);
-            hi[k] = std::max(start[k], end[k]) + 1;
-        }
-        if (m_builder->tool() == "shape")
-            hi.setY(lo.y() + m_builder->drawHeight());
-        box(lo, hi, {}, "#a7e8b8", true, "preview");
+        auto options = m_builder->options();
+        surface(m_builder->drawingPart(), "preview",
+                options["subtract"].toBool()  ? "#ee8b83"
+                : options["replace"].toBool() ? "#8dbbff"
+                                              : "#a7e8b8");
     }
     return result;
 }
@@ -507,6 +615,24 @@ QVariantList Viewport::builderHandles() const {
     QVariantList result;
     if (!m_builder || !m_builder->asset() || m_builder->drawing())
         return result;
+    auto append = [&](QVector3D point, const QString &id, const QString &key, bool shape, int axis,
+                      int corner, QVariantList indices = {}) {
+        bool visible;
+        auto screen = projectPoint(point + m_builder->worldOffset(), &visible);
+        if (!visible)
+            return;
+        result.append(QVariantMap{{"handle", true},
+                                  {"x", screen.x()},
+                                  {"y", screen.y()},
+                                  {"point", QVariantList{point.x(), point.y(), point.z()}},
+                                  {"axis", axis},
+                                  {"corner", corner},
+                                  {"id", id},
+                                  {"key", id + ":" + key},
+                                  {"shape", shape},
+                                  {"indices", indices},
+                                  {"selected", m_builderControlKey == id + ":" + key}});
+    };
     QVector3D lo, hi;
     QString id;
     bool shape = false;
@@ -519,17 +645,44 @@ QVariantList Viewport::builderHandles() const {
                 id = b.id;
                 break;
             }
-    } else if (m_builder->tool() == "shape" || m_builder->tool() == "select") {
-        if (m_builder->selected().size() == 1)
-            for (auto &p : m_builder->asset()->parts)
-                if (p.visible && m_builder->selected().contains(p.id) && !p.blocks.empty()) {
-                    auto bounds = wb::partBounds(p);
-                    lo = bounds.first;
-                    hi = bounds.second;
-                    id = p.id;
-                    shape = true;
-                    break;
+    } else if ((m_builder->tool() == "shape" || m_builder->tool() == "select") &&
+               m_builder->selected().size() == 1) {
+        for (auto &p : m_builder->asset()->parts)
+            if (p.visible && m_builder->selected().contains(p.id) && !p.blocks.empty()) {
+                auto part = m_builderHandleDrag && m_builderHandlePart && m_builderHandleId == p.id
+                                ? *m_builderHandlePart
+                                : p;
+                if (!part.shape.isEmpty()) {
+                    auto mesh = wb::shapeSurface(part);
+                    auto pose = wb::partMatrix(part);
+                    for (int i = 0; i < int(mesh.vertices.size()); ++i)
+                        append(pose.map(mesh.vertices[i]), part.id, "v" + QString::number(i), true, -1, i,
+                               {i});
+                    auto edges = wb::shapeEdges(mesh);
+                    for (int i = 0; i < int(edges.size()); ++i) {
+                        auto [a, b] = edges[i];
+                        append(pose.map((mesh.vertices[a] + mesh.vertices[b]) * .5f), part.id,
+                               "e" + QString::number(i), true, -2, i, {a, b});
+                    }
+                    for (int i = 0; i < int(mesh.faces.size()); ++i) {
+                        QVector3D center;
+                        QVariantList indices;
+                        for (int v : mesh.faces[i]) {
+                            center += mesh.vertices[v];
+                            indices.append(v);
+                        }
+                        center /= float(mesh.faces[i].size());
+                        append(pose.map(center), part.id, "f" + QString::number(i), true, 3, i, indices);
+                    }
+                    return result;
                 }
+                auto bounds = wb::partBounds(part);
+                lo = bounds.first;
+                hi = bounds.second;
+                id = part.id;
+                shape = true;
+                break;
+            }
     }
     if (id.isEmpty())
         return result;
@@ -537,116 +690,147 @@ QVariantList Viewport::builderHandles() const {
         lo = m_builderHandlePreviewLo;
         hi = m_builderHandlePreviewHi;
     }
-    auto append = [&](QVector3D point, int axis, int corner) {
-        bool visible;
-        auto screen = projectPoint(point + m_builder->worldOffset(), &visible);
-        if (!visible)
-            return;
-        result.append(QVariantMap{{"handle", true},
-                                  {"x", screen.x()},
-                                  {"y", screen.y()},
-                                  {"axis", axis},
-                                  {"corner", corner},
-                                  {"id", id},
-                                  {"shape", shape}});
-    };
     for (int axis = 0; axis < 3; ++axis)
         for (int side = 0; side < 2; ++side) {
             auto point = (lo + hi) * .5f;
             point[axis] = side ? hi[axis] : lo[axis];
-            append(point, axis, side ? (1 << axis) : 0);
+            append(point, id, QString("f%1%2").arg(axis).arg(side), shape, axis, side ? (1 << axis) : 0);
         }
-    for (int corner = 0; corner < 8; ++corner)
-        append({corner & 1 ? hi.x() : lo.x(), corner & 2 ? hi.y() : lo.y(), corner & 4 ? hi.z() : lo.z()}, -1,
-               corner);
+    for (int c = 0; c < 8; ++c)
+        append({c & 1 ? hi.x() : lo.x(), c & 2 ? hi.y() : lo.y(), c & 4 ? hi.z() : lo.z()}, id,
+               "v" + QString::number(c), shape, -1, c);
     return result;
 }
 bool Viewport::pressBuilderHandle(QPointF point) {
+    auto handles = builderHandles();
+    QVariantMap active;
+    for (auto item : handles) {
+        auto h = item.toMap();
+        if (h["key"].toString() == m_builderControlKey)
+            active = h;
+    }
+    if (!active.empty()) {
+        auto p = active["point"].toList();
+        QVector3D anchor(p[0].toFloat(), p[1].toFloat(), p[2].toFloat());
+        auto world = anchor + m_builder->worldOffset();
+        bool visible;
+        auto start = projectPoint(world, &visible);
+        double best = 8;
+        int selected = -1;
+        bool endpoint = false;
+        for (int k = 0; k < 3; ++k) {
+            QVector3D unit;
+            unit[k] = 1;
+            auto direction = projectPoint(world + unit, &visible) - start;
+            auto length = std::hypot(direction.x(), direction.y());
+            if (length < .1)
+                continue;
+            auto axis = direction * ((64 + k * 18) / length);
+            double t = QPointF::dotProduct(point - start, axis) / QPointF::dotProduct(axis, axis);
+            if (t < .18 || t > 1.15)
+                continue;
+            double endDistance = QLineF(point, start + axis).length();
+            if (endDistance < 9 && (!endpoint || endDistance < best)) {
+                endpoint = true;
+                best = endDistance;
+                selected = k;
+            }
+            double d = QLineF(point, start + axis * std::clamp(t, 0., 1.)).length();
+            if (!endpoint && d < best) {
+                best = d;
+                selected = k;
+            }
+        }
+        if (selected >= 0) {
+            m_builderControl = active;
+            m_builderHandleId = active["id"].toString();
+            m_builderHandleShape = active["shape"].toBool();
+            m_builderHandleAxis = active["axis"].toInt();
+            m_builderHandleCorner = active["corner"].toInt();
+            m_builderMoveAxis = selected;
+            m_builderHandleStart = point;
+            m_builderHandleAnchor = anchor;
+            m_builderHandlePart.reset();
+            if (m_builderHandleShape) {
+                for (auto &part : m_builder->asset()->parts)
+                    if (part.id == m_builderHandleId) {
+                        auto b = wb::partBounds(part);
+                        m_builderHandleLo = b.first;
+                        m_builderHandleHi = b.second;
+                        if (!part.shape.isEmpty()) {
+                            m_builderHandlePart = part;
+                            m_builderOriginalVertices = wb::shapeSurface(part).vertices;
+                        }
+                    }
+                m_builder->beginGesture();
+            } else {
+                for (auto &b : m_builder->selectionBoxes())
+                    if (b.id == m_builderHandleId) {
+                        m_builderHandleLo = b.position;
+                        m_builderHandleHi = b.position + b.size;
+                    }
+                m_builder->beginBoxGesture();
+            }
+            m_builderHandlePreviewLo = m_builderHandleLo;
+            m_builderHandlePreviewHi = m_builderHandleHi;
+            m_builderHandleDrag = true;
+            emit cameraChanged();
+            return true;
+        }
+    }
     QVariantMap closest;
-    double distance = 10;
-    for (auto h : builderHandles()) {
-        auto handle = h.toMap();
-        auto d = QLineF(point, {handle["x"].toDouble(), handle["y"].toDouble()}).length();
+    double distance = 9;
+    // Prefer actual corners over coincident face/edge projections.
+    for (auto item : handles) {
+        auto h = item.toMap();
+        double d = QLineF(point, {h["x"].toDouble(), h["y"].toDouble()}).length();
         if (d < distance) {
-            closest = handle;
+            closest = h;
             distance = d;
         }
     }
-    if (closest.empty())
-        return false;
-    m_builderHandleId = closest["id"].toString();
-    m_builderHandleShape = closest["shape"].toBool();
-    m_builderHandleAxis = closest["axis"].toInt();
-    m_builderHandleCorner = closest["corner"].toInt();
-    m_builderHandleStart = point;
-    if (m_builderHandleShape) {
-        for (auto &p : m_builder->asset()->parts)
-            if (p.id == m_builderHandleId) {
-                auto b = wb::partBounds(p);
-                m_builderHandleLo = b.first;
-                m_builderHandleHi = b.second;
-            }
-        m_builder->beginGesture();
-    } else {
-        for (auto &b : m_builder->selectionBoxes())
-            if (b.id == m_builderHandleId) {
-                m_builderHandleLo = b.position;
-                m_builderHandleHi = b.position + b.size;
-            }
-        m_builder->beginBoxGesture();
+    if (!closest.empty()) {
+        m_builderControlKey = closest["key"].toString();
+        emit cameraChanged();
+        return true;
     }
-    m_builderHandlePreviewLo = m_builderHandleLo;
-    m_builderHandlePreviewHi = m_builderHandleHi;
-    m_builderHandleDrag = true;
-    emit cameraChanged();
-    return true;
+    m_builderControlKey.clear();
+    return false;
 }
 void Viewport::moveBuilderHandle(QPointF point) {
     if (!m_builderHandleDrag)
         return;
-    QVector3D vertex;
-    for (int k = 0; k < 3; ++k)
-        vertex[k] = (m_builderHandleCorner & (1 << k)) ? m_builderHandleHi[k] : m_builderHandleLo[k];
-    auto world = vertex + m_builder->worldOffset();
-    QVector3D movement;
-    if (m_builderHandleAxis >= 0) {
-        QVector3D unit;
-        unit[m_builderHandleAxis] = 1;
-        bool visible;
-        auto start = projectPoint(world, &visible), end = projectPoint(world + unit, &visible);
-        auto axis = end - start;
-        double length2 = QPointF::dotProduct(axis, axis);
-        movement[m_builderHandleAxis] =
-            length2 > 1 ? float(QPointF::dotProduct(point - m_builderHandleStart, axis) / length2)
-                        : float((m_builderHandleStart.y() - point.y()) / 8.);
+    auto world = m_builderHandleAnchor + m_builder->worldOffset();
+    QVector3D unit;
+    unit[m_builderMoveAxis] = 1;
+    bool visible;
+    auto axis = projectPoint(world + unit, &visible) - projectPoint(world, &visible);
+    double length2 = QPointF::dotProduct(axis, axis);
+    if (length2 < .01)
+        return;
+    QVector3D move;
+    move[m_builderMoveAxis] =
+        float(std::round(QPointF::dotProduct(point - m_builderHandleStart, axis) / length2));
+    if (m_builderHandlePart) {
+        auto local = wb::partMatrix(*m_builderHandlePart).inverted().mapVector(move);
+        m_builderHandlePart->shapeVertices = m_builderOriginalVertices;
+        for (auto index : m_builderControl["indices"].toList())
+            m_builderHandlePart->shapeVertices[size_t(index.toInt())] += local;
     } else {
-        auto onPlane = [&](QPointF p) {
-            auto inv = viewProjection().inverted();
-            auto far = inv * QVector4D(float(p.x() / width() * 2 - 1), float(1 - p.y() / height() * 2), 1, 1);
-            auto ray = (far.toVector3DAffine() - m_camera).normalized();
-            auto normal = forward();
-            auto denominator = QVector3D::dotProduct(ray, normal);
-            return std::abs(denominator) > .0001f
-                       ? m_camera + ray * (QVector3D::dotProduct(world - m_camera, normal) / denominator)
-                       : world;
-        };
-        movement = onPlane(point) - onPlane(m_builderHandleStart);
-    }
-    m_builderHandlePreviewLo = m_builderHandleLo;
-    m_builderHandlePreviewHi = m_builderHandleHi;
-    for (int k = 0; k < 3; ++k) {
-        if (m_builderHandleAxis >= 0 && m_builderHandleAxis != k)
-            continue;
-        if (m_builderHandleCorner & (1 << k))
-            m_builderHandlePreviewHi[k] = std::clamp(m_builderHandleHi[k] + float(std::round(movement[k])),
-                                                     m_builderHandleLo[k] + 1, m_builderHandleLo[k] + 512);
-        else
-            m_builderHandlePreviewLo[k] = std::clamp(m_builderHandleLo[k] + float(std::round(movement[k])),
-                                                     m_builderHandleHi[k] - 512, m_builderHandleHi[k] - 1);
-    }
-    if (m_builderHandleShape) {
-        m_builderHandlePreviewLo.setY(std::max(0.f, m_builderHandlePreviewLo.y()));
-        m_builderHandlePreviewHi.setY(std::min(384.f, m_builderHandlePreviewHi.y()));
+        m_builderHandlePreviewLo = m_builderHandleLo;
+        m_builderHandlePreviewHi = m_builderHandleHi;
+        int k = m_builderMoveAxis;
+        if (m_builderHandleAxis < 0 || m_builderHandleAxis == k) {
+            if (m_builderHandleCorner & (1 << k))
+                m_builderHandlePreviewHi[k] = std::clamp(
+                    m_builderHandleHi[k] + move[k], m_builderHandleLo[k] + 1, m_builderHandleLo[k] + 512);
+            else
+                m_builderHandlePreviewLo[k] = std::clamp(
+                    m_builderHandleLo[k] + move[k], m_builderHandleHi[k] - 512, m_builderHandleHi[k] - 1);
+        } else {
+            m_builderHandlePreviewLo[k] += move[k];
+            m_builderHandlePreviewHi[k] += move[k];
+        }
     }
     emit cameraChanged();
     update();
@@ -655,20 +839,32 @@ void Viewport::finishBuilderHandle(bool cancel) {
     if (!m_builderHandleDrag)
         return;
     m_builderHandleDrag = false;
-    cancel = cancel || (m_builderHandlePreviewLo == m_builderHandleLo &&
-                        m_builderHandlePreviewHi == m_builderHandleHi);
-    auto size = m_builderHandlePreviewHi - m_builderHandlePreviewLo;
-    auto lo = m_builderHandlePreviewLo;
-    if (m_builderHandleShape) {
-        bool ok = cancel || m_builder->resizePart(m_builderHandleId, lo, size);
-        m_builder->endGesture(cancel || !ok);
+    if (m_builderHandlePart) {
+        bool unchanged = m_builderHandlePart->shapeVertices.empty() ||
+                         m_builderHandlePart->shapeVertices == m_builderOriginalVertices;
+        QVariantList vertices;
+        for (auto v : m_builderHandlePart->shapeVertices)
+            vertices.append(QVariant(QVariantList{v.x(), v.y(), v.z()}));
+        bool ok = cancel || unchanged ||
+                  m_builder->command("shapeVertices", {{"id", m_builderHandleId}, {"vertices", vertices}});
+        m_builder->endGesture(cancel || unchanged || !ok);
     } else {
-        bool ok = cancel ||
-                  m_builder->selectionBox("update", {{"id", m_builderHandleId},
-                                                     {"position", QVariantList{lo.x(), lo.y(), lo.z()}},
-                                                     {"size", QVariantList{size.x(), size.y(), size.z()}}});
-        m_builder->endBoxGesture(cancel || !ok);
+        cancel = cancel || (m_builderHandlePreviewLo == m_builderHandleLo &&
+                            m_builderHandlePreviewHi == m_builderHandleHi);
+        auto size = m_builderHandlePreviewHi - m_builderHandlePreviewLo;
+        auto lo = m_builderHandlePreviewLo;
+        if (m_builderHandleShape) {
+            bool ok = cancel || m_builder->resizePart(m_builderHandleId, lo, size);
+            m_builder->endGesture(cancel || !ok);
+        } else {
+            bool ok = cancel || m_builder->selectionBox(
+                                    "update", {{"id", m_builderHandleId},
+                                               {"position", QVariantList{lo.x(), lo.y(), lo.z()}},
+                                               {"size", QVariantList{size.x(), size.y(), size.z()}}});
+            m_builder->endBoxGesture(cancel || !ok);
+        }
     }
+    m_builderHandlePart.reset();
     emit cameraChanged();
     update();
 }

@@ -110,6 +110,9 @@ struct StructurePart {
     QString shape;
     QVector3D shapeSize;
     bool shapeHollow = false, editOperation = false;
+    bool shapeFrame = false;
+    int shapeStepDepth = 2;
+    std::vector<QVector3D> shapeVertices;
     int shapeThickness = 1, shapeSides = 6;
     QVector3D position, rotation, scale{1, 1, 1};
     bool visible = true, subtract = false;

@@ -139,6 +139,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     mutable wb::SharedValues<wb::StructureBlock> m_builderSolidSource;
     mutable std::set<std::tuple<int, int, int>> m_builderSolid;
     QVector3D builderPoint(QPointF p, bool add, bool plane = false) const;
+    std::pair<QVector3D,QVector3D> builderGround() const;
     bool builderPress(QMouseEvent *event);
     uint64_t m_builderBoxRevision = 0;
     bool m_builderPointerInside = false;
@@ -149,6 +150,13 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     QPointF m_builderHeightAnchor, m_builderHandleStart;
     QString m_builderHandleId;
     int m_builderHandleAxis=-1, m_builderHandleCorner=0;
+    QString m_builderControlKey;
+    QString m_builderOffsetAssetId;
+    QVariantMap m_builderControl;
+    int m_builderMoveAxis=0;
+    QVector3D m_builderHandleAnchor, m_builderLastOffset;
+    std::optional<wb::StructurePart> m_builderHandlePart;
+    std::vector<QVector3D> m_builderOriginalVertices;
     QVector3D m_builderHandleLo, m_builderHandleHi, m_builderHandlePreviewLo, m_builderHandlePreviewHi;
     QVariantList builderHandles() const;
     bool pressBuilderHandle(QPointF point);

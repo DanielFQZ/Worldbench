@@ -102,7 +102,9 @@ bool voxelAir(const QString &s) {
 }
 } // namespace
 QJsonObject StructurePart::toJson(bool includeBlocks) const {
-    QJsonArray b, e;
+    QJsonArray b, e, vertices;
+    for (auto v : shapeVertices)
+        vertices.append(vec(v));
     if (includeBlocks)
         for (auto &v : blocks)
             b.append(QJsonObject{{"x", v.x},
@@ -119,6 +121,9 @@ QJsonObject StructurePart::toJson(bool includeBlocks) const {
             {"shapeHollow", shapeHollow},
             {"shapeThickness", shapeThickness},
             {"shapeSides", shapeSides},
+            {"shapeFrame", shapeFrame},
+            {"shapeStepDepth", shapeStepDepth},
+            {"shapeVertices", vertices},
             {"position", vec(position)},
             {"rotation", vec(rotation)},
             {"scale", vec(scale)},
@@ -146,6 +151,24 @@ bool StructurePart::fromJson(const QJsonObject &o, StructurePart &out, QString &
     p.shapeHollow = o["shapeHollow"].toBool();
     p.shapeThickness = o["shapeThickness"].toInt(1);
     p.shapeSides = o["shapeSides"].toInt(6);
+    p.shapeFrame = o["shapeFrame"].toBool();
+    p.shapeStepDepth = o["shapeStepDepth"].toInt(2);
+    if ((o.contains("shapeVertices") && !o["shapeVertices"].isArray()) ||
+        o["shapeVertices"].toArray().size() > 4096 || p.shapeStepDepth < 1 || p.shapeStepDepth > 128) {
+        error = "形状控制数据超出范围";
+        return false;
+    }
+    for (auto value : o["shapeVertices"].toArray()) {
+        QVector3D v;
+        if (!readVec(value, v, 4096, false)) {
+            error = "形状控制点无效";
+            return false;
+        }
+        p.shapeVertices.push_back(v);
+    }
+    // Older pyramids always had four sides, regardless of the unused saved option.
+    if (p.shape == "pyramid" && !o.contains("shapeVertices"))
+        p.shapeSides = 4;
     if (!p.shape.isEmpty() &&
         (!QStringList{"cuboid", "cylinder", "ellipsoid", "slope", "stairs", "block", "cone", "pyramid",
                       "polygon", "verticalSlope", "dome", "wall", "floor"}
@@ -154,6 +177,14 @@ bool StructurePart::fromJson(const QJsonObject &o, StructurePart &out, QString &
          p.shapeThickness > 128 || p.shapeSides < 3 || p.shapeSides > 32)) {
         error = "形状配方无效";
         return false;
+    }
+    if (!p.shape.isEmpty() && !p.shapeVertices.empty()) {
+        auto recipe = p;
+        recipe.shapeVertices.clear();
+        if (shapeSurface(recipe).vertices.size() != p.shapeVertices.size()) {
+            error = "形状控制点数量不匹配";
+            return false;
+        }
     }
     p.visible = o["visible"].toBool(true);
     p.subtract = o["subtract"].toBool(false);
@@ -207,6 +238,15 @@ std::pair<QVector3D, QVector3D> partBounds(const StructurePart &p) {
     if (!p.shape.isEmpty()) {
         localLo = {};
         localHi = p.shapeSize;
+        if (!p.shapeVertices.empty()) {
+            localLo = {1e9, 1e9, 1e9};
+            localHi = {-1e9, -1e9, -1e9};
+            for (auto v : p.shapeVertices)
+                for (int k = 0; k < 3; ++k) {
+                    localLo[k] = std::min(localLo[k], v[k]);
+                    localHi[k] = std::max(localHi[k], v[k]);
+                }
+        }
     }
     QVector3D lo(1e9, 1e9, 1e9), hi(-1e9, -1e9, -1e9);
     auto m = partMatrix(p);
@@ -475,8 +515,17 @@ bool shapePart(const QString &shape, QVector3D size, const QString &state, bool 
         if (shape == "cone")
             return nx * nx + nz * nz <=
                    std::max(radius * radius, centerX * centerX + centerZ * centerZ) + 1e-8;
-        if (shape == "pyramid")
-            return std::max(std::abs(nx), std::abs(nz)) <= std::max({radius, centerX, centerZ}) + 1e-8;
+        if (shape == "pyramid") {
+            if (sides == 4)
+                return std::max(std::abs(nx), std::abs(nz)) <= std::max({radius, centerX, centerZ}) + 1e-8;
+            for (int k = 0; k < sides; ++k) {
+                double angle = (k + .5) * 2 * 3.14159265358979323846 / sides;
+                if (nx * std::cos(angle) + nz * std::sin(angle) >
+                    std::max(radius * std::cos(3.14159265358979323846 / sides), std::max(centerX, centerZ)))
+                    return false;
+            }
+            return true;
+        }
         if (shape == "polygon") {
             constexpr double pi = 3.14159265358979323846;
             for (int k = 0; k < sides; ++k) {
@@ -662,12 +711,12 @@ bool resizeModelPart(StructurePart &part, QVector3D position, QVector3D size, QS
     }
     auto p = part;
     if (!p.shape.isEmpty() && p.rotation == QVector3D() && p.scale == QVector3D(1, 1, 1)) {
-        StructurePart generated;
-        auto state = p.blocks.empty() ? QString("minecraft:stone") : p.blocks[0].state;
-        if (!shapePart(p.shape, size, state, p.shapeHollow, p.shapeThickness, generated, error, p.shapeSides))
+        for (auto &v : p.shapeVertices)
+            for (int k = 0; k < 3; ++k)
+                v[k] *= size[k] / p.shapeSize[k];
+        p.shapeSize = size;
+        if (!regenerateShape(p, error))
             return false;
-        p.blocks = generated.blocks;
-        p.shapeSize = generated.shapeSize;
     } else {
         if (!bakePart(p, error))
             return false;

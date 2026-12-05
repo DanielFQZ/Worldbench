@@ -5,7 +5,8 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     QObject warningContext;
     QObject::connect(&engine, &QQmlEngine::warnings, &warningContext, [&](const QList<QQmlError> &warnings) {
         for (const auto &warning : warnings)
-            if (warning.description().contains("ReferenceError") || warning.description().contains("TypeError"))
+            if (warning.description().contains("ReferenceError") ||
+                warning.description().contains("TypeError"))
                 scriptErrors.append(warning.toString());
     });
     auto audioJar = qEnvironmentVariable("WORLDBENCH_AUDIO_JAR");
@@ -468,11 +469,22 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     auto handlePoint = [&](const QVariantMap &h) {
         return actualViewport->mapToScene({h["x"].toDouble(), h["y"].toDouble()}).toPoint();
     };
+    auto axisPoint = [&](const QVariantMap &control, int axis) {
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, handlePoint(control));
+        check(!b->gestureActive(), "clicking a control selects it without starting an edit");
+        for (auto item : actualViewport->builderOverlay()) {
+            auto g = item.toMap();
+            if (g["axisGizmo"].toBool() && g["axis"].toInt() == axis)
+                return handlePoint(g);
+        }
+        check(false, "selected control exposes requested XYZ axis");
+        return QPoint();
+    };
     auto widthHandle = findHandle(false, 0, 1);
     check(!widthHandle.empty(), "selected volume exposes face center handles");
     auto originalBox = b->selectionBoxes().back();
     auto originalGeometry = b->asset()->toJson();
-    auto handleStart = handlePoint(widthHandle), handleEnd = handleStart + QPoint(70, 0);
+    auto handleStart = axisPoint(widthHandle, 0), handleEnd = handleStart + QPoint(70, 0);
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, handleStart);
     QTest::mouseMove(window, handleEnd, 50);
     QTest::qWait(50);
@@ -489,7 +501,7 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     b->undo();
     auto cornerHandle = findHandle(false, -1, 7);
     check(!cornerHandle.empty(), "selected volume exposes corner handles");
-    handleStart = handlePoint(cornerHandle);
+    handleStart = axisPoint(cornerHandle, 0);
     handleEnd = handleStart + QPoint(45, -30);
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, handleStart);
     QTest::mouseMove(window, handleEnd, 50);
@@ -502,11 +514,20 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     b->select(firstPartId);
     actualViewport->builderView("front");
     QTest::qWait(80);
-    auto heightHandle = findHandle(true, 1, 2);
+    QVariantMap heightHandle;
+    for (auto item : actualViewport->builderOverlay()) {
+        auto h = item.toMap();
+        if (h["handle"].toBool() && h["shape"].toBool() && h["axis"].toInt() == 3 &&
+            (heightHandle.empty() ||
+             h["point"].toList()[1].toDouble() > heightHandle["point"].toList()[1].toDouble()))
+            heightHandle = h;
+    }
+    if (heightHandle.empty())
+        heightHandle = findHandle(true, 1, 2);
     check(!heightHandle.empty(), "selected shape exposes height handle");
     auto beforeShapeResize = b->asset()->toJson();
     auto beforePartCount = b->asset()->parts.size();
-    handleStart = handlePoint(heightHandle);
+    handleStart = axisPoint(heightHandle, 1);
     handleEnd = handleStart + QPoint(0, -60);
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, handleStart);
     QTest::mouseMove(window, handleEnd, 50);
@@ -621,6 +642,240 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     b->selectCells({QVector3D(0, 0, 0)});
     check(!b->selectedCells().empty(), "cell selection exists before asset switch");
     check(b->open(id) && b->selectedCells().empty(), "switching asset clears prior voxel selection");
+    // pre.5: use the real asset tab for every new input path, and the stdio
+    // bridge for commands that also need to be available to external clients.
+    auto advanced = b->create("Shape controls", "open");
+    check(!advanced.isEmpty() && QMetaObject::invokeMethod(window, "openAsset", Q_ARG(QVariant, advanced)),
+          "open advanced shape fixture");
+    QTest::qWait(100);
+    auto advancedEditor = window->findChild<QObject *>("assetEditor");
+    auto av = advancedEditor ? advancedEditor->findChild<Viewport *>("assetPreviewViewport") : nullptr;
+    check(av, "advanced fixture has actual viewport");
+    for (auto key : {"frame", "hollow", "subtract", "replace"})
+        b->setOption(key, false);
+    b->setOption("shape", "cuboid");
+    b->setOption("state", "minecraft:stone");
+    write("shape", {{"shape", "cuboid"}, {"size", QJsonArray{4, 4, 4}}, {"position", QJsonArray{0, 0, 0}}});
+    auto basePart = b->asset()->parts.back().id;
+    b->setTool("shape");
+    clickTool("builderMode_frame");
+    check(b->options()["frame"].toBool() && !b->options()["hollow"].toBool(),
+          "frame icon enables frame mode");
+    clickTool("builderMode_hollow");
+    check(b->options()["hollow"].toBool() && !b->options()["frame"].toBool(),
+          "shell and frame icons are exclusive");
+    clickTool("builderMode_hollow");
+    clickTool("builderMode_subtract");
+    clickTool("builderMode_replace");
+    check(b->options()["replace"].toBool() && !b->options()["subtract"].toBool(),
+          "replace and subtract icons are exclusive");
+    auto beforeReplace = b->asset()->toJson();
+    auto partCount = b->asset()->parts.size();
+    write("shape", {{"shape", "cuboid"},
+                    {"size", QJsonArray{4, 4, 4}},
+                    {"position", QJsonArray{2, 0, 0}},
+                    {"state", "minecraft:gold_block"}});
+    check(b->asset()->blocks.size() == 64 && b->asset()->parts.size() == partCount,
+          "replacement does not fill air or add outliner operations");
+    check(std::count_if(b->asset()->blocks.begin(), b->asset()->blocks.end(),
+                        [](auto &v) { return v.state == "minecraft:gold_block"; }) == 32,
+          "replacement affects exactly intersecting existing cells");
+    b->undo();
+    check(b->asset()->toJson() == beforeReplace, "replacement is one atomic undo");
+    clickTool("builderMode_replace");
+    auto advancedProject = [&](QVector3D p) {
+        auto q = av->viewProjection() * QVector4D(p + b->worldOffset(), 1);
+        return av->mapToScene({(q.x() / q.w() + 1) * av->width() / 2, (1 - q.y() / q.w()) * av->height() / 2})
+            .toPoint();
+    };
+    av->builderView("top");
+    QTest::qWait(80);
+    b->setOption("shape", "cylinder");
+    auto from = advancedProject({-3, 0, -3}), to = advancedProject({-1, 0, -2});
+    QTest::mousePress(window, Qt::LeftButton, Qt::ShiftModifier, from);
+    QTest::mouseEvent(QTest::MouseMove, window, Qt::NoButton, Qt::ShiftModifier, to, 40);
+    check(b->drawing() && b->drawingPart().shapeSize.x() == b->drawingPart().shapeSize.z(),
+          "native Shift constrains footprint to a circle");
+    int previewFaces = 0;
+    for (auto v : av->builderOverlay())
+        if (v.toMap()["id"] == "preview" && v.toMap()["surface"].toBool())
+            ++previewFaces;
+    check(previewFaces > 6, "live cylinder preview is its curved surface rather than a bounding cube");
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::ShiftModifier, to);
+    QTest::mouseMove(window, to + QPoint(0, -40), 30);
+    check(window->grabWindow().save(QCoreApplication::applicationDirPath() +
+                                    "/builder-evidence/live-shape.png"),
+          "capture live shape surface");
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, to + QPoint(0, -40));
+    check(!b->drawing() && b->asset()->parts.size() == partCount + 1,
+          "constrained native shape commits once");
+    b->undo();
+    b->setOption("shape", "wall");
+    from = advancedProject({-3, 0, -3});
+    to = advancedProject({-1, 0, -1});
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, from);
+    QTest::mouseMove(window, to, 40);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, to);
+    QTest::mouseMove(window, to + QPoint(0, -32), 30);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, to + QPoint(0, -32));
+    check(b->asset()->parts.size() == partCount + 1, "native diagonal wall created");
+    const auto &wall = b->asset()->parts.back();
+    auto wallBounds = wb::partBounds(wall);
+    check(wall.shape == "wall" && wallBounds.second.x() - wallBounds.first.x() > 2 &&
+              wallBounds.second.z() - wallBounds.first.z() > 2,
+          "wall follows both dragged coordinates");
+    b->undo();
+    b->setTool("block");
+    av->builderView("top");
+    QTest::qWait(80);
+    auto blank = av->mapToScene({10, 10}).toPoint();
+    QTest::mouseMove(window, blank, 30);
+    QTest::qWait(30);
+    bool ground = false, hover = false;
+    for (auto v : av->builderOverlay()) {
+        auto o = v.toMap();
+        ground |= o["id"] == "editing-ground";
+        hover |= o["id"] == "placement-hover";
+    }
+    check(ground && !hover, "finite visible ground leaves outside screen area unpickable");
+    auto blankBefore = b->asset()->toJson();
+    QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, blank);
+    b->setTool("shape");
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, blank);
+    check(!b->drawing() && b->asset()->toJson() == blankBefore,
+          "blank space cannot place block or start shape");
+    write("shape", {{"shape", "cuboid"}, {"position", QJsonArray{1, -4, 1}}, {"size", QJsonArray{1, 4, 1}}});
+    check(b->asset()->modelOrigin.y() == -4, "roots can extend below the pivot ground");
+    check(QTest::qWaitFor([&] { return !editor.assetInspector()->meshBusy(); }, 10000),
+          "root preview settles");
+    auto worldPoint = QVector3D(1, -4, 1) + b->worldOffset();
+    check(editor.assetInspector()->world().generated->cells.contains(editor.assetInspector()->world().key(
+              int(worldPoint.x()), int(worldPoint.y()), int(worldPoint.z()))),
+          "below-ground root exists in rendered voxel index");
+    b->undo();
+    write("shape", {{"shape", "cone"}, {"position", QJsonArray{8, 0, 0}}, {"size", QJsonArray{8, 8, 8}}});
+    auto coneId = b->asset()->parts.back().id;
+    b->select(coneId);
+    b->setTool("shape");
+    av->builderView("front");
+    QTest::qWait(80);
+    QVariantMap apex;
+    for (auto item : av->builderOverlay()) {
+        auto h = item.toMap();
+        if (h["handle"].toBool() && h["id"] == coneId && h["key"].toString().endsWith(":v32"))
+            apex = h;
+    }
+    check(!apex.empty(), "cone exposes its actual apex control");
+    auto ap = av->mapToScene({apex["x"].toDouble(), apex["y"].toDouble()}).toPoint();
+    auto coneBefore = b->asset()->toJson();
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, ap);
+    check(!b->gestureActive() && b->asset()->toJson() == coneBefore,
+          "selecting apex alone does not mutate geometry");
+    QPoint axisStart;
+    for (auto item : av->builderOverlay()) {
+        auto g = item.toMap();
+        if (g["axisGizmo"].toBool() && g["axis"].toInt() == 0)
+            axisStart = av->mapToScene({g["x"].toDouble(), g["y"].toDouble()}).toPoint();
+    }
+    check(!axisStart.isNull(), "apex selection exposes X axis");
+    auto axisEnd = axisStart + QPoint(70, 0);
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, axisStart);
+    QTest::mouseMove(window, axisEnd, 40);
+    check(b->gestureActive() && b->asset()->toJson() == coneBefore,
+          "apex drag previews without rebuilding committed geometry");
+    bool deformationSurface = false;
+    for (auto item : av->builderOverlay())
+        deformationSurface |= item.toMap()["id"] == "deformation-preview";
+    check(deformationSurface, "dragging an apex previews the actual deformed surface");
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, axisEnd);
+    check(!b->asset()->parts.back().shapeVertices.empty() && b->asset()->toJson() != coneBefore,
+          "axis drag commits eccentric cone geometry");
+    check(QTest::qWaitFor(
+              [&] {
+                  return !editor.assetInspector()->meshBusy() &&
+                         av->renderMetrics()->renderedMeshRevision.load() ==
+                             editor.assetInspector()->scene()->revision;
+              },
+              10000),
+          "deformed cone mesh has reached the renderer");
+    QTest::qWait(80);
+    check(window->grabWindow().save(QCoreApplication::applicationDirPath() +
+                                    "/builder-evidence/deformed-cone.png"),
+          "capture deformed cone controls");
+    b->undo();
+    check(b->asset()->toJson() == coneBefore, "apex deformation undoes in one step");
+    b->redo();
+    auto deformed = b->asset()->toJson();
+    check(b->save(), "save deformed mesh recipe");
+    b->discard(advanced);
+    check(b->open(advanced) && b->asset()->toJson() == deformed, "deformed shape survives save and reopen");
+    b->setTool("select");
+    b->select(basePart);
+    check(b->command("pivot", {{"position", QVariantList{7, 2, 6}}}), "offset asset pivot fixture");
+    auto findPart = [&](QString partId) {
+        for (auto p : b->asset()->parts)
+            if (p.id == partId)
+                return p;
+        return wb::StructurePart{};
+    };
+    auto originalPart = findPart(basePart);
+    auto pivot = b->asset()->pivot + b->asset()->modelOrigin;
+    auto localPivot = wb::partMatrix(originalPart).inverted().map(pivot);
+    QVector3D pos, rot, scale;
+    check(b->transform(pos, rot, scale) && pos == pivot + b->worldOffset(),
+          "part gizmo is anchored at asset pivot");
+    b->beginGesture();
+    b->previewTransform({{"rotationY", 90}, {"scaleX", 2}});
+    check((wb::partMatrix(findPart(basePart)).map(localPivot) - pivot).length() < .001f,
+          "rotation and scale preserve the asset pivot exactly");
+    b->endGesture();
+    b->undo();
+    check(findPart(basePart) == originalPart, "pivot transform undoes exactly");
+    write("shape", {{"shape", "pyramid"},
+                    {"position", QJsonArray{0, 0, 9}},
+                    {"size", QJsonArray{8, 8, 8}},
+                    {"sides", 5}});
+    auto pyramidId = b->asset()->parts.back().id;
+    b->setTool("shape");
+    b->select(pyramidId);
+    QTest::qWait(60);
+    auto sideControl = findTool(window->contentItem(), "builderSelectedSides");
+    check(sideControl && sideControl->isVisible(), "selected pyramid has a side-count control in details");
+    auto beforeSides = findPart(pyramidId);
+    QTest::mouseClick(
+        window, Qt::LeftButton, Qt::NoModifier,
+        sideControl->mapToScene({sideControl->width() - 10, sideControl->height() / 2}).toPoint());
+    check(findPart(pyramidId).shapeSides == 6 && findPart(pyramidId).blocks != beforeSides.blocks,
+          "details spinbox changes pyramid topology and voxels");
+    b->undo();
+    check(findPart(pyramidId) == beforeSides, "side-count change undoes exactly");
+    write("shape", {{"shape", "polygon"},
+                    {"position", QJsonArray{10, 0, 10}},
+                    {"size", QJsonArray{8, 8, 8}},
+                    {"sides", 5}});
+    auto polygonId = b->asset()->parts.back().id;
+    write("shapeParameters", {{"id", polygonId}, {"sides", 7}});
+    check(findPart(polygonId).shapeSides == 7, "stdio MCP can edit polygon side count");
+    auto mesh = wb::shapeSurface(findPart(polygonId));
+    mesh.vertices[1] += QVector3D(2, 0, -2);
+    mesh.vertices[8] += QVector3D(-1, 2, 3);
+    QJsonArray vertices;
+    for (auto p : mesh.vertices)
+        vertices.append(QJsonArray{p.x(), p.y(), p.z()});
+    write("shapeVertices", {{"id", polygonId}, {"vertices", vertices}});
+    check(findPart(polygonId).shapeVertices == mesh.vertices,
+          "stdio MCP applies independent irregular polygon controls");
+    auto beforeInvalid = b->asset()->toJson();
+    vertices[0] = QJsonArray{"bad", 0, 0};
+    bridge.call(
+        "creation",
+        {{"action", "model"},
+         {"operation", "shapeVertices"},
+         {"data",
+          QJsonObject{{"id", polygonId}, {"vertices", vertices}, {"draft_revision", double(b->revision())}}},
+         {"expected_revision", double(editor.revision())}},
+        true);
+    check(b->asset()->toJson() == beforeInvalid, "invalid vertex command rejects atomically over real stdio");
     b->discardAll();
     bridge.kill();
     check(scriptErrors.empty(), "building interactions produce no QML reference/type errors");

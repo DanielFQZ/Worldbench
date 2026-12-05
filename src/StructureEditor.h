@@ -69,6 +69,8 @@ class StructureEditor : public QObject {
     void setSelectionNormal(QVector3D normal) { m_normal = normal; }
     void drawBegin(QVector3D point);
     void drawMove(QVector3D point);
+    void constrainDraw(bool enabled) { m_drawConstrained = enabled; }
+    wb::StructurePart drawingPart() const;
     void drawEnd(bool cancel = false);
     bool drawing() const { return m_drawing; }
     QVector3D drawStart() const { return m_drawStart; }
@@ -109,16 +111,32 @@ class StructureEditor : public QObject {
     std::vector<SelectionBox> m_boxes;
     QString m_activeBox;
     QVector3D m_normal{0, 1, 0};
-    QVariantMap m_options{
-        {"shape", "cuboid"}, {"height", 4},       {"sides", 6},        {"sound", true},
-        {"boxHeight", 4},    {"width", 4},        {"depth", 4},        {"state", "minecraft:stone"},
-        {"hollow", false},   {"thickness", 1},    {"subtract", false}, {"selectionMode", "part"},
-        {"through", false},  {"pushDistance", 1}, {"clipHeight", 384}, {"count", 3},
-        {"spacing", 5},      {"rotationStep", 15}};
+    QVariantMap m_options{{"shape", "cuboid"},
+                          {"height", 4},
+                          {"sides", 6},
+                          {"sound", true},
+                          {"boxHeight", 4},
+                          {"width", 4},
+                          {"depth", 4},
+                          {"state", "minecraft:stone"},
+                          {"hollow", false},
+                          {"frame", false},
+                          {"replace", false},
+                          {"stepDepth", 2},
+                          {"thickness", 1},
+                          {"subtract", false},
+                          {"selectionMode", "part"},
+                          {"through", false},
+                          {"pushDistance", 1},
+                          {"clipHeight", 384},
+                          {"count", 3},
+                          {"spacing", 5},
+                          {"rotationStep", 15}};
     std::optional<Snapshot> m_gesture;
     std::optional<History> m_boxGesture, m_gestureHistory;
     int m_drawHeight = 1;
     bool m_drawing = false;
+    bool m_drawConstrained = false;
     QVector3D m_drawStart, m_drawCurrent;
     QString m_selectionPart;
     uint64_t m_revision = 0, m_checkRevision = 0;
