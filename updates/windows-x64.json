@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v0.26.4-pre.17",
+      "tag_name": "v1.0.0",
       "draft": false,
-      "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v0.26.4-pre.17",
-      "body": "本版可在工程大纲选择“环境 → 水面”，直接输入或拖动海平面高度，无需重建项目。拖动时轻量预览，松手后统一更新实际水体、岸边材质及相关散布；支持一次撤销、重做和Esc取消。\n\n新建“丘陵”改用有固定种子的多层柏林噪波，旧工程继续保留原算法和原地形。采用新丘陵算法的项目使用新工程格式，请使用pre.17或之后支持该格式的版本打开。\n\n地形制作软件公开功能调研和分阶段建议见 DEVELOPMENT.md §12.11，本版未提前实施资产编辑器、侵蚀或河流改版。\n\n发布包经过完整37项测试套件、真实stdio MCP测试和隔离更新核验。项目、共享库与.wbasset保持原有方式，更新保留用户资产。用户验收项见TESTING.md UW01–UW07。\n\nWindows安装器为项目自签名；已安装软件可通过内置更新获取本预发布。\n",
+      "prerelease": false,
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.0.0",
+      "body": "Worldbench 1.0.0 正式版。以用户已验证的 pre.17 为基础，完成全仓模块审计与发布前稳定性加固。\n\n本轮修复：\n- 修复 Release 构建异常清理配置，任务失败或取消后正确释放临时资源。\n- 修复撤销/重做与资产文件写入的先后顺序；重新计算失败时保留原工程和原 .wbasset 文件。\n- 加固 EXR 天空图尺寸/内存预算与错误处理，修复解码失败、缺少颜色通道时的资源泄漏。\n\n当前支持目录项目、项目/共享 .wbasset 资产库、地形实例分层编辑、PCG散布与地表材质、结构导入放置、可编辑海平面、柏林丘陵、全图渲染截图、真实MCP接口及Minecraft Java 1.20.1导出。\n\n发布检查包括完整37项自动测试套件、升级后正式程序的真实stdio MCP、pre.17到1.0的隔离升级和资产文件保留核验。审计详情见DEVELOPMENT.md §12.12，唯一验收单为TESTING.md（R1）。不宣称全部硬件或16K满负载实时编辑已经认证。\n\n下一阶段：开放/封闭结构编辑器与方块建筑工具（先确认具体交互）、路网与独立水体、PCG节点与交互优化。地形制作、侵蚀与高度图修改器暂缓。\n\n已安装用户可从软件内“检查更新”升级。安装器采用项目自签名证书，Windows首次运行可能提示发布者未受信任。更新保留工程与资产库。\n",
       "assets": [
         {
-          "name": "Worldbench-0.26.4-pre.17-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v0.26.4-pre.17/Worldbench-0.26.4-pre.17-setup.exe",
-          "size": 41522656,
-          "digest": "sha256:e054b67563dbeb66f404acb826ad8c3d083af70d9e0470a491d970f33b4a8260"
+          "name": "Worldbench-1.0.0-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.0.0/Worldbench-1.0.0-setup.exe",
+          "size": 41604888,
+          "digest": "sha256:4cbe7b91b616f75fc43957e44aec4dfbd0c1ac5a21e1f6d36f15063b81dfa41d"
         },
         {
-          "name": "Worldbench-0.26.4-pre.17-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v0.26.4-pre.17/Worldbench-0.26.4-pre.17-win-x64.zip",
-          "size": 51851457,
-          "digest": "sha256:2ad25339a9695dc882b05e64b0e6778c0d9ae5a80b6adfd187a29f8f2a9e2093"
+          "name": "Worldbench-1.0.0-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.0.0/Worldbench-1.0.0-win-x64.zip",
+          "size": 51971799,
+          "digest": "sha256:3b34de32d066e21c078088f2b60f126fc64e80363b9f459241ec4954839c6762"
         }
       ]
     }
