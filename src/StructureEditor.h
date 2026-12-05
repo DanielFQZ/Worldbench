@@ -41,11 +41,12 @@ class StructureEditor : public QObject {
     bool gestureActive() const { return bool(m_gesture) || bool(m_boxGesture); }
     uint64_t revision() const { return m_revision; }
     Q_INVOKABLE void select(const QString &id, bool toggle = false);
-    void beginGesture();
-    void endGesture(bool cancel = false);
+    Q_INVOKABLE void beginGesture();
+    Q_INVOKABLE void endGesture(bool cancel = false);
     void previewTransform(const QVariantMap &delta);
     bool transform(QVector3D &position, QVector3D &rotation, QVector3D &scale) const;
     QVector3D worldOffset() const;
+    QVector3D editingPivot() const;
     const wb::StructureAsset *asset() const;
     std::vector<wb::CaveMarker> markers() const;
     QStringList selected() const { return m_selected; }
@@ -133,6 +134,7 @@ class StructureEditor : public QObject {
                           {"spacing", 5},
                           {"rotationStep", 15}};
     std::optional<Snapshot> m_gesture;
+    bool m_gestureEvaluated = false;
     std::optional<History> m_boxGesture, m_gestureHistory;
     int m_drawHeight = 1;
     bool m_drawing = false;

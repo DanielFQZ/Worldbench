@@ -5,6 +5,8 @@
 namespace wb {
 inline constexpr size_t ModelBlockLimit = 2000000;
 BlockState transformStructureState(BlockState state, int turn, bool mirrorX, bool mirrorZ);
+QVector3D partPivot(const StructurePart &part);
+bool evaluateModifiers(const StructurePart &source, StructurePart &result, QString &error);
 QMatrix4x4 partMatrix(const StructurePart &part);
 void initializeParts(StructureAsset &asset);
 // Atomic: no observable change to asset on invalid geometry or resource limits.
@@ -18,6 +20,15 @@ struct ShapeSurface {
     std::vector<QVector3D> vertices;
     std::vector<std::vector<int>> faces;
 };
+struct ShapeControl {
+    QString key, action;
+    QVector3D point;
+    int axis = -1, axes = 7;
+    std::vector<int> indices;
+};
+std::vector<ShapeControl> shapeControls(const StructurePart &part);
+StructurePart moveShapeControl(const StructurePart &part, const ShapeControl &control, QVector3D delta);
+void snapShapeDimensions(StructurePart &part);
 ShapeSurface shapeSurface(const StructurePart &part);
 std::vector<std::pair<int, int>> shapeEdges(const ShapeSurface &surface);
 bool regenerateShape(StructurePart &part, QString &error);

@@ -82,11 +82,11 @@ Item {
     readonly property var selectedPart: (viewState.parts || []).find(p => p.selected) || ({})
     readonly property var selectedItem: (viewState.parts || []).concat(viewState.openings || []).find(p => p.selected) || ({})
     readonly property bool hasSelection: (viewState.selection || []).length > 0 || (viewState.selectedCells || 0) > 0
-    onActiveToolChanged: panelExpanded = true
+    onActiveToolChanged: panelExpanded = activeTool !== "select"
     function tool(id) {
         const collapse = activeTool === id && panelExpanded;
         builder.tool = id;
-        panelExpanded = !collapse;
+        panelExpanded = id !== "select" && !collapse;
         if (id === "pivot")
             root.buildingViewport.gizmoMode = 0;
         root.buildingViewport.forceActiveFocus();
@@ -283,7 +283,7 @@ Item {
                                             Layout.topMargin: 0
                                         }
                                         GridLayout {
-                                            columns: 3
+                                            columns: 4
                                             Layout.fillWidth: true
                                             rowSpacing: 8
                                             columnSpacing: 6
@@ -348,7 +348,7 @@ Item {
                                                         implicitWidth: 44
                                                         implicitHeight: 36
                                                         glyph: "shape_" + modelData.id
-                                                        hint: modelData.name
+                                                        hint: modelData.id === "stairs" ? "楼梯：自动吸附为等高、等深的台阶。" : modelData.id === "slope" ? "斜坡：连续坡度按方块离散，不使用楼梯的等高等深约束。" : modelData.name
                                                         checkable: true
                                                         checked: builder.options.shape === modelData.id
                                                         onClicked: builder.setOption("shape", modelData.id)
@@ -378,34 +378,77 @@ Item {
                                                 onValueModified: builder.setOption("sides", value)
                                             }
                                         }
+                                        Rectangle {
+                                            Layout.fillWidth: true
+                                            Layout.topMargin: 8
+                                            implicitHeight: 1
+                                            color: Theme.border
+                                        }
+                                        SectionTitle {
+                                            text: "生成模式"
+                                            Layout.topMargin: 4
+                                        }
                                         RowLayout {
+                                            Layout.fillWidth: true
                                             spacing: 6
                                             Repeater {
                                                 model: [
-                                                    {key:"hollow", name:"空心", hint:"仅生成外壳，保留内部空腔。与框架模式互斥。"},
-                                                    {key:"frame", name:"框架", hint:"只生成结构边缘骨架。与空心模式互斥，可调整骨架粗细。"},
-                                                    {key:"subtract", name:"减去", hint:"删除形状覆盖的已有方块，不新增部件。与替换互斥。"},
-                                                    {key:"replace", name:"替换", hint:"只替换与形状相交的已有方块材质，不填充空气。与减去互斥。"}
+                                                    {
+                                                        key: "hollow",
+                                                        name: "空心",
+                                                        hint: "仅生成外壳，保留内部空腔。与框架模式互斥。"
+                                                    },
+                                                    {
+                                                        key: "frame",
+                                                        name: "框架",
+                                                        hint: "只生成结构边缘骨架。与空心模式互斥，可调整骨架粗细。"
+                                                    },
+                                                    {
+                                                        key: "subtract",
+                                                        name: "减去",
+                                                        hint: "删除形状覆盖的已有方块，不新增部件。与替换互斥。"
+                                                    },
+                                                    {
+                                                        key: "replace",
+                                                        name: "替换",
+                                                        hint: "只替换与形状相交的已有方块材质，不填充空气。与减去互斥。"
+                                                    }
                                                 ]
                                                 delegate: ColumnLayout {
                                                     required property var modelData
                                                     spacing: 2
                                                     ViewportIconButton {
-                                                        objectName: "builderMode_"+modelData.key
-                                                        implicitWidth:44; implicitHeight:36
-                                                        glyph:"mode_"+modelData.key
-                                                        hint:modelData.hint
+                                                        objectName: "builderMode_" + modelData.key
+                                                        implicitWidth: 44
+                                                        implicitHeight: 36
+                                                        glyph: "mode_" + modelData.key
+                                                        hint: modelData.hint
                                                         checked: !!builder.options[modelData.key]
-                                                        onClicked: builder.setOption(modelData.key,!builder.options[modelData.key])
+                                                        onClicked: builder.setOption(modelData.key, !builder.options[modelData.key])
                                                     }
-                                                    Label { text:modelData.name; color:Theme.secondary; font.pixelSize:11; Layout.alignment:Qt.AlignHCenter }
+                                                    Label {
+                                                        text: modelData.name
+                                                        color: Theme.secondary
+                                                        font.pixelSize: 11
+                                                        Layout.alignment: Qt.AlignHCenter
+                                                    }
                                                 }
                                             }
                                         }
                                         RowLayout {
                                             visible: builder.options.shape === "stairs"
-                                            Label { text:"台阶深度 / 格"; color:Theme.secondary; Layout.fillWidth:true }
-                                            WorkbenchSpinBox { from:1; to:128; value:builder.options.stepDepth; Layout.preferredWidth:100; onValueModified:builder.setOption("stepDepth",value) }
+                                            Label {
+                                                text: "台阶深度 / 格"
+                                                color: Theme.secondary
+                                                Layout.fillWidth: true
+                                            }
+                                            WorkbenchSpinBox {
+                                                from: 1
+                                                to: 128
+                                                value: builder.options.stepDepth
+                                                Layout.preferredWidth: 100
+                                                onValueModified: builder.setOption("stepDepth", value)
+                                            }
                                         }
                                         RowLayout {
                                             Layout.fillWidth: true
@@ -423,7 +466,6 @@ Item {
                                                 onValueModified: builder.setOption("thickness", value)
                                             }
                                         }
-
                                     }
                                     ColumnLayout {
                                         Layout.fillWidth: true
@@ -555,7 +597,7 @@ Item {
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         spacing: 8
-                                        visible: root.activeTool === "select" || root.activeTool === "box"
+                                        visible: root.activeTool === "box"
                                         SectionTitle {
                                             text: "选择范围"
                                             Layout.topMargin: 0
@@ -636,41 +678,6 @@ Item {
                                                 })
                                             }
                                         }
-                                        RowLayout {
-                                            Layout.fillWidth: true
-                                            Label {
-                                                text: "阵列数量"
-                                                color: Theme.secondary
-                                                Layout.fillWidth: true
-                                            }
-                                            WorkbenchSpinBox {
-                                                Layout.preferredWidth: 128
-                                                from: 2
-                                                to: 128
-                                                value: builder.options.count
-                                                onValueModified: builder.setOption("count", value)
-                                            }
-                                        }
-                                        RowLayout {
-                                            Layout.fillWidth: true
-                                            Label {
-                                                text: "X 间距 / 格"
-                                                color: Theme.secondary
-                                                Layout.fillWidth: true
-                                            }
-                                            WorkbenchSpinBox {
-                                                Layout.preferredWidth: 128
-                                                from: -512
-                                                to: 512
-                                                value: builder.options.spacing
-                                                onValueModified: builder.setOption("spacing", value)
-                                            }
-                                        }
-                                        ToolAction {
-                                            text: "生成阵列"
-                                            enabled: root.hasSelection
-                                            onClicked: builder.command("array")
-                                        }
                                         ToolAction {
                                             text: "合并选中部件"
                                             enabled: (root.viewState.selection || []).length > 1
@@ -686,7 +693,7 @@ Item {
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         spacing: 8
-                                        visible: ["shape", "block", "select", "box"].includes(root.activeTool)
+                                        visible: ["shape", "block", "box"].includes(root.activeTool)
                                         SectionTitle {
                                             text: (root.activeTool === "select" || root.activeTool === "box") ? "替换材质" : "绘制材质"
                                         }
@@ -698,7 +705,7 @@ Item {
                                             onMaterialChosen: state => builder.setOption("state", state)
                                         }
                                         ToolAction {
-                                            visible: root.activeTool === "select" || root.activeTool === "box"
+                                            visible: root.activeTool === "box"
                                             text: "替换选中内容的材质"
                                             enabled: root.hasSelection
                                             onClicked: builder.command("material")
@@ -1036,19 +1043,6 @@ Item {
                                         c.strokeRect(...b.rectangle);
                                         continue;
                                     }
-                                    if (b.axisGizmo) {
-                                        c.globalAlpha=1; c.strokeStyle=b.color; c.fillStyle=b.color; c.lineWidth=2;
-                                        c.beginPath();c.moveTo(b.fromX,b.fromY);c.lineTo(b.x,b.y);c.stroke();
-                                        c.beginPath();c.arc(b.x,b.y,4,0,Math.PI*2);c.fill();
-                                        c.font="bold 12px sans-serif";c.fillText(["X","Y","Z"][b.axis],b.x+7,b.y-5);
-                                        continue;
-                                    }
-                                    if (b.surface) {
-                                        c.strokeStyle=b.color;c.fillStyle=b.color;c.lineWidth=1.2;c.beginPath();
-                                        b.points.forEach((p,i)=>{if(i)c.lineTo(p.x,p.y);else c.moveTo(p.x,p.y);});
-                                        if(!b.line){c.closePath();c.globalAlpha=b.opacity;c.fill();}
-                                        c.globalAlpha=b.line?b.opacity:.6;c.stroke();c.globalAlpha=1;continue;
-                                    }
                                     if (b.handle) {
                                         c.globalAlpha = .9;
                                         c.lineWidth = 1;
@@ -1134,6 +1128,20 @@ Item {
                         GizmoOverlay {
                             anchors.fill: parent
                             viewport: preview
+                            visible: !preview.builderControlGizmo.active
+                        }
+                        GizmoOverlay {
+                            anchors.fill: parent
+                            viewport: preview
+                            overlay: preview.builderControlGizmo
+                        }
+                        Label {
+                            anchors.top: parent.top
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.margins: 12
+                            visible: preview.buildingPreviewBusy
+                            text: "正在生成方块预览…"
+                            color: Theme.secondary
                         }
                         Label {
                             anchors.bottom: parent.bottom
@@ -1232,62 +1240,341 @@ Item {
                         height: 1
                         color: Theme.border
                     }
-                    ColumnLayout {
+                    ScrollView {
+                        id: detailsScroll
+                        objectName: "builderDetailsScroll"
+                        contentWidth: availableWidth
+                        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                        padding: 10
                         Layout.fillWidth: true
-                        Layout.margins: 12
-                        spacing: 12
-                        Label {
-                            text: "详细信息"
-                            font.bold: true
-                        }
-                        WorkbenchTextField {
-                            Layout.fillWidth: true
-                            visible: (root.viewState.selection || []).length === 1
-                            text: root.selectedItem.name || ""
-                            placeholderText: "所选部件 / 开口名称"
-                            onEditingFinished: {
-                                if (text)
-                                    builder.command("rename", {
-                                        name: text
-                                    });
+                        Layout.preferredHeight: Math.min(520, parent.height * .58)
+                        clip: true
+                        ColumnLayout {
+                            width: detailsScroll.availableWidth
+                            spacing: 12
+                            Label {
+                                text: "详细信息"
+                                font.bold: true
                             }
-                        }
-                        Label {
-                            Layout.fillWidth: true
-                            wrapMode: Text.WordWrap
-                            color: Theme.secondary
-                            text: root.selectedPart.id ? ((root.selectedPart.subtract ? "减去部件" : "实体部件") + " · " + root.selectedPart.blocks + " 方块") : "选择部件以查看详情"
-                        }
-                        RowLayout {
-                            visible: root.selectedPart.shape === "pyramid" || root.selectedPart.shape === "polygon"
-                            Layout.fillWidth:true
-                            Label { text: root.selectedPart.shape === "pyramid" ? "底面棱数" : "多边形边数"; color:Theme.secondary; Layout.fillWidth:true }
-                            WorkbenchSpinBox {
-                                objectName:"builderSelectedSides"
-                                from:3;to:32;value:root.selectedPart.shapeSides||4;Layout.preferredWidth:100
-                                onValueModified:builder.command("shapeParameters",{id:root.selectedPart.id,sides:value})
+                            WorkbenchTextField {
+                                Layout.fillWidth: true
+                                visible: (root.viewState.selection || []).length === 1
+                                text: root.selectedItem.name || ""
+                                placeholderText: "所选部件 / 开口名称"
+                                onEditingFinished: {
+                                    if (text)
+                                        builder.command("rename", {
+                                            name: text
+                                        });
+                                }
                             }
-                        }
-                        Label {
-                            visible: root.selectedPart.shape === "pyramid" || root.selectedPart.shape === "polygon"
-                            text:"改变边数会重建规则轮廓，可撤销。";color:Theme.muted;font.pixelSize:11;wrapMode:Text.WordWrap;Layout.fillWidth:true
-                        }
-                        RowLayout {
-                            visible:root.selectedPart.shape === "stairs";Layout.fillWidth:true
-                            Label { text:"台阶深度"; color:Theme.secondary;Layout.fillWidth:true }
-                            WorkbenchSpinBox { from:1;to:128;value:root.selectedPart.shapeStepDepth||2;Layout.preferredWidth:100;onValueModified:builder.command("shapeParameters",{id:root.selectedPart.id,stepDepth:value}) }
-                        }
-                        ToolAction {
-                            text: "删除选中 · Delete"
-                            enabled: (root.viewState.selection || []).length > 0
-                            onClicked: builder.command("remove")
-                        }
-                        Label {
-                            Layout.fillWidth: true
-                            wrapMode: Text.WordWrap
-                            color: Theme.muted
-                            font.pixelSize: 11
-                            text: "形状是独立部件；方块编辑与选区修改记录为撤销步骤。点击顶点、边或面后，拖动 XYZ 轴调整。部件变换围绕资产枢轴。"
+                            Label {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                color: Theme.secondary
+                                text: root.selectedPart.id ? ((root.selectedPart.subtract ? "减去部件" : "实体部件") + " · " + root.selectedPart.blocks + " 方块") : "选择部件以查看详情"
+                            }
+                            RowLayout {
+                                visible: root.selectedPart.shape === "pyramid" || root.selectedPart.shape === "polygon"
+                                Layout.fillWidth: true
+                                Label {
+                                    text: root.selectedPart.shape === "pyramid" ? "底面棱数" : "多边形边数"
+                                    color: Theme.secondary
+                                    Layout.fillWidth: true
+                                }
+                                WorkbenchSpinBox {
+                                    objectName: "builderSelectedSides"
+                                    from: 3
+                                    to: 32
+                                    value: root.selectedPart.shapeSides || 4
+                                    Layout.preferredWidth: 100
+                                    onValueModified: builder.command("shapeParameters", {
+                                        id: root.selectedPart.id,
+                                        sides: value
+                                    })
+                                }
+                            }
+                            Label {
+                                visible: root.selectedPart.shape === "pyramid" || root.selectedPart.shape === "polygon"
+                                text: "改变边数会重建规则轮廓，可撤销。"
+                                color: Theme.muted
+                                font.pixelSize: 11
+                                wrapMode: Text.WordWrap
+                                Layout.fillWidth: true
+                            }
+                            RowLayout {
+                                visible: root.selectedPart.shape === "stairs"
+                                Layout.fillWidth: true
+                                Label {
+                                    text: "台阶深度"
+                                    color: Theme.secondary
+                                    Layout.fillWidth: true
+                                }
+                                WorkbenchSpinBox {
+                                    from: 1
+                                    to: 128
+                                    value: root.selectedPart.shapeStepDepth || 2
+                                    Layout.preferredWidth: 100
+                                    onValueModified: builder.command("shapeParameters", {
+                                        id: root.selectedPart.id,
+                                        stepDepth: value
+                                    })
+                                }
+                            }
+                            Repeater {
+                                model: [
+                                    {
+                                        key: "position",
+                                        name: "位移",
+                                        min: -4096,
+                                        max: 4096
+                                    },
+                                    {
+                                        key: "rotation",
+                                        name: "旋转 / 90°",
+                                        min: -360,
+                                        max: 360
+                                    },
+                                    {
+                                        key: "scale",
+                                        name: "缩放",
+                                        min: 1,
+                                        max: 16
+                                    }
+                                ]
+                                delegate: ColumnLayout {
+                                    required property var modelData
+                                    property var transformInfo: modelData
+                                    visible: !!root.selectedPart.id
+                                    Layout.fillWidth: true
+                                    Label {
+                                        text: parent.transformInfo.name
+                                        color: Theme.secondary
+                                    }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 4
+                                        Repeater {
+                                            model: 3
+                                            delegate: ColumnLayout {
+                                                required property int index
+                                                Layout.fillWidth: true
+                                                Layout.minimumWidth: 0
+                                                Layout.preferredWidth: 1
+                                                Label {
+                                                    text: ["X", "Y", "Z"][index]
+                                                    color: ["#ef6666", "#76d789", "#70a9ff"][index]
+                                                }
+                                                WorkbenchSpinBox {
+                                                    objectName: "builderPart_" + transformInfo.key + "_" + index
+                                                    onScrubStarted: builder.beginGesture()
+                                                    onScrubFinished: function (cancelled) {
+                                                        builder.endGesture(cancelled);
+                                                    }
+                                                    compact: true
+                                                    Layout.fillWidth: true
+                                                    Layout.minimumWidth: 0
+                                                    Layout.preferredWidth: 1
+                                                    from: transformInfo.min
+                                                    to: transformInfo.max
+                                                    stepSize: transformInfo.key === "rotation" ? 90 : 1
+                                                    value: (root.selectedPart[transformInfo.key] || [0, 0, 0])[index]
+                                                    onValueModified: {
+                                                        let v = (root.selectedPart[transformInfo.key] || [0, 0, 0]).slice();
+                                                        v[index] = value;
+                                                        let data = {
+                                                            id: root.selectedPart.id
+                                                        };
+                                                        data[transformInfo.key] = v;
+                                                        builder.command("transform", data);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                visible: !!root.selectedPart.id
+                                Layout.fillWidth: true
+                                implicitHeight: 1
+                                color: Theme.border
+                            }
+                            RowLayout {
+                                visible: !!root.selectedPart.id
+                                Layout.fillWidth: true
+                                Label {
+                                    text: "修改器"
+                                    font.bold: true
+                                    Layout.fillWidth: true
+                                }
+                                WorkbenchButton {
+                                    objectName: "builderAddArrayModifier"
+                                    text: "＋ 阵列"
+                                    onClicked: builder.command("modifier", {
+                                        id: root.selectedPart.id,
+                                        operation: "add"
+                                    })
+                                }
+                            }
+                            Repeater {
+                                model: root.selectedPart.modifiers || []
+                                delegate: Frame {
+                                    id: modifierCard
+                                    required property var modelData
+                                    required property int index
+                                    Layout.fillWidth: true
+                                    function change(data) {
+                                        data.id = root.selectedPart.id;
+                                        data.modifierId = modelData.id;
+                                        data.operation = data.operation || "update";
+                                        builder.command("modifier", data);
+                                    }
+                                    ColumnLayout {
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        spacing: 6
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            WorkbenchCheckBox {
+                                                text: "阵列"
+                                                checked: modifierCard.modelData.enabled
+                                                onToggled: modifierCard.change({
+                                                    enabled: checked
+                                                })
+                                                Layout.fillWidth: true
+                                            }
+                                            WorkbenchButton {
+                                                Layout.preferredWidth: 30
+                                                text: "↑"
+                                                enabled: modifierCard.index > 0
+                                                onClicked: modifierCard.change({
+                                                    operation: "move",
+                                                    direction: -1
+                                                })
+                                            }
+                                            WorkbenchButton {
+                                                Layout.preferredWidth: 30
+                                                text: "×"
+                                                onClicked: modifierCard.change({
+                                                    operation: "remove"
+                                                })
+                                            }
+                                        }
+                                        RowLayout {
+                                            Label {
+                                                text: "数量"
+                                                Layout.fillWidth: true
+                                            }
+                                            WorkbenchSpinBox {
+                                                objectName: "builderArrayCount"
+                                                Layout.preferredWidth: 100
+                                                from: 2
+                                                to: 128
+                                                value: modifierCard.modelData.count
+                                                onValueModified: modifierCard.change({
+                                                    count: value
+                                                })
+                                            }
+                                        }
+                                        Repeater {
+                                            model: [
+                                                {
+                                                    key: "relativeOffset",
+                                                    flag: "relative",
+                                                    name: "相对偏移 ×尺寸"
+                                                },
+                                                {
+                                                    key: "constantOffset",
+                                                    flag: "constant",
+                                                    name: "固定偏移 / 格"
+                                                }
+                                            ]
+                                            delegate: ColumnLayout {
+                                                required property var modelData
+                                                property var offsetInfo: modelData
+                                                Layout.fillWidth: true
+                                                WorkbenchCheckBox {
+                                                    text: offsetInfo.name
+                                                    checked: modifierCard.modelData[offsetInfo.flag]
+                                                    onToggled: {
+                                                        let d = {};
+                                                        d[offsetInfo.flag] = checked;
+                                                        modifierCard.change(d);
+                                                    }
+                                                }
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 4
+                                                    Repeater {
+                                                        model: 3
+                                                        delegate: WorkbenchTextField {
+                                                            required property int index
+                                                            Layout.fillWidth: true
+                                                            Layout.minimumWidth: 0
+                                                            Layout.preferredWidth: 1
+                                                            text: String(modifierCard.modelData[offsetInfo.key][index])
+                                                            leftPadding: 18
+                                                            Label {
+                                                                text: ["X", "Y", "Z"][parent.index]
+                                                                anchors.left: parent.left
+                                                                anchors.leftMargin: 5
+                                                                anchors.verticalCenter: parent.verticalCenter
+                                                                color: ["#ef6666", "#76d789", "#70a9ff"][parent.index]
+                                                                font.pixelSize: 10
+                                                            }
+                                                            validator: DoubleValidator {
+                                                                bottom: -4096
+                                                                top: 4096
+                                                                decimals: 3
+                                                                locale: "en_US"
+                                                            }
+                                                            onEditingFinished: {
+                                                                let value = Number(text);
+                                                                if (!isFinite(value))
+                                                                    return;
+                                                                let v = modifierCard.modelData[offsetInfo.key].slice();
+                                                                v[index] = offsetInfo.flag === "constant" ? Math.round(value) : value;
+                                                                let d = {};
+                                                                d[offsetInfo.key] = v;
+                                                                modifierCard.change(d);
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        WorkbenchButton {
+                                            objectName: "builderApplyArrayModifier"
+                                            Layout.fillWidth: true
+                                            text: "应用 · 烘焙到部件"
+                                            onClicked: modifierCard.change({
+                                                operation: "apply"
+                                            })
+                                        }
+                                    }
+                                }
+                            }
+                            Label {
+                                visible: (root.selectedPart.modifiers || []).length > 0
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                color: Theme.muted
+                                font.pixelSize: 11
+                                text: "按顺序计算；相对偏移按部件尺寸换算并吸附到格。应用会烘焙本项及之前的修改器，可撤销。"
+                            }
+                            ToolAction {
+                                text: "删除选中 · Delete"
+                                enabled: (root.viewState.selection || []).length > 0
+                                onClicked: builder.command("remove")
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                color: Theme.muted
+                                font.pixelSize: 11
+                                text: "形状是独立部件；方块编辑与选区修改记录为撤销步骤。点击顶点、边或面后，拖动 XYZ 轴调整。部件变换围绕自身枢轴。选中部件按 P 编辑部件枢轴，取消选择后按 P 编辑资产枢轴。"
+                            }
                         }
                     }
                 }

@@ -38,18 +38,32 @@ QJsonArray toolList() {
         "Inspect or edit the shared PCG/asset/road/cave creation state. "
         "action=inspect/new_graph/split_graph/new_volume/store_pcg_asset/import_asset/place_asset/road_node/"
         "edit/file/"
-        "cave_analysis. set_sea_level(y=integer -64..319) changes actual sea level with one undo. Filesystem actions: library_refresh; library_scope(kind=project/shared); "
+        "cave_analysis. set_sea_level(y=integer -64..319) changes actual sea level with one undo. Filesystem "
+        "actions: library_refresh; library_scope(kind=project/shared); "
         "library_folder(path); library_move_folder(path=old,name=new); library_delete_folder(path); "
         "library_rename(id,name); library_move(id,path=folder); library_copy(id,kind=project/shared); "
         "library_delete(id); project_copy(path=parent,name); project_open(path); project_save. "
         "Filesystem operations are not scene undo commands; removed files remain in the library .trash "
-        "directory. Building draft actions: model_new(name,kind=open/closed), model_open(asset_id), model_inspect, model(operation,data). "
-        "Model mutations require data.draft_revision from model_inspect. Operations: shape(position,size,shape,state,hollow,frame,thickness,subtract,replace,sides,stepDepth,vertices), resize(id,position,size), "
-        "shapeParameters(id,sides,stepDepth) rebuilds the regular contour; shapeVertices(id,vertices) edits local shape control points. Hollow/frame and subtract/replace are mutually exclusive. Replacement changes existing intersecting voxels only. "
-        "selectionBox(action=add/update/remove/select/clear,id,position,size or field=position/size,axis=0/1/2,value), clearSelection, "
-        "select(id,toggle), transform(id,position,rotation,scale), visible(id,visible), rename(id,name), copy, array(count,offset), mirror(axis=0/2), merge, material(state), "
-        "pivot(position or mode=bottom/center/selection), opening(position), openingTransform(id,position,size,rotation), remove, undo, redo, save, save_as(name), settings(category,placement,groundBlend). "
-        "Building drafts do not affect scene/library until save. Part rotation/scaling uses the asset pivot. Transform integer voxels in 90-degree steps; opening rotations are arbitrary. "
+        "directory. Building draft actions: model_new(name,kind=open/closed), model_open(asset_id), "
+        "model_inspect, model(operation,data). "
+        "Model mutations require data.draft_revision from model_inspect. Operations: "
+        "shape(position,size,shape,state,hollow,frame,thickness,subtract,replace,sides,stepDepth,vertices), "
+        "resize(id,position,size), "
+        "shapeParameters(id,sides,stepDepth) rebuilds the regular contour; shapeVertices(id,vertices) edits "
+        "local shape control points. Hollow/frame and subtract/replace are mutually exclusive. Replacement "
+        "changes existing intersecting voxels only. "
+        "selectionBox(action=add/update/remove/select/clear,id,position,size or "
+        "field=position/size,axis=0/1/2,value), clearSelection, "
+        "select(id,toggle), transform(id,position,rotation,scale), visible(id,visible), rename(id,name), "
+        "copy, array(count,offset), "
+        "modifier(id,operation=add/update/remove/move/"
+        "apply,modifierId,count,enabled,relative,constant,relativeOffset,constantOffset,direction), "
+        "mirror(axis=0/2), merge, material(state), "
+        "pivot(target=asset or selected part,position or mode=bottom/center/selection), opening(position), "
+        "openingTransform(id,position,size,rotation), remove, undo, redo, save, save_as(name), "
+        "settings(category,placement,groundBlend). "
+        "Building drafts do not affect scene/library until save. Part rotation/scaling uses the asset pivot. "
+        "Transform integer voxels in 90-degree steps; opening rotations are arbitrary. "
         "Mutations require expected_revision. edit operation=add/patch/remove/graph/replace; data uses the "
         "inspect schema. file operation=save_graph/load_graph/save_asset/load_asset. Scene edits are one "
         "undo "
@@ -122,10 +136,13 @@ QJsonArray toolList() {
          {"expected_revision", revision}},
         {"position", "tool", "radius", "strength", "expected_revision"}, false);
     add("terrain_target",
-        "Select a scene terrain instance, terrain-foundation, or a legacy sculpt layer as the brush/region target. "
-        "Optional solo isolates it for viewport inspection only; save and export always retain the complete project. "
+        "Select a scene terrain instance, terrain-foundation, or a legacy sculpt layer as the brush/region "
+        "target. "
+        "Optional solo isolates it for viewport inspection only; save and export always retain the complete "
+        "project. "
         "Inspect world_info.active_terrain_target. One stroke keeps its captured target.",
-        {{"id", str}, {"solo", boolean}, {"expected_revision", revision}}, {"id", "expected_revision"}, false);
+        {{"id", str}, {"solo", boolean}, {"expected_revision", revision}}, {"id", "expected_revision"},
+        false);
     add("terrain_instance",
         "Atomically adjust an existing heightmap instance. Inspect world_info.terrain_instances first. "
         "changes may contain x,y,z,rotationX/Y/Z (-180..180),scaleX/Y/Z (1..1600 "
@@ -198,12 +215,22 @@ QJsonArray toolList() {
         "files are written.",
         {}, {}, true);
     add("render_full_map",
-        "Render a frozen full scene from the current camera using native block/model geometry, independent of viewport LOD. "
-        "action=start requires expected_revision and a new absolute local PNG path (existing files are refused). "
-        "width/height=64..4096, samples=1 or 4. Returns asynchronous job_id; poll status or cancel with that ID. "
-        "Lighting/water are an offline approximation, not Minecraft shader-pack output. Solo preview is ignored.",
-        {{"action",str},{"job_id",str},{"path",str},{"width",integer},{"height",integer},{"samples",integer},
-         {"expected_revision",revision}}, {"action"}, false);
+        "Render a frozen full scene from the current camera using native block/model geometry, independent "
+        "of viewport LOD. "
+        "action=start requires expected_revision and a new absolute local PNG path (existing files are "
+        "refused). "
+        "width/height=64..4096, samples=1 or 4. Returns asynchronous job_id; poll status or cancel with that "
+        "ID. "
+        "Lighting/water are an offline approximation, not Minecraft shader-pack output. Solo preview is "
+        "ignored.",
+        {{"action", str},
+         {"job_id", str},
+         {"path", str},
+         {"width", integer},
+         {"height", integer},
+         {"samples", integer},
+         {"expected_revision", revision}},
+        {"action"}, false);
     return tools;
 }
 } // namespace

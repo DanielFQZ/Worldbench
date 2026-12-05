@@ -112,7 +112,10 @@ QVariantMap StructureEditor::state() const {
                                  {"position", vec(box.position)},
                                  {"size", vec(box.size)},
                                  {"active", box.id == m_activeBox}});
-    for (auto &p : d->current.asset.parts)
+    for (auto &p : d->current.asset.parts) {
+        QVariantList modifiers;
+        for (const auto &m : p.modifiers)
+            modifiers.append(m.toJson().toVariantMap());
         parts.append(QVariantMap{{"id", p.id},
                                  {"name", p.name},
                                  {"visible", p.visible},
@@ -128,7 +131,11 @@ QVariantMap StructureEditor::state() const {
                                  {"shapeVertices", controlVertices(p.shapeVertices)},
                                  {"shapeFrame", p.shapeFrame},
                                  {"shapeHollow", p.shapeHollow},
-                                 {"blocks", qulonglong(p.blocks.size())}});
+                                 {"blocks", qulonglong(p.blocks.size())},
+                                 {"partPivot", vec(wb::partPivot(p))},
+                                 {"pivotPosition", vec(wb::partMatrix(p).map(wb::partPivot(p)))},
+                                 {"modifiers", modifiers}});
+    }
     for (auto &m : d->current.markers) {
         auto row = m.toJson().toVariantMap();
         row["selected"] = m_selected.contains(m.id);
@@ -311,7 +318,11 @@ bool StructureEditor::apply(Snapshot candidate, bool rebuild, const QString &pre
     if (!m_gesture)
         pushHistory();
     d->current = std::move(candidate);
-    refresh(rebuild);
+    if (m_gesture) {
+        m_gestureEvaluated = rebuild;
+        refresh(false);
+    } else
+        refresh(rebuild);
     return true;
 }
 void StructureEditor::preview() {
@@ -403,7 +414,11 @@ void StructureEditor::selectAt(QVector3D point, bool toggle) {
         if (!i->visible)
             continue;
         auto q = integer(wb::partMatrix(*i).inverted().map(p + QVector3D(.5, .5, .5)));
-        for (auto &b : i->blocks)
+        wb::StructurePart evaluated;
+        QString error;
+        if (!wb::evaluateModifiers(*i, evaluated, error))
+            continue;
+        for (auto &b : evaluated.blocks)
             if (b.x == q.x() && b.y == q.y() && b.z == q.z()) {
                 select(i->subtract ? QString() : i->id, toggle);
                 return;
@@ -684,6 +699,7 @@ void StructureEditor::beginGesture() {
     if (auto d = draft(); d && !m_gesture) {
         m_gestureHistory = history();
         m_gesture = d->current;
+        m_gestureEvaluated = false;
         m_selectionPart = fresh();
         invalidate();
         emit changed();
@@ -698,6 +714,9 @@ void StructureEditor::endGesture(bool cancel) {
     before.snapshot = *m_gesture;
     auto candidate = d->current;
     auto selectedAfter = m_selected;
+    const bool evaluated = m_gestureEvaluated;
+    const bool pivotOnly = m_tool == "pivot";
+    bool previewBuilt = false;
     m_gesture.reset();
     m_gestureHistory.reset();
     m_drawing = false;
@@ -708,7 +727,8 @@ void StructureEditor::endGesture(bool cancel) {
     m_selected = before.selected;
     emit m_owner->placementChanged();
     if (!cancel && candidate != before.snapshot) {
-        if (apply(std::move(candidate))) {
+        if (apply(std::move(candidate), !evaluated && !pivotOnly)) {
+            previewBuilt = !evaluated && !pivotOnly;
             m_cells.clear();
             m_selected = selectedAfter;
             m_selected.removeIf([&](const QString &id) {
@@ -720,9 +740,19 @@ void StructureEditor::endGesture(bool cancel) {
         }
     }
     invalidate();
-    preview();
+    if (!cancel && !previewBuilt && !pivotOnly)
+        preview();
     emit changed();
     emit previewChanged();
+}
+QVector3D StructureEditor::editingPivot() const {
+    auto a = asset();
+    if (!a)
+        return {};
+    for (const auto &p : a->parts)
+        if (m_selected.contains(p.id))
+            return wb::partMatrix(p).map(wb::partPivot(p));
+    return a->pivot + a->modelOrigin;
 }
 bool StructureEditor::transform(QVector3D &position, QVector3D &rotation, QVector3D &scale) const {
     auto d = draft();
@@ -731,7 +761,7 @@ bool StructureEditor::transform(QVector3D &position, QVector3D &rotation, QVecto
     rotation = {};
     scale = {1, 1, 1};
     if (m_tool == "pivot") {
-        position = d->current.asset.pivot + d->current.asset.modelOrigin + worldOffset();
+        position = editingPivot() + worldOffset();
         return true;
     }
     if (m_gesture && !m_cells.empty())
@@ -767,7 +797,7 @@ bool StructureEditor::transform(QVector3D &position, QVector3D &rotation, QVecto
             }
     for (auto &p : d->current.asset.parts)
         if (p.id == m_selected.front() && p.visible) {
-            position = d->current.asset.pivot + d->current.asset.modelOrigin + worldOffset();
+            position = wb::partMatrix(p).map(wb::partPivot(p)) + worldOffset();
             rotation = p.rotation;
             scale = p.scale;
             return true;
@@ -779,14 +809,23 @@ void StructureEditor::previewTransform(const QVariantMap &delta) {
     if (!d || !m_gesture)
         return;
     d->current = *m_gesture;
+    m_gestureEvaluated = false;
     if (!m_cells.empty() && m_tool == "select")
         m_selected = {extractCells(d->current, true, true)};
     QVector3D move;
     for (int k = 0; k < 3; ++k)
         move[k] = float(std::round(delta.value(QStringList{"x", "y", "z"}[k], 0).toDouble()));
-    if (m_tool == "pivot")
-        d->current.asset.pivot += move;
-    else if (m_tool == "opening") {
+    if (m_tool == "pivot") {
+        bool part = false;
+        for (auto &p : d->current.asset.parts)
+            if (m_selected.contains(p.id)) {
+                p.pivot = wb::partPivot(p) + wb::partMatrix(p).inverted().mapVector(move);
+                p.customPivot = true;
+                part = true;
+            }
+        if (!part)
+            d->current.asset.pivot += move;
+    } else if (m_tool == "opening") {
         for (auto &m : d->current.markers)
             if (m_selected.contains(m.id)) {
                 auto size = m.end - m.position + QVector3D(1, 1, 1);
@@ -809,8 +848,8 @@ void StructureEditor::previewTransform(const QVariantMap &delta) {
     } else
         for (auto &p : d->current.asset.parts)
             if (m_selected.contains(p.id)) {
-                const auto pivot = m_gesture->asset.pivot + m_gesture->asset.modelOrigin;
-                const auto localPivot = wb::partMatrix(p).inverted().map(pivot);
+                const auto localPivot = wb::partPivot(p);
+                const auto pivot = wb::partMatrix(p).map(localPivot);
                 for (int k = 0; k < 3; ++k) {
                     p.rotation[k] += float(
                         std::round(
@@ -827,7 +866,7 @@ void StructureEditor::previewTransform(const QVariantMap &delta) {
                                 delta.value(QStringList{"scaleX", "scaleY", "scaleZ"}[k], 1).toDouble())),
                             1.f, 16.f);
                 }
-                // Preserve the same asset pivot under the new linear transform.
+                // Preserve the same part pivot under the new linear transform.
                 p.position += pivot + move - wb::partMatrix(p).map(localPivot);
                 for (int k = 0; k < 3; ++k)
                     p.position[k] = std::round(p.position[k]);
@@ -996,12 +1035,67 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
         if (data.contains("groundBlend"))
             a.groundBlend = data["groundBlend"].toInt();
         return apply(std::move(next), false);
-    } else if (action == "shapeParameters" || action == "shapeVertices") {
+    } else if (action == "modifier") {
+        auto it = std::find_if(a.parts.begin(), a.parts.end(), [&](const auto &p) { return p.id == id; });
+        if (it == a.parts.end())
+            return fail("请先选择部件");
+        auto op = data.value("operation").toString();
+        if (op == "add") {
+            wb::StructureModifier m;
+            m.id = fresh();
+            it->modifiers.push_back(m);
+        } else {
+            auto &mods = it->modifiers;
+            auto at = std::find_if(mods.begin(), mods.end(), [&](const auto &m) {
+                return m.id == data.value("modifierId").toString();
+            });
+            if (at == mods.end())
+                return fail("修改器不存在");
+            auto index = size_t(at - mods.begin());
+            if (op == "remove")
+                mods.erase(at);
+            else if (op == "move") {
+                int destination = int(index) + data.value("direction").toInt();
+                if (destination < 0 || destination >= int(mods.size()))
+                    return fail("修改器顺序超限");
+                std::swap(mods[index], mods[destination]);
+            } else if (op == "apply") {
+                auto source = *it;
+                source.modifiers.resize(index + 1);
+                source.modifiers.back().enabled = true;
+                wb::StructurePart baked;
+                if (!wb::evaluateModifiers(source, baked, error))
+                    return fail(error);
+                baked.modifiers.assign(mods.begin() + index + 1, mods.end());
+                baked.shape.clear();
+                baked.shapeVertices.clear();
+                *it = std::move(baked);
+            } else if (op == "update") {
+                auto json = at->toJson();
+                for (auto key :
+                     {"enabled", "count", "relative", "constant", "relativeOffset", "constantOffset"})
+                    if (data.contains(key))
+                        json[key] = QJsonValue::fromVariant(data[key]);
+                wb::StructureModifier m;
+                if (!wb::StructureModifier::fromJson(json, m, error))
+                    return fail(error);
+                *at = m;
+            } else
+                return fail("修改器操作无效");
+        }
+        return apply(std::move(next));
+    } else if (action == "shapeParameters" || action == "shapeVertices" || action == "shapeRecipe") {
         auto id = data.value("id", m_selected.value(0)).toString();
         auto it = std::find_if(a.parts.begin(), a.parts.end(), [&](const auto &p) { return p.id == id; });
         if (it == a.parts.end() || it->shape.isEmpty())
             return fail("该部件没有可编辑的形状配方");
-        if (action == "shapeParameters") {
+        if (action == "shapeRecipe") {
+            it->shapeSize = vector(data["size"], it->shapeSize);
+            it->position = vector(data["position"], it->position);
+            it->shapeVertices.clear();
+            for (auto v : data["vertices"].toList())
+                it->shapeVertices.push_back(vector(v));
+        } else if (action == "shapeParameters") {
             if (data.contains("sides")) {
                 it->shapeSides = data["sides"].toInt();
                 it->shapeVertices.clear();
@@ -1043,9 +1137,12 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
                 p.shapeVertices.push_back(vector(v));
             }
         }
-        if (!wb::regenerateShape(p, error))
+        if ((p.shapeFrame || !p.shapeVertices.empty() || p.shape == "stairs") &&
+            !wb::regenerateShape(p, error))
             return fail(error);
         p.position = integer(vector(data.value("position")));
+        p.pivot = wb::partPivot(p);
+        p.customPivot = true;
         p.subtract = data.value("subtract", m_options["subtract"]).toBool();
         const bool replace = data.value("replace", m_options["replace"]).toBool();
         if (replace && p.subtract)
@@ -1147,8 +1244,8 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
             editSelection = {extractCells(next, true, true)};
         for (auto &p : a.parts)
             if (chosen(p.id)) {
-                auto pivot = a.pivot + a.modelOrigin;
-                auto localPivot = wb::partMatrix(p).inverted().map(pivot);
+                auto localPivot = wb::partPivot(p);
+                auto pivot = wb::partMatrix(p).map(localPivot);
                 auto oldPosition = p.position;
                 if (data.contains("position"))
                     p.position = vector(data["position"]);
@@ -1201,8 +1298,8 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
             return fail("镜像轴为X或Z");
         for (auto &p : a.parts)
             if (chosen(p.id)) {
-                auto pivot = a.pivot + a.modelOrigin;
-                auto localPivot = wb::partMatrix(p).inverted().map(pivot);
+                auto localPivot = wb::partPivot(p);
+                auto pivot = wb::partMatrix(p).map(localPivot);
                 p.scale[axis] *= -1;
                 p.position += pivot - wb::partMatrix(p).map(localPivot);
                 for (int k = 0; k < 3; ++k)
@@ -1291,7 +1388,16 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
             if (data["mode"].toString() == "bottom")
                 point.setY(lo.y());
         }
-        a.pivot = point - a.modelOrigin;
+        bool part = false;
+        if (data.value("target").toString() != "asset")
+            for (auto &p : a.parts)
+                if (chosen(p.id)) {
+                    p.pivot = wb::partMatrix(p).inverted().map(point);
+                    p.customPivot = true;
+                    part = true;
+                }
+        if (!part)
+            a.pivot = point - a.modelOrigin;
     } else if (action == "opening" || action == "inside") {
         wb::CaveMarker m;
         m.id = fresh();
@@ -1403,6 +1509,7 @@ wb::StructurePart StructureEditor::drawingPart() const {
             p.shapeVertices.push_back(at);
         }
     }
+    wb::snapShapeDimensions(p);
     return p;
 }
 void StructureEditor::checkClosure() {

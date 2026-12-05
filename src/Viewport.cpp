@@ -33,8 +33,10 @@ bool matchesShortcut(const QKeyEvent *event, const QString &sequence) {
 } // namespace
 
 Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
+    initializeBuildingPreview();
     m_textureAnisotropy = QSettings().value("rendering/textureAnisotropy", 8).toInt();
-    if (m_textureAnisotropy != 1 && m_textureAnisotropy != 4 && m_textureAnisotropy != 8) m_textureAnisotropy = 8;
+    if (m_textureAnisotropy != 1 && m_textureAnisotropy != 4 && m_textureAnisotropy != 8)
+        m_textureAnisotropy = 8;
     m_showInstanceIcons = QSettings().value("rendering/instanceIcons", true).toBool();
     m_blockGrid = QSettings().value("rendering/blockGrid", false).toBool();
     setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton | Qt::MiddleButton);
@@ -109,22 +111,28 @@ void Viewport::setShadowQuality(int value) {
     emit cameraChanged();
 }
 void Viewport::setTextureAnisotropy(int value) {
-    if ((value != 1 && value != 4 && value != 8) || value == m_textureAnisotropy) return;
+    if ((value != 1 && value != 4 && value != 8) || value == m_textureAnisotropy)
+        return;
     m_textureAnisotropy = value;
     QSettings().setValue("rendering/textureAnisotropy", value);
-    emit cameraChanged(); update();
+    emit cameraChanged();
+    update();
 }
 void Viewport::setShowInstanceIcons(bool enabled) {
-    if (m_showInstanceIcons == enabled) return;
+    if (m_showInstanceIcons == enabled)
+        return;
     m_showInstanceIcons = enabled;
     QSettings().setValue("rendering/instanceIcons", enabled);
-    emit cameraChanged(); update();
+    emit cameraChanged();
+    update();
 }
 void Viewport::setBlockGrid(bool enabled) {
-    if (m_blockGrid == enabled) return;
+    if (m_blockGrid == enabled)
+        return;
     m_blockGrid = enabled;
     QSettings().setValue("rendering/blockGrid", enabled);
-    emit cameraChanged(); update();
+    emit cameraChanged();
+    update();
 }
 void Viewport::setAntialiasing(bool enabled) {
     const bool current = sampleCount() > 1;
@@ -151,8 +159,11 @@ void Viewport::setEditor(Editor *e) {
         connect(e, &Editor::strokeFinishing, this, [this] {
             // Selection/tool changes finish the captured target before switching.
             // A stamp failure can arrive while draining: discard remaining input.
-            if (!m_drainingPaint) drainPaint(true);
-            m_paintQueue.clear(); m_releasePending = false; m_sculpting = false;
+            if (!m_drainingPaint)
+                drainPaint(true);
+            m_paintQueue.clear();
+            m_releasePending = false;
+            m_sculpting = false;
         });
         connect(e, &Editor::sceneChanged, this, [this] {
             if (m_ghostUntilRevision && m_editor->scene()->sourceRevision >= m_ghostUntilRevision)
@@ -180,8 +191,10 @@ void Viewport::setEditor(Editor *e) {
             emit cameraChanged();
         });
         connect(e, &Editor::worldReset, this, [this] {
-            if (m_editor->world().savedCamera.isEmpty()) resetCamera();
-            else applyCamera(m_editor->world().savedCamera);
+            if (m_editor->world().savedCamera.isEmpty())
+                resetCamera();
+            else
+                applyCamera(m_editor->world().savedCamera);
         });
         if (e->inspectionOnly())
             resetCamera();
@@ -346,19 +359,21 @@ void Viewport::pick(QPointF pos) {
     // All terrain brushes query authoritative voxels. Edited distant chunks
     // publish their own geometry, so picking must not depend on camera residency.
     m_hit = world.raycast(m_camera, farPoint.toVector3DAffine() - m_camera, distance,
-                          m_editor->tool() >= 0 && m_editor->tool() <= 5);
+                          m_editor->tool() >= 0 && m_editor->tool() <= 5, bool(m_builder));
     update();
     emit cameraChanged();
 }
 void Viewport::changedCamera() {
     m_pitch = std::clamp(m_pitch, -89.f, 89.f);
     updatePreviewDetail();
-    if (m_builderPointerInside) updateBuilderHover(m_pointer);
+    if (m_builderPointerInside)
+        updateBuilderHover(m_pointer);
     pick(m_pointer);
     update();
 }
 void Viewport::paintTo(const wb::Hit &hit, bool endpoint) {
-    if (!m_editor || !m_sculpting) return;
+    if (!m_editor || !m_sculpting)
+        return;
     if (!hit.valid) {
         m_strokeAnchor = {};
         m_strokeTravel = 0;
@@ -385,7 +400,8 @@ void Viewport::paintTo(const wb::Hit &hit, bool endpoint) {
         sample.z = int(std::floor(point.z()));
         sample.y = int(std::floor(point.y())); // Resolve current surface only inside the paced consumer.
         sample.position = {sample.x + .5f, sample.y + .5f, sample.z + .5f};
-        if (surface) sample.normal = {0, 1, 0};
+        if (surface)
+            sample.normal = {0, 1, 0};
         m_paintQueue.emplace_back(sample, m_reverse);
     }
     m_strokeTravel = std::fmod(m_strokeTravel + length, spacing);
@@ -398,11 +414,14 @@ void Viewport::paintTo(const wb::Hit &hit, bool endpoint) {
     drainPaint();
 }
 void Viewport::drainPaint(bool all) {
-    if (m_drainingPaint || !m_editor) return;
+    if (m_drainingPaint || !m_editor)
+        return;
     m_drainingPaint = true;
-    QElapsedTimer budget; budget.start();
+    QElapsedTimer budget;
+    budget.start();
     while (!m_paintQueue.empty()) {
-        auto [hit, reverse] = m_paintQueue.front(); m_paintQueue.pop_front();
+        auto [hit, reverse] = m_paintQueue.front();
+        m_paintQueue.pop_front();
         if (m_editor->tool() <= 1 || m_editor->tool() == 5) {
             const auto &world = m_editor->pickWorld();
             hit.y = world.heights[world.column(hit.x, hit.z)];
@@ -410,11 +429,13 @@ void Viewport::drainPaint(bool all) {
         }
         m_editor->stamp(hit, reverse);
         m_stampClock.restart();
-        if (!all && budget.elapsed() >= 4) break;
+        if (!all && budget.elapsed() >= 4)
+            break;
     }
     m_drainingPaint = false;
     if (!all && m_paintQueue.empty() && m_releasePending) {
-        m_releasePending = false; m_sculpting = false;
+        m_releasePending = false;
+        m_sculpting = false;
         m_editor->endStroke();
     }
 }
@@ -514,21 +535,24 @@ void Viewport::resetCamera() {
     changedCamera();
 }
 QString Viewport::renderText() const {
-    const QString state = m_metrics->uploadFailed ? QString("显存上传未完成，保留上一画面（新旧网格峰值 %1 GiB / 额度 %2 GiB）· ")
-                              .arg(m_metrics->uploadPeakBytes.load() / 1073741824., 0, 'f', 2)
-                              .arg(m_metrics->gpuBudgetBytes.load() / 1073741824., 0, 'f', 2) :
-                          m_metrics->uploadPending ? "分批上传中，保留完整画面 · " : "";
-    return state + QString("CPU提交 %1 ms · 上传 %2 MiB · 网格/颜色 %3 MiB · %4 次绘制 · 光影目标 %5 MiB · GPU %6 ms "
+    const QString state = m_metrics->uploadFailed
+                              ? QString("显存上传未完成，保留上一画面（新旧网格峰值 %1 GiB / 额度 %2 GiB）· ")
+                                    .arg(m_metrics->uploadPeakBytes.load() / 1073741824., 0, 'f', 2)
+                                    .arg(m_metrics->gpuBudgetBytes.load() / 1073741824., 0, 'f', 2)
+                          : m_metrics->uploadPending ? "分批上传中，保留完整画面 · "
+                                                     : "";
+    return state +
+           QString("CPU提交 %1 ms · 上传 %2 MiB · 网格/颜色 %3 MiB · %4 次绘制 · 光影目标 %5 MiB · GPU %6 ms "
                    "· %7×%8 · 资产LOD %9")
-        .arg(m_metrics->submitMicros.load() / 1000., 0, 'f', 2)
-        .arg(m_metrics->uploadKiB.load() / 1024., 0, 'f', 1)
-        .arg(m_metrics->residentKiB.load() / 1024., 0, 'f', 1)
-        .arg(m_metrics->draws.load())
-        .arg(m_metrics->effectKiB.load() / 1024., 0, 'f', 1)
-        .arg(m_metrics->gpuMicros.load() / 1000., 0, 'f', 2)
-        .arg(m_metrics->pixelWidth.load())
-        .arg(m_metrics->pixelHeight.load())
-        .arg(m_metrics->objectLods.load());
+               .arg(m_metrics->submitMicros.load() / 1000., 0, 'f', 2)
+               .arg(m_metrics->uploadKiB.load() / 1024., 0, 'f', 1)
+               .arg(m_metrics->residentKiB.load() / 1024., 0, 'f', 1)
+               .arg(m_metrics->draws.load())
+               .arg(m_metrics->effectKiB.load() / 1024., 0, 'f', 1)
+               .arg(m_metrics->gpuMicros.load() / 1000., 0, 'f', 2)
+               .arg(m_metrics->pixelWidth.load())
+               .arg(m_metrics->pixelHeight.load())
+               .arg(m_metrics->objectLods.load());
 }
 void Viewport::frameWorld() {
     if (!m_editor)
@@ -613,7 +637,10 @@ void Viewport::focusTarget() {
 void Viewport::mousePressEvent(QMouseEvent *e) {
     m_toolCycleActive = false;
     forceActiveFocus();
-    if (m_builder && builderPress(e)) { e->accept(); return; }
+    if (m_builder && builderPress(e)) {
+        e->accept();
+        return;
+    }
     if (e->buttons() == Qt::LeftButton && !(e->modifiers() & ~Qt::ControlModifier) &&
         pressGizmo(e->position())) {
         e->accept();
@@ -654,7 +681,8 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
         m_editor->setSelection(m_hit.x, m_hit.z, m_hit.x, m_hit.z);
     } else if (e->button() == Qt::LeftButton && m_editor && m_hit.valid && m_editor->tool() >= 0 &&
                m_editor->tool() <= 5 && !m_editor->assetBusy()) {
-        if (m_releasePending) m_editor->endStroke();
+        if (m_releasePending)
+            m_editor->endStroke();
         m_sculpting = true;
         m_strokeAnchor = m_hit;
         m_strokeTravel = 0;
@@ -668,13 +696,32 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
     e->accept();
 }
 void Viewport::mouseReleaseEvent(QMouseEvent *e) {
-    if(m_builderHandleDrag&&e->button()==Qt::LeftButton){moveBuilderHandle(e->position());finishBuilderHandle();e->accept();return;}
-    if(m_builderBox&&e->button()==Qt::LeftButton){m_builderBoxEnd=e->position();if(m_builderVolumeBox)m_builderBoxTo=builderBoxPoint(e->position());finishBuilderBox();e->accept();return;}
-    if(m_builder && m_builder->drawing() && e->button()==Qt::LeftButton){
+    if (m_builderHandleDrag && e->button() == Qt::LeftButton) {
+        moveBuilderHandle(e->position());
+        finishBuilderHandle();
+        e->accept();
+        return;
+    }
+    if (m_builderBox && e->button() == Qt::LeftButton) {
+        m_builderBoxEnd = e->position();
+        if (m_builderVolumeBox)
+            m_builderBoxTo = builderBoxPoint(e->position());
+        finishBuilderBox();
+        e->accept();
+        return;
+    }
+    if (m_builder && m_builder->drawing() && e->button() == Qt::LeftButton) {
         m_builder->constrainDraw(e->modifiers().testFlag(Qt::ShiftModifier));
-        auto point=builderPoint(e->position(),true,true);if(std::isfinite(point.x()))m_builder->drawMove(point);
-        if(!m_builderHeightStage){m_builderHeightStage=true;m_builderHeightAnchor=e->position();}
-        m_buttons=e->buttons();e->accept();return;
+        auto point = builderPoint(e->position(), true, true);
+        if (std::isfinite(point.x()))
+            m_builder->drawMove(point);
+        if (!m_builderHeightStage) {
+            m_builderHeightStage = true;
+            m_builderHeightAnchor = e->position();
+        }
+        m_buttons = e->buttons();
+        e->accept();
+        return;
     }
     if (m_gizmoDragging && e->button() == Qt::LeftButton) {
         finishGizmo();
@@ -702,13 +749,36 @@ void Viewport::mouseReleaseEvent(QMouseEvent *e) {
     e->accept();
 }
 void Viewport::mouseMoveEvent(QMouseEvent *e) {
-    if(m_builderHandleDrag){moveBuilderHandle(e->position());e->accept();return;}
-    if(m_builderHeightStage&&m_builder&&m_builder->drawing()){updateBuilderHeight(e->position());e->accept();return;}
-    if(m_builder&&m_builder->tool()=="block"&&!m_altNav&&!m_buttons.testFlag(Qt::MiddleButton)){updateBuilderHover(e->position());e->accept();return;}
-    if(m_builderBox){m_builderBoxEnd=e->position();if(m_builderVolumeBox)m_builderBoxTo=builderBoxPoint(e->position());emit cameraChanged();e->accept();return;}
-    if(m_builder && m_builder->drawing()){
+    if (m_builderHandleDrag) {
+        moveBuilderHandle(e->position());
+        e->accept();
+        return;
+    }
+    if (m_builderHeightStage && m_builder && m_builder->drawing()) {
+        updateBuilderHeight(e->position());
+        e->accept();
+        return;
+    }
+    if (m_builder && m_builder->tool() == "block" && !m_altNav && !m_buttons.testFlag(Qt::MiddleButton)) {
+        updateBuilderHover(e->position());
+        e->accept();
+        return;
+    }
+    if (m_builderBox) {
+        m_builderBoxEnd = e->position();
+        if (m_builderVolumeBox)
+            m_builderBoxTo = builderBoxPoint(e->position());
+        emit cameraChanged();
+        e->accept();
+        return;
+    }
+    if (m_builder && m_builder->drawing()) {
         m_builder->constrainDraw(e->modifiers().testFlag(Qt::ShiftModifier));
-        auto point=builderPoint(e->position(),true,true);if(std::isfinite(point.x()))m_builder->drawMove(point);e->accept();return;
+        auto point = builderPoint(e->position(), true, true);
+        if (std::isfinite(point.x()))
+            m_builder->drawMove(point);
+        e->accept();
+        return;
     }
     if (m_gizmoDragging) {
         moveGizmo(e->position());
@@ -729,7 +799,8 @@ void Viewport::mouseMoveEvent(QMouseEvent *e) {
         pick(e->position());
         if (m_selecting && m_hit.valid && m_editor)
             m_editor->setSelection(m_selectionStart.x(), m_selectionStart.y(), m_hit.x, m_hit.z);
-        if (m_sculpting && !m_releasePending && m_editor) paintTo(m_hit);
+        if (m_sculpting && !m_releasePending && m_editor)
+            paintTo(m_hit);
     }
     e->accept();
 }
@@ -743,7 +814,10 @@ void Viewport::wheelEvent(QWheelEvent *e) {
     e->accept();
 }
 void Viewport::hoverMoveEvent(QHoverEvent *e) {
-    if(m_builderHeightStage&&m_builder&&m_builder->drawing()){updateBuilderHeight(e->position());return;}
+    if (m_builderHeightStage && m_builder && m_builder->drawing()) {
+        updateBuilderHeight(e->position());
+        return;
+    }
     updateBuilderHover(e->position());
     if (m_buttons == Qt::NoButton) {
         m_gizmoHover = hitGizmo(e->position(), gizmoOverlay());
@@ -751,8 +825,8 @@ void Viewport::hoverMoveEvent(QHoverEvent *e) {
     }
 }
 void Viewport::hoverLeaveEvent(QHoverEvent *) {
-    m_builderPointerInside=false;
-    m_builderHoverValid=m_builderEraseValid=m_builderFaceValid=false;
+    m_builderPointerInside = false;
+    m_builderHoverValid = m_builderEraseValid = m_builderFaceValid = false;
     if (m_buttons == Qt::NoButton) {
         m_hit = {};
         m_gizmoHover = -1;
@@ -771,10 +845,13 @@ bool Viewport::event(QEvent *event) {
     return QQuickRhiItem::event(event);
 }
 void Viewport::clearBuilderSelection() {
-    if (!m_builder) return;
-    finishBuilderHandle(true);m_builderHeightStage=false;
+    if (!m_builder)
+        return;
+    finishBuilderHandle(true);
+    m_builderHeightStage = false;
     finishBuilderBox(true);
-    if (m_gizmoDragging) finishGizmo(true);
+    if (m_gizmoDragging)
+        finishGizmo(true);
     m_builder->drawEnd(true);
     m_builder->endGesture(true);
     m_builder->clearSelectionBoxes();
@@ -784,20 +861,70 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
         e->ignore();
         return;
     }
-    if(m_builder && !m_buttons.testFlag(Qt::RightButton)) {
-        if(e->key()==Qt::Key_Escape){finishBuilderHandle(true);m_builderHeightStage=false;finishBuilderBox(true);if(m_gizmoDragging)finishGizmo(true);m_builder->drawEnd(true);m_builder->endGesture(true);e->accept();return;}
-        if(e->modifiers() & Qt::ControlModifier){
-            if(e->key()==Qt::Key_Z){m_builder->undo();e->accept();return;}
-            if(e->key()==Qt::Key_Y){m_builder->redo();e->accept();return;}
-            if(e->key()==Qt::Key_S){m_builder->save();e->accept();return;}
-            if(e->key()==Qt::Key_D){clearBuilderSelection();e->accept();return;}
+    if (m_builder && !m_buttons.testFlag(Qt::RightButton)) {
+        if (e->key() == Qt::Key_Escape) {
+            finishBuilderHandle(true);
+            m_builderHeightStage = false;
+            finishBuilderBox(true);
+            if (m_gizmoDragging)
+                finishGizmo(true);
+            m_builder->drawEnd(true);
+            m_builder->endGesture(true);
+            e->accept();
+            return;
         }
-        if(e->key()==Qt::Key_P){m_builder->setTool(m_builder->tool()=="pivot"?"select":"pivot");setGizmoMode(0);e->accept();return;}
-        if(e->key()==Qt::Key_O){m_builder->setTool(m_builder->tool()=="opening"?"select":"opening");e->accept();return;}
-        if(e->key()==Qt::Key_W||e->key()==Qt::Key_E||e->key()==Qt::Key_R){if(m_builder->tool()!="pivot"&&m_builder->tool()!="opening")m_builder->setTool("select");setGizmoMode(e->key()==Qt::Key_W?0:e->key()==Qt::Key_E?1:2);e->accept();return;}
-        if(e->key()==Qt::Key_Delete){m_builder->command("remove");e->accept();return;}
-        if(e->key()==Qt::Key_F){resetCamera();e->accept();return;}
-        e->ignore();return;
+        if (e->modifiers() & Qt::ControlModifier) {
+            if (e->key() == Qt::Key_Z) {
+                m_builder->undo();
+                e->accept();
+                return;
+            }
+            if (e->key() == Qt::Key_Y) {
+                m_builder->redo();
+                e->accept();
+                return;
+            }
+            if (e->key() == Qt::Key_S) {
+                m_builder->save();
+                e->accept();
+                return;
+            }
+            if (e->key() == Qt::Key_D) {
+                clearBuilderSelection();
+                e->accept();
+                return;
+            }
+        }
+        if (e->key() == Qt::Key_P) {
+            m_builder->setTool(m_builder->tool() == "pivot" ? "select" : "pivot");
+            setGizmoMode(0);
+            e->accept();
+            return;
+        }
+        if (e->key() == Qt::Key_O) {
+            m_builder->setTool(m_builder->tool() == "opening" ? "select" : "opening");
+            e->accept();
+            return;
+        }
+        if (e->key() == Qt::Key_W || e->key() == Qt::Key_E || e->key() == Qt::Key_R) {
+            if (m_builder->tool() != "pivot" && m_builder->tool() != "opening")
+                m_builder->setTool("select");
+            setGizmoMode(e->key() == Qt::Key_W ? 0 : e->key() == Qt::Key_E ? 1 : 2);
+            e->accept();
+            return;
+        }
+        if (e->key() == Qt::Key_Delete) {
+            m_builder->command("remove");
+            e->accept();
+            return;
+        }
+        if (e->key() == Qt::Key_F) {
+            resetCamera();
+            e->accept();
+            return;
+        }
+        e->ignore();
+        return;
     }
     const bool cycleTool = matchesShortcut(e, m_editor->shortcut("toolCycle"));
     if (!cycleTool)
@@ -807,7 +934,10 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
             if (!e->isAutoRepeat() || !m_toolCycleClock.isValid() || m_toolCycleClock.elapsed() >= 220) {
                 const bool consecutive = m_toolCycleActive && m_toolCycleLast == m_editor->tool() &&
                                          m_toolCycleClock.elapsed() < 1500;
-                m_editor->setTool(consecutive ? (m_editor->tool() == 6 ? -1 : m_editor->tool() == 1 ? 4 : m_editor->tool() + 1) : 0);
+                m_editor->setTool(consecutive ? (m_editor->tool() == 6   ? -1
+                                                 : m_editor->tool() == 1 ? 4
+                                                                         : m_editor->tool() + 1)
+                                              : 0);
                 m_toolCycleLast = m_editor->tool();
                 m_toolCycleActive = true;
                 m_toolCycleClock.restart();
@@ -895,9 +1025,11 @@ void Viewport::keyReleaseEvent(QKeyEvent *e) {
     e->accept();
 }
 void Viewport::stopInput() {
-    finishBuilderHandle(true);m_builderHeightStage=false;
+    finishBuilderHandle(true);
+    m_builderHeightStage = false;
     finishBuilderBox(true);
-    if(m_builder && m_builder->drawing())m_builder->drawEnd(true);
+    if (m_builder && m_builder->drawing())
+        m_builder->drawEnd(true);
     finishGizmo();
     m_velocity = {};
     endRawInput();
@@ -916,8 +1048,10 @@ void Viewport::focusOutEvent(QFocusEvent *e) {
     QQuickRhiItem::focusOutEvent(e);
 }
 void Viewport::mouseUngrabEvent() {
-    if(m_builderHeightStage && m_builder && m_builder->drawing())return;
-    if (m_releasePending) return; // Normal release must not synchronously flush the remaining queue.
+    if (m_builderHeightStage && m_builder && m_builder->drawing())
+        return;
+    if (m_releasePending)
+        return; // Normal release must not synchronously flush the remaining queue.
     stopInput();
 }
 void Viewport::tick() {
@@ -968,7 +1102,8 @@ void Viewport::tick() {
     } else
         m_velocity = {};
     drainPaint();
-    if (m_sculpting && !m_releasePending && m_paintQueue.empty() && m_editor && m_stampClock.elapsed() > 100) {
+    if (m_sculpting && !m_releasePending && m_paintQueue.empty() && m_editor &&
+        m_stampClock.elapsed() > 100) {
         pick(m_pointer);
         if (m_hit.valid)
             m_paintQueue.emplace_back(m_hit, m_reverse);
@@ -978,6 +1113,7 @@ void Viewport::tick() {
 }
 
 Viewport::~Viewport() {
+    m_buildingWatcher.waitForFinished();
     m_ghostWatcher.waitForFinished();
     endRawInput();
     QCoreApplication::instance()->removeNativeEventFilter(this);
@@ -1075,7 +1211,8 @@ void Viewport::navigate(float dx, float dy) {
 }
 QJsonObject Viewport::cameraState() const {
     return {{"position", QJsonArray{m_camera.x(), m_camera.y(), m_camera.z()}},
-            {"yaw", double(m_yaw)}, {"pitch", double(m_pitch)}};
+            {"yaw", double(m_yaw)},
+            {"pitch", double(m_pitch)}};
 }
 void Viewport::applyCamera(const QJsonObject &a) {
     if (a.isEmpty())
@@ -1185,9 +1322,10 @@ void Viewport::previewAsset(const QString &id, double x, double y) {
                            {t.width * .5f, float(t.high - t.low), t.depth * .5f}, "地貌覆盖范围");
     for (const auto &value : m_editor->libraryAssets()) {
         const auto row = value.toMap();
-        if (row["id"] == id && std::none_of(state.assets.begin(), state.assets.end(), [&](const auto &a) { return a.id == id; })) {
+        if (row["id"] == id && std::none_of(state.assets.begin(), state.assets.end(),
+                                            [&](const auto &a) { return a.id == id; })) {
             const float w = row["width"].toFloat(), h = row["height"].toFloat(), d = row["depth"].toFloat();
-            return showBox({-w*.5f, 0, -d*.5f}, {w*.5f, h, d*.5f}, row["name"].toString());
+            return showBox({-w * .5f, 0, -d * .5f}, {w * .5f, h, d * .5f}, row["name"].toString());
         }
     }
     m_ghostVolume = false;

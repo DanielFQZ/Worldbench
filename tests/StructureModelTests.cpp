@@ -228,6 +228,76 @@ int main(int argc, char **argv) {
         treadShape.shapeStepDepth = 3;
         check(wb::regenerateShape(treadShape, error) && treadShape.blocks != slope.blocks,
               "stairs have configurable discrete treads distinct from a slope");
+
+        for (auto pair : std::vector<std::pair<QString, int>>{{"cuboid", 6},
+                                                              {"cylinder", 3},
+                                                              {"ellipsoid", 3},
+                                                              {"cone", 3},
+                                                              {"pyramid", 7},
+                                                              {"polygon", 12},
+                                                              {"slope", 3},
+                                                              {"verticalSlope", 4},
+                                                              {"stairs", 1},
+                                                              {"dome", 3},
+                                                              {"wall", 3},
+                                                              {"floor", 4}}) {
+            wb::StructurePart p;
+            check(wb::shapePart(pair.first, {12, 12, 12}, "minecraft:stone", false, 1, p, error, 6),
+                  "control fixture");
+            check(wb::shapeControls(p).size() == size_t(pair.second),
+                  "shape exposes only requested semantic controls");
+        }
+        for (auto name : {"cuboid", "cylinder", "ellipsoid", "cone", "pyramid", "polygon", "slope",
+                          "verticalSlope", "stairs", "dome", "wall", "floor"}) {
+            wb::StructurePart source;
+            check(wb::shapePart(name, {12, 12, 12}, "minecraft:stone", false, 1, source, error, 6),
+                  "semantic resize fixture");
+            for (const auto &control : wb::shapeControls(source)) {
+                QVector3D delta;
+                for (int k = 0; k < 3; ++k)
+                    if (control.axes & (1 << k))
+                        delta[k] = 2;
+                auto moved = wb::moveShapeControl(source, control, delta);
+                check(wb::regenerateShape(moved, error) && moved.blocks != source.blocks,
+                      "semantic handle changes real voxels without invalid geometry");
+            }
+        }
+        auto widerCone = wb::moveShapeControl(cone, wb::shapeControls(cone)[0], {4, 0, 0});
+        check(wb::shapeSurface(widerCone).vertices.back() == cone.shapeVertices.back(),
+              "changing cone base preserves eccentric apex");
+        wb::StructurePart equalStairs;
+        check(wb::shapePart("stairs", {4, 7, 11}, "minecraft:stone", false, 1, equalStairs, error),
+              "equal stairs fixture");
+        equalStairs.shapeStepDepth = 3;
+        check(wb::regenerateShape(equalStairs, error), "stairs snap dimensions");
+        check(equalStairs.shapeSize == QVector3D(4, 8, 12), "stairs have four equal treads and equal risers");
+        wb::StructurePart arraySource;
+        check(wb::shapePart("cuboid", {2, 2, 2}, "minecraft:stone", false, 1, arraySource, error),
+              "array source");
+        wb::StructureModifier modifier;
+        modifier.id = "array";
+        modifier.count = 3;
+        arraySource.modifiers = {modifier};
+        wb::StructurePart evaluated;
+        check(wb::evaluateModifiers(arraySource, evaluated, error) && evaluated.blocks.size() == 24 &&
+                  arraySource.blocks.size() == 8,
+              "array is non-destructive");
+        check(wb::partBounds(evaluated).second.x() == 6, "relative array uses source width");
+        arraySource.modifiers[0].enabled = false;
+        check(wb::evaluateModifiers(arraySource, evaluated, error) && evaluated.blocks == arraySource.blocks,
+              "disabled modifier shows source");
+        arraySource.modifiers[0].enabled = true;
+        arraySource.customPivot = true;
+        arraySource.pivot = {1, 1, 1};
+        check(wb::StructurePart::fromJson(arraySource.toJson(), restored, error) && restored == arraySource,
+              "part pivot and modifier stack roundtrip");
+        auto malformed = arraySource.toJson();
+        auto mods = malformed["modifiers"].toArray();
+        auto badmod = mods[0].toObject();
+        badmod["count"] = 999;
+        mods[0] = badmod;
+        malformed["modifiers"] = mods;
+        check(!wb::StructurePart::fromJson(malformed, restored, error), "invalid modifier rejected on load");
         std::cout << "PASS " << checks << " structure model checks\n";
         return 0;
     } catch (const std::exception &e) {

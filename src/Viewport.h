@@ -1,5 +1,4 @@
 #pragma once
-#include <deque>
 #include "Editor.h"
 #include <QAbstractNativeEventFilter>
 #include <QElapsedTimer>
@@ -7,6 +6,7 @@
 #include <QQuickRhiItem>
 #include <QSet>
 #include <QTimer>
+#include <deque>
 
 struct RenderMetrics {
     std::atomic_uint64_t renderedSourceRevision{0}, renderedMeshRevision{0};
@@ -46,9 +46,16 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     Q_PROPERTY(int renderScale READ renderScale WRITE setRenderScale NOTIFY cameraChanged)
     Q_PROPERTY(int shadowQuality READ shadowQuality WRITE setShadowQuality NOTIFY cameraChanged)
   public:
+    Q_PROPERTY(QVariantMap builderControlGizmo READ builderControlGizmo NOTIFY cameraChanged)
+    Q_PROPERTY(bool buildingPreviewBusy READ buildingPreviewBusy NOTIFY cameraChanged)
     StructureEditor *builder() const { return m_builder; }
     void setBuilder(StructureEditor *builder);
     QVariantList builderOverlay() const;
+    std::vector<wb::Vertex> builderGroundVertices() const;
+    QVariantMap builderControlGizmo() const;
+    wb::MeshPtr buildingMesh() const { return m_buildingMesh; }
+    QMatrix4x4 buildingMatrix() const { return m_buildingMatrix; }
+    bool buildingPreviewBusy() const { return m_buildingWatcher.isRunning() || m_buildingPending; }
     Q_INVOKABLE void clearBuilderSelection();
     Q_INVOKABLE void builderView(const QString &view);
     explicit Viewport(QQuickItem *parent = nullptr);
@@ -99,7 +106,10 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     QString cameraText() const;
     QString hitText() const;
     Q_INVOKABLE void resetCamera();
-    Q_INVOKABLE void retryTerrainUpload() { ++m_metrics->uploadRetry; update(); }
+    Q_INVOKABLE void retryTerrainUpload() {
+        ++m_metrics->uploadRetry;
+        update();
+    }
     Q_INVOKABLE void frameWorld();
     QString renderText() const;
     bool uploadFailed() const { return m_metrics->uploadFailed.load(); }
@@ -139,36 +149,55 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     mutable wb::SharedValues<wb::StructureBlock> m_builderSolidSource;
     mutable std::set<std::tuple<int, int, int>> m_builderSolid;
     QVector3D builderPoint(QPointF p, bool add, bool plane = false) const;
-    std::pair<QVector3D,QVector3D> builderGround() const;
+    std::pair<QVector3D, QVector3D> builderGround() const;
     bool builderPress(QMouseEvent *event);
     uint64_t m_builderBoxRevision = 0;
     bool m_builderPointerInside = false;
-    bool m_builderBox=false, m_builderVolumeBox=false, m_builderBoxAppend=false;
-    bool m_builderHoverValid=false, m_builderEraseValid=false;
-    bool m_builderFaceValid=false, m_builderHeightStage=false, m_builderHandleDrag=false, m_builderHandleShape=false;
+    bool m_builderBox = false, m_builderVolumeBox = false, m_builderBoxAppend = false;
+    bool m_builderHoverValid = false, m_builderEraseValid = false;
+    bool m_builderFaceValid = false, m_builderHeightStage = false, m_builderHandleDrag = false,
+         m_builderHandleShape = false;
     QVector3D m_builderFaceNormal;
     QPointF m_builderHeightAnchor, m_builderHandleStart;
     QString m_builderHandleId;
-    int m_builderHandleAxis=-1, m_builderHandleCorner=0;
+    int m_builderHandleAxis = -1, m_builderHandleCorner = 0;
     QString m_builderControlKey;
+    struct BuildingPreviewResult {
+        wb::MeshPtr mesh;
+        QMatrix4x4 matrix;
+        uint64_t request = 0, session = 0;
+        QString error;
+    };
+    QFutureWatcher<BuildingPreviewResult> m_buildingWatcher;
+    QTimer m_buildingTimer;
+    wb::MeshPtr m_buildingMesh;
+    QMatrix4x4 m_buildingMatrix;
+    uint64_t m_buildingRequest = 0, m_buildingSession = 0;
+    bool m_buildingPending = false;
+    std::optional<wb::StructurePart> m_buildingRecipe;
+    uint64_t m_buildingRevision = 0;
+    void requestBuildingPreview();
+    void launchBuildingPreview();
+    void initializeBuildingPreview();
     QString m_builderOffsetAssetId;
     QVariantMap m_builderControl;
-    int m_builderMoveAxis=0;
+    int m_builderMoveAxis = 0;
     QVector3D m_builderHandleAnchor, m_builderLastOffset;
     std::optional<wb::StructurePart> m_builderHandlePart;
+    wb::StructurePart m_builderOriginalPart;
     std::vector<QVector3D> m_builderOriginalVertices;
     QVector3D m_builderHandleLo, m_builderHandleHi, m_builderHandlePreviewLo, m_builderHandlePreviewHi;
     QVariantList builderHandles() const;
     bool pressBuilderHandle(QPointF point);
     void moveBuilderHandle(QPointF point);
-    void finishBuilderHandle(bool cancel=false);
+    void finishBuilderHandle(bool cancel = false);
     void updateBuilderHeight(QPointF point);
     QString pickBuilderBox(QPointF point) const;
     QVector3D m_builderHoverCell, m_builderEraseCell, m_builderBoxFrom, m_builderBoxTo;
     void updateBuilderHover(QPointF position);
     QVector3D builderBoxPoint(QPointF position) const;
-    QPointF m_builderBoxStart,m_builderBoxEnd;
-    void finishBuilderBox(bool cancel=false);
+    QPointF m_builderBoxStart, m_builderBoxEnd;
+    void finishBuilderBox(bool cancel = false);
     int m_textureAnisotropy = 8;
     bool m_blockGrid = false, m_showInstanceIcons = true;
     int m_renderScale = 100, m_shadowQuality = 2;

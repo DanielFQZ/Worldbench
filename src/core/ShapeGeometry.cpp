@@ -120,6 +120,7 @@ std::vector<std::pair<int, int>> shapeEdges(const ShapeSurface &m) {
     return {unique.begin(), unique.end()};
 }
 bool regenerateShape(StructurePart &part, QString &error) {
+    snapShapeDimensions(part);
     if (part.shapeStepDepth < 1 || part.shapeStepDepth > 128 || part.shapeVertices.size() > 4096 ||
         (part.shapeHollow && part.shapeFrame)) {
         error = "形状模式或台阶参数无效";
@@ -277,5 +278,162 @@ bool regenerateShape(StructurePart &part, QString &error) {
     }
     part.blocks = std::move(blocks);
     return true;
+}
+
+void snapShapeDimensions(StructurePart &p) {
+    if (p.shape == "stairs") {
+        int step = std::clamp(p.shapeStepDepth, 1, 128);
+        int n = std::max(1, int(std::round(p.shapeSize.z() / step)));
+        p.shapeSize.setZ(n * step);
+        p.shapeSize.setY(n * std::max(1, int(std::round(p.shapeSize.y() / n))));
+    }
+}
+std::vector<ShapeControl> shapeControls(const StructurePart &p) {
+    std::vector<ShapeControl> out;
+    auto mesh = shapeSurface(p);
+    auto s = p.shapeSize;
+    auto regular = p;
+    regular.shapeVertices.clear();
+    auto canonical = shapeSurface(regular);
+    auto add = [&](QString key, QString action, QVector3D point, int axis, int axes,
+                   std::vector<int> indices = {}) {
+        out.push_back({key, action, point, axis, axes, indices});
+    };
+    auto vertex = [&](int i, int axes = 7, std::vector<int> indices = std::vector<int>{}) {
+        if (indices.empty())
+            indices = {i};
+        add("v" + QString::number(i), "vertices", mesh.vertices[i], -1, axes, indices);
+    };
+    auto size = [&](int axis) {
+        auto point = s * .5f;
+        point[axis] = s[axis];
+        if (p.shape != "ellipsoid" && axis != 1)
+            point.setY(0);
+        add("size" + QString::number(axis), "size", point, axis, 1 << axis);
+    };
+    auto top = [&](QString action, int axes = 7) {
+        QVector3D point(s.x() / 2, s.y(), s.z() / 2);
+        std::vector<int> indices;
+        for (int i = 0; i < int(mesh.vertices.size()); ++i)
+            if (std::abs(canonical.vertices[i].y() - s.y()) < .001f)
+                indices.push_back(i);
+        if (!indices.empty()) {
+            point = {};
+            for (int i : indices)
+                point += mesh.vertices[i];
+            point /= float(indices.size());
+        }
+        add("top", action, point, 1, axes, indices);
+    };
+    if (p.shape == "cuboid" || p.shape == "floor" || p.shape == "block") {
+        for (int k = 0; k < 3; ++k)
+            if (p.shape != "floor" || k != 1)
+                for (int side = 0; side < 2; ++side) {
+                    auto point = s * .5f;
+                    point[k] = side ? s[k] : 0;
+                    add(QString("f%1%2").arg(k).arg(side), side ? "max" : "min", point, k, 1 << k);
+                }
+    } else if (p.shape == "polygon") {
+        for (int i = 0; i < int(mesh.vertices.size()); ++i)
+            vertex(i);
+    } else if (p.shape == "pyramid") {
+        for (int i = 0; i < int(mesh.vertices.size()); ++i)
+            vertex(i);
+    } else if (p.shape == "cone") {
+        size(0);
+        size(2);
+        vertex(int(mesh.vertices.size()) - 1);
+    } else if (p.shape == "cylinder") {
+        size(0);
+        size(2);
+        top("vertices");
+    } else if (p.shape == "ellipsoid") {
+        size(0);
+        size(1);
+        size(2);
+    } else if (p.shape == "slope") {
+        size(0);
+        size(2);
+        top("height", 2);
+    } else if (p.shape == "verticalSlope") {
+        for (int i = 0; i < 3; ++i)
+            vertex(i, 5, {i, i + 3});
+        top("height", 2);
+    } else if (p.shape == "stairs") {
+        top("height", 2);
+    } else if (p.shape == "dome") {
+        size(0);
+        size(2);
+        top("domeTop");
+    } else if (p.shape == "wall") {
+        for (int k = 0; k < 2; ++k) {
+            std::vector<int> ids;
+            QVector3D center;
+            for (int i = k * 4; i < k * 4 + 4; ++i) {
+                ids.push_back(i);
+                center += mesh.vertices[i];
+            }
+            center /= 4;
+            center.setY(0);
+            add("end" + QString::number(k), "vertices", center, -1, 5, ids);
+        }
+        top("height", 2);
+    }
+    return out;
+}
+StructurePart moveShapeControl(const StructurePart &source, const ShapeControl &c, QVector3D d) {
+    auto p = source;
+    auto mesh = shapeSurface(p);
+    auto s = p.shapeSize;
+    if (c.action == "size" || c.action == "height" || c.action == "min" || c.action == "max") {
+        int k = c.action == "height" ? 1 : c.axis;
+        float n = std::clamp(s[k] + (c.action == "min" ? -d[k] : d[k]), 1.f, k == 1 ? 384.f : 512.f);
+        if (c.action == "min") {
+            QVector3D shift;
+            shift[k] = s[k] - n;
+            p.position += partMatrix(p).mapVector(shift);
+        }
+        p.shapeSize[k] = n;
+        snapShapeDimensions(p);
+        if ((p.shape == "cone" || p.shape == "cylinder" || p.shape == "dome") && k != 1) {
+            auto old = mesh.vertices;
+            int count = int(old.size());
+            QVector3D topCenter;
+            if (p.shape == "cone")
+                topCenter = old.back();
+            else if (p.shape == "dome")
+                topCenter = old[0];
+            else {
+                for (int i = count / 2; i < count; ++i)
+                    topCenter += old[i];
+                topCenter /= float(count / 2);
+            }
+            float ratio = p.shapeSize[k] / s[k];
+            for (int i = 0; i < count; ++i) {
+                float t = p.shape == "cylinder" ? (i >= count / 2 ? 1.f : 0.f)
+                          : p.shape == "cone"   ? (i == count - 1 ? 1.f : 0.f)
+                                                : std::clamp(old[i].y() / s.y(), 0.f, 1.f);
+                mesh.vertices[i][k] = old[i][k] * ratio + topCenter[k] * t * (1 - ratio);
+            }
+            p.shapeVertices = mesh.vertices;
+        } else if (!p.shapeVertices.empty())
+            for (auto &v : p.shapeVertices)
+                for (int axis = 0; axis < 3; ++axis)
+                    v[axis] *= p.shapeSize[axis] / s[axis];
+    } else if (c.action == "domeTop") {
+        float h = std::max(1.f, s.y() + d.y());
+        for (auto &v : mesh.vertices) {
+            float t = v.y() / s.y();
+            v += QVector3D(d.x() * t, 0, d.z() * t);
+            v.setY(t * h);
+        }
+        p.shapeVertices = mesh.vertices;
+        p.shapeSize.setY(h);
+    } else {
+        for (int i : c.indices)
+            mesh.vertices[i] += d;
+        p.shapeVertices = mesh.vertices;
+    }
+    return p;
 }
 } // namespace wb

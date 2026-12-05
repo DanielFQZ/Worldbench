@@ -101,8 +101,113 @@ bool voxelAir(const QString &s) {
     return s == "minecraft:air" || s == "minecraft:cave_air" || s == "minecraft:void_air";
 }
 } // namespace
+QJsonObject StructureModifier::toJson() const {
+    return {{"id", id},
+            {"type", type},
+            {"enabled", enabled},
+            {"count", count},
+            {"relative", relative},
+            {"constant", constant},
+            {"relativeOffset", vec(relativeOffset)},
+            {"constantOffset", vec(constantOffset)}};
+}
+bool StructureModifier::fromJson(const QJsonObject &o, StructureModifier &out, QString &error) {
+    StructureModifier m;
+    m.id = o["id"].toString();
+    m.type = o["type"].toString();
+    m.enabled = o["enabled"].toBool(true);
+    m.count = o["count"].toInt();
+    m.relative = o["relative"].toBool();
+    m.constant = o["constant"].toBool();
+    if (m.id.isEmpty() || m.id.size() > 128 || m.type != "array" || m.count < 2 || m.count > 128 ||
+        !readVec(o["relativeOffset"], m.relativeOffset, 128, false) ||
+        !readVec(o["constantOffset"], m.constantOffset, 4096)) {
+        error = "阵列修改器参数无效";
+        return false;
+    }
+    out = m;
+    return true;
+}
+QVector3D partPivot(const StructurePart &p) {
+    if (p.customPivot)
+        return p.pivot;
+    if (!p.shape.isEmpty())
+        return {std::floor(p.shapeSize.x() / 2), std::floor(p.shapeSize.y() / 2),
+                std::floor(p.shapeSize.z() / 2)};
+    QVector3D lo(4096, 4096, 4096), hi(-4096, -4096, -4096);
+    for (const auto &b : p.blocks)
+        for (int k = 0; k < 3; ++k) {
+            float n = k == 0 ? b.x : k == 1 ? b.y : b.z;
+            lo[k] = std::min(lo[k], n);
+            hi[k] = std::max(hi[k], n + 1);
+        }
+    if (p.blocks.empty())
+        return {};
+    auto v = (lo + hi) * .5f;
+    for (int k = 0; k < 3; ++k)
+        v[k] = std::floor(v[k]);
+    return v;
+}
+bool evaluateModifiers(const StructurePart &source, StructurePart &result, QString &error) {
+    result = source;
+    result.modifiers.clear();
+    if (source.modifiers.size() > 8) {
+        error = "每个部件最多8个修改器";
+        return false;
+    }
+    QSet<QString> ids;
+    for (const auto &m : source.modifiers) {
+        StructureModifier checked;
+        if (!StructureModifier::fromJson(m.toJson(), checked, error) || ids.contains(m.id)) {
+            error = "修改器参数或标识无效";
+            return false;
+        }
+        ids.insert(m.id);
+        if (!m.enabled)
+            continue;
+        if (result.blocks.size() * size_t(m.count) > ModelBlockLimit ||
+            result.entities.size() * size_t(m.count) > 16384) {
+            error = "阵列超过建筑预算";
+            return false;
+        }
+        auto untransformed = result;
+        untransformed.position = {};
+        untransformed.rotation = {};
+        untransformed.scale = {1, 1, 1};
+        auto bounds = partBounds(untransformed);
+        auto size = bounds.second - bounds.first;
+        QVector3D offset;
+        for (int k = 0; k < 3; ++k)
+            offset[k] = std::round((m.relative ? size[k] * m.relativeOffset[k] : 0) +
+                                   (m.constant ? m.constantOffset[k] : 0));
+        auto blocks = result.blocks;
+        auto entities = result.entities;
+        for (int i = 1; i < m.count; ++i) {
+            auto delta = offset * i;
+            for (auto b : blocks) {
+                b.x += qRound(delta.x());
+                b.y += qRound(delta.y());
+                b.z += qRound(delta.z());
+                if (std::abs(b.x) > 4096 || std::abs(b.y) > 4096 || std::abs(b.z) > 4096) {
+                    error = "阵列超出工作区";
+                    return false;
+                }
+                result.blocks.push_back(b);
+            }
+            for (auto e : entities) {
+                e.position += delta;
+                result.entities.push_back(e);
+            }
+        }
+        result.shape.clear();
+        result.shapeVertices.clear();
+    }
+    return true;
+}
 QJsonObject StructurePart::toJson(bool includeBlocks) const {
-    QJsonArray b, e, vertices;
+    QJsonArray b, e, vertices, modifiersJson;
+    for (const auto &m : modifiers)
+        modifiersJson.append(m.toJson());
     for (auto v : shapeVertices)
         vertices.append(vec(v));
     if (includeBlocks)
@@ -122,6 +227,9 @@ QJsonObject StructurePart::toJson(bool includeBlocks) const {
             {"shapeThickness", shapeThickness},
             {"shapeSides", shapeSides},
             {"shapeFrame", shapeFrame},
+            {"partPivot", vec(pivot)},
+            {"customPivot", customPivot},
+            {"modifiers", modifiersJson},
             {"shapeStepDepth", shapeStepDepth},
             {"shapeVertices", vertices},
             {"position", vec(position)},
@@ -152,6 +260,22 @@ bool StructurePart::fromJson(const QJsonObject &o, StructurePart &out, QString &
     p.shapeThickness = o["shapeThickness"].toInt(1);
     p.shapeSides = o["shapeSides"].toInt(6);
     p.shapeFrame = o["shapeFrame"].toBool();
+    p.customPivot = o["customPivot"].toBool();
+    if (o.contains("partPivot") && !readVec(o["partPivot"], p.pivot, 4096, false)) {
+        error = "部件枢轴无效";
+        return false;
+    }
+    if (o.contains("modifiers") && (!o["modifiers"].isArray() || o["modifiers"].toArray().size() > 8)) {
+        error = "修改器列表无效";
+        return false;
+    }
+    for (auto value : o["modifiers"].toArray()) {
+        StructureModifier m;
+        if (!value.isObject() || !StructureModifier::fromJson(value.toObject(), m, error))
+            return false;
+        p.modifiers.push_back(m);
+    }
+
     p.shapeStepDepth = o["shapeStepDepth"].toInt(2);
     if ((o.contains("shapeVertices") && !o["shapeVertices"].isArray()) ||
         o["shapeVertices"].toArray().size() > 4096 || p.shapeStepDepth < 1 || p.shapeStepDepth > 128) {
@@ -225,16 +349,24 @@ QMatrix4x4 partMatrix(const StructurePart &p) {
     return m;
 }
 std::pair<QVector3D, QVector3D> partBounds(const StructurePart &p) {
+    if (!p.modifiers.empty()) {
+        StructurePart evaluated;
+        QString error;
+        if (evaluateModifiers(p, evaluated, error))
+            return partBounds(evaluated);
+    }
+
     if (p.blocks.empty())
         return {p.position, p.position};
     QVector3D localLo(1e9, 1e9, 1e9), localHi(-1e9, -1e9, -1e9);
-    for (auto &b : p.blocks) {
-        QVector3D v(b.x, b.y, b.z);
-        for (int k = 0; k < 3; ++k) {
-            localLo[k] = std::min(localLo[k], v[k]);
-            localHi[k] = std::max(localHi[k], v[k] + 1);
+    if (p.shape.isEmpty())
+        for (auto &b : p.blocks) {
+            QVector3D v(b.x, b.y, b.z);
+            for (int k = 0; k < 3; ++k) {
+                localLo[k] = std::min(localLo[k], v[k]);
+                localHi[k] = std::max(localHi[k], v[k] + 1);
+            }
         }
-    }
     if (!p.shape.isEmpty()) {
         localLo = {};
         localHi = p.shapeSize;
@@ -261,8 +393,14 @@ std::pair<QVector3D, QVector3D> partBounds(const StructurePart &p) {
     return {lo, hi};
 }
 void initializeParts(StructureAsset &a) {
-    if (!a.parts.empty())
+    if (!a.parts.empty()) {
+        for (auto &p : a.parts)
+            if (!p.customPivot) {
+                p.pivot = partPivot(p);
+                p.customPivot = true;
+            }
         return;
+    }
     StructurePart p;
     p.id =
         "source-" + QString::fromLatin1(
@@ -271,6 +409,8 @@ void initializeParts(StructureAsset &a) {
     p.blocks = a.blocks;
     p.entities = a.entities;
     p.position = a.modelOrigin;
+    p.pivot = partPivot(p);
+    p.customPivot = true;
     a.parts.push_back(std::move(p));
 }
 bool validModel(const StructureAsset &a, QString &error) {
@@ -292,6 +432,16 @@ bool validModel(const StructureAsset &a, QString &error) {
             return false;
         }
         ids.insert(p.id);
+        for (int k = 0; k < 3; ++k)
+            if (!std::isfinite(p.pivot[k]) || std::abs(p.pivot[k]) > 4096) {
+                error = "部件枢轴无效";
+                return false;
+            }
+        if (p.modifiers.size() > 8) {
+            error = "修改器数量超限";
+            return false;
+        }
+
         for (int k = 0; k < 3; ++k)
             if (!std::isfinite(p.position[k]) || std::abs(p.position[k]) > 4096 ||
                 p.position[k] != std::round(p.position[k]) || !std::isfinite(p.rotation[k]) ||
@@ -354,7 +504,10 @@ bool composeParts(StructureAsset &a, QString &error) try {
     SharedValues<StructureEntity> entities;
     size_t visits = 0;
     QVector3D low(1e9, 1e9, 1e9), high(-1e9, -1e9, -1e9);
-    for (auto &p : a.parts) {
+    for (const auto &sourcePart : a.parts) {
+        StructurePart p;
+        if (!evaluateModifiers(sourcePart, p, error))
+            return false;
         if (!p.visible || (p.blocks.empty() && p.entities.empty()))
             continue;
         auto matrix = partMatrix(p);
@@ -374,10 +527,16 @@ bool composeParts(StructureAsset &a, QString &error) try {
             error = "建筑包围范围超过512×384×512或1600万格预算";
             return false;
         }
+        QHash<QString, BlockState> parsedStates;
+        QHash<QString, QString> transformedStates;
         for (auto &b : p.blocks) {
-            BlockState state;
-            if (!parseCreationBlock(b.state, state, error))
-                return false;
+            if (!parsedStates.contains(b.state)) {
+                BlockState parsed;
+                if (!parseCreationBlock(b.state, parsed, error))
+                    return false;
+                parsedStates.insert(b.state, parsed);
+            }
+            auto state = parsedStates.value(b.state);
             if ((p.rotation.x() != 0 || p.rotation.z() != 0) &&
                 (!state.properties.isEmpty() || !b.nbt.isEmpty())) {
                 error = "带方向属性或NBT的方块暂不支持倾倒；请使用Y轴90°旋转";
@@ -387,8 +546,12 @@ bool composeParts(StructureAsset &a, QString &error) try {
                 error = "门、床及带NBT的方块不能整数放大；请用复制或阵列保持配对结构";
                 return false;
             }
-            state = transformStructureState(state, (int(std::lround(-p.rotation.y() / 90)) + 4) % 4,
-                                            p.scale.x() < 0, p.scale.z() < 0);
+            if (!transformedStates.contains(b.state))
+                transformedStates.insert(
+                    b.state, transformStructureState(state, (int(std::lround(-p.rotation.y() / 90)) + 4) % 4,
+                                                     p.scale.x() < 0, p.scale.z() < 0)
+                                 .label());
+            const auto transformed = transformedStates.value(b.state);
             for (int y = 0; y < sy; ++y)
                 for (int z = 0; z < sz; ++z)
                     for (int x = 0; x < sx; ++x) {
@@ -400,7 +563,7 @@ bool composeParts(StructureAsset &a, QString &error) try {
                         if (p.subtract)
                             cells.erase(key);
                         else if (!voxelAir(b.state))
-                            cells[key] = {xx, yy, zz, state.label(), b.nbt};
+                            cells[key] = {xx, yy, zz, transformed, b.nbt};
                     }
         }
         if (!p.entities.empty() &&
@@ -422,10 +585,15 @@ bool composeParts(StructureAsset &a, QString &error) try {
             return false;
         }
     }
+    QHash<QString, BlockState> finalStates;
     for (auto &[key, b] : cells) {
-        BlockState state;
-        if (!parseCreationBlock(b.state, state, error))
-            return false;
+        if (!finalStates.contains(b.state)) {
+            BlockState parsed;
+            if (!parseCreationBlock(b.state, parsed, error))
+                return false;
+            finalStates.insert(b.state, parsed);
+        }
+        auto state = finalStates.value(b.state);
         if (auto offset = pairedOffset(state)) {
             auto partner =
                 cells.find({b.x + int(offset->x()), b.y + int(offset->y()), b.z + int(offset->z())});
@@ -590,7 +758,11 @@ bool bakePart(StructurePart &part, QString &error) {
     single.parts = {p};
     if (!composeParts(single, error))
         return false;
+    auto pivotWorld = partMatrix(part).map(partPivot(part));
+    part.modifiers.clear();
     part.position = single.modelOrigin;
+    part.pivot = pivotWorld - part.position;
+    part.customPivot = true;
     part.rotation = {};
     part.scale = {1, 1, 1};
     part.blocks = single.blocks;

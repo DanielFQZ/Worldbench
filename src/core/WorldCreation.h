@@ -105,6 +105,15 @@ struct StructureEntity {
     QByteArray nbt;
     bool operator==(const StructureEntity &) const = default;
 };
+struct StructureModifier {
+    QString id, type = "array";
+    bool enabled = true, relative = true, constant = false;
+    int count = 2;
+    QVector3D relativeOffset{1, 0, 0}, constantOffset;
+    bool operator==(const StructureModifier &) const = default;
+    QJsonObject toJson() const;
+    static bool fromJson(const QJsonObject &, StructureModifier &, QString &);
+};
 struct StructurePart {
     QString id, name;
     QString shape;
@@ -115,6 +124,9 @@ struct StructurePart {
     std::vector<QVector3D> shapeVertices;
     int shapeThickness = 1, shapeSides = 6;
     QVector3D position, rotation, scale{1, 1, 1};
+    QVector3D pivot;
+    bool customPivot = false;
+    std::vector<StructureModifier> modifiers;
     bool visible = true, subtract = false;
     SharedValues<StructureBlock> blocks;
     SharedValues<StructureEntity> entities;

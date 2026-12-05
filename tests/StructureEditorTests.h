@@ -102,6 +102,7 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     check(viewport, "native building viewport exists");
     window->requestActivate();
     check(QTest::qWaitForWindowActive(window), "building window active");
+    b->select({});
     b->setTool("pivot");
     viewport->setGizmoMode(0);
     viewport->resetCamera();
@@ -159,6 +160,7 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     };
     auto first = screen({6.2f, -63, 0.2f}), last = screen({8.2f, -63, 2.2f});
     auto count = b->asset()->parts.size();
+    auto inspectorBeforeShape = editor.assetInspector()->revision();
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, first);
     QTest::mouseMove(window, last, 50);
     QTest::qWait(70);
@@ -171,6 +173,8 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, last + QPoint(0, -70));
     check(b->asset()->parts.size() == count + 1 && b->asset()->blocks.size() > 48,
           "native shape drag creates independent geometry");
+    check(editor.assetInspector()->revision() == inspectorBeforeShape + 1,
+          "shape confirmation publishes inspector geometry exactly once");
     b->undo();
     check(b->asset()->parts.size() == count && b->asset()->blocks.size() == 48,
           "one undo removes complete shape drag");
@@ -392,6 +396,7 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
         return nullptr;
     };
     auto clickTool = [&](const QString &name) {
+        QTest::qWait(60); // Allow tool/scroll layout polish before locating the native click.
         auto target = findTool(window->contentItem(), name);
         check(target && target->isVisible(), "visible building toolbar control");
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
@@ -472,10 +477,10 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     auto axisPoint = [&](const QVariantMap &control, int axis) {
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, handlePoint(control));
         check(!b->gestureActive(), "clicking a control selects it without starting an edit");
-        for (auto item : actualViewport->builderOverlay()) {
+        for (auto item : actualViewport->builderControlGizmo()["axes"].toList()) {
             auto g = item.toMap();
-            if (g["axisGizmo"].toBool() && g["axis"].toInt() == axis)
-                return handlePoint(g);
+            if (g["axis"].toInt() == axis)
+                return handlePoint(g["points"].toList().back().toMap());
         }
         check(false, "selected control exposes requested XYZ axis");
         return QPoint();
@@ -517,7 +522,7 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     QVariantMap heightHandle;
     for (auto item : actualViewport->builderOverlay()) {
         auto h = item.toMap();
-        if (h["handle"].toBool() && h["shape"].toBool() && h["axis"].toInt() == 3 &&
+        if (h["handle"].toBool() && h["shape"].toBool() && h["axis"].toInt() == 1 &&
             (heightHandle.empty() ||
              h["point"].toList()[1].toDouble() > heightHandle["point"].toList()[1].toDouble()))
             heightHandle = h;
@@ -547,7 +552,8 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     b->setTool("select");
     for (auto tool : {"shape", "block", "box", "pivot", "opening", "settings", "select"}) {
         clickTool("builderTool_" + QString(tool));
-        check(b->tool() == tool && toolsPanel->isVisible(), "icon selects tool and opens its parameters");
+        check(b->tool() == tool && toolsPanel->isVisible() == (QString(tool) != "select"),
+              "selection tool stays compact while other tools open parameters");
         auto icon = findTool(window->contentItem(), "builderTool_" + QString(tool));
         check(!icon->property("glyph").toString().isEmpty(), "every building tool has an icon");
         check(toolsPanel->width() >= 236 && actualViewport->width() > 300,
@@ -560,15 +566,9 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     clickTool("builderTool_box");
     check(toolsPanel->isVisible() && b->tool() == "box", "box selection keeps selection parameters visible");
     clickTool("builderTool_select");
-    clickTool("builderFaceSelect");
-    check(toolsPanel->isVisible() && b->tool() == "face",
-          "face selection keeps selection parameters visible");
-    clickTool("builderCollapseTools");
-    check(!toolsPanel->isVisible() && rail->isVisible(), "collapse retains icon rail");
+    check(!toolsPanel->isVisible(), "part selection exposes no parameter panel");
     clickTool("builderTool_select");
-    check(toolsPanel->isVisible(), "same tool can reopen parameters");
-    clickTool("builderTool_select");
-    check(!toolsPanel->isVisible(), "second icon click collapses parameters");
+    check(!toolsPanel->isVisible(), "part selection remains compact after repeated click");
     check(window->grabWindow().save(QCoreApplication::applicationDirPath() +
                                     "/builder-evidence/toolbar-collapsed.png"),
           "collapsed toolbar screenshot");
@@ -659,6 +659,9 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     auto basePart = b->asset()->parts.back().id;
     b->setTool("shape");
     clickTool("builderMode_frame");
+    if (!b->options()["frame"].toBool())
+        window->grabWindow().save(QCoreApplication::applicationDirPath() +
+                                  "/builder-evidence/failed-mode.png");
     check(b->options()["frame"].toBool() && !b->options()["hollow"].toBool(),
           "frame icon enables frame mode");
     clickTool("builderMode_hollow");
@@ -691,18 +694,22 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     av->builderView("top");
     QTest::qWait(80);
     b->setOption("shape", "cylinder");
-    auto from = advancedProject({-3, 0, -3}), to = advancedProject({-1, 0, -2});
+    auto from = advancedProject({-3, 0, -3}), to = advancedProject({3, 0, -2});
     QTest::mousePress(window, Qt::LeftButton, Qt::ShiftModifier, from);
     QTest::mouseEvent(QTest::MouseMove, window, Qt::NoButton, Qt::ShiftModifier, to, 40);
     check(b->drawing() && b->drawingPart().shapeSize.x() == b->drawingPart().shapeSize.z(),
           "native Shift constrains footprint to a circle");
-    int previewFaces = 0;
-    for (auto v : av->builderOverlay())
-        if (v.toMap()["id"] == "preview" && v.toMap()["surface"].toBool())
-            ++previewFaces;
-    check(previewFaces > 6, "live cylinder preview is its curved surface rather than a bounding cube");
+    check(QTest::qWaitFor([&] { return av->buildingMesh() && !av->buildingPreviewBusy(); }, 10000),
+          "live cylinder generates an actual voxel mesh before commit");
+    check(av->buildingMesh()->opaque.size() > 24, "voxel preview includes block faces");
     QTest::mouseRelease(window, Qt::LeftButton, Qt::ShiftModifier, to);
     QTest::mouseMove(window, to + QPoint(0, -40), 30);
+    check(QTest::qWaitFor([&] { return av->buildingMesh() && !av->buildingPreviewBusy(); }, 10000),
+          "height preview ready");
+    auto previewFrame = av->frameCounter()->load();
+    av->update();
+    check(QTest::qWaitFor([&] { return av->frameCounter()->load() > previewFrame; }, 5000),
+          "voxel preview rendered");
     check(window->grabWindow().save(QCoreApplication::applicationDirPath() +
                                     "/builder-evidence/live-shape.png"),
           "capture live shape surface");
@@ -731,10 +738,10 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     auto blank = av->mapToScene({10, 10}).toPoint();
     QTest::mouseMove(window, blank, 30);
     QTest::qWait(30);
-    bool ground = false, hover = false;
+    bool ground = !av->builderGroundVertices().empty(), hover = false;
     for (auto v : av->builderOverlay()) {
         auto o = v.toMap();
-        ground |= o["id"] == "editing-ground";
+        check(o["id"] != "editing-ground", "ground is not painted over model in a 2D layer");
         hover |= o["id"] == "placement-hover";
     }
     check(ground && !hover, "finite visible ground leaves outside screen area unpickable");
@@ -772,10 +779,12 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     check(!b->gestureActive() && b->asset()->toJson() == coneBefore,
           "selecting apex alone does not mutate geometry");
     QPoint axisStart;
-    for (auto item : av->builderOverlay()) {
+    for (auto item : av->builderControlGizmo()["axes"].toList()) {
         auto g = item.toMap();
-        if (g["axisGizmo"].toBool() && g["axis"].toInt() == 0)
-            axisStart = av->mapToScene({g["x"].toDouble(), g["y"].toDouble()}).toPoint();
+        if (g["axis"].toInt() == 0) {
+            auto pt = g["points"].toList().back().toMap();
+            axisStart = av->mapToScene({pt["x"].toDouble(), pt["y"].toDouble()}).toPoint();
+        }
     }
     check(!axisStart.isNull(), "apex selection exposes X axis");
     auto axisEnd = axisStart + QPoint(70, 0);
@@ -783,10 +792,8 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     QTest::mouseMove(window, axisEnd, 40);
     check(b->gestureActive() && b->asset()->toJson() == coneBefore,
           "apex drag previews without rebuilding committed geometry");
-    bool deformationSurface = false;
-    for (auto item : av->builderOverlay())
-        deformationSurface |= item.toMap()["id"] == "deformation-preview";
-    check(deformationSurface, "dragging an apex previews the actual deformed surface");
+    check(QTest::qWaitFor([&] { return av->buildingMesh() && !av->buildingPreviewBusy(); }, 10000),
+          "deformation produces actual voxel preview before release");
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, axisEnd);
     check(!b->asset()->parts.back().shapeVertices.empty() && b->asset()->toJson() != coneBefore,
           "axis drag commits eccentric cone geometry");
@@ -811,7 +818,7 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     check(b->open(advanced) && b->asset()->toJson() == deformed, "deformed shape survives save and reopen");
     b->setTool("select");
     b->select(basePart);
-    check(b->command("pivot", {{"position", QVariantList{7, 2, 6}}}), "offset asset pivot fixture");
+    check(b->command("pivot", {{"position", QVariantList{7, 2, 6}}}), "offset part pivot fixture");
     auto findPart = [&](QString partId) {
         for (auto p : b->asset()->parts)
             if (p.id == partId)
@@ -819,15 +826,15 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
         return wb::StructurePart{};
     };
     auto originalPart = findPart(basePart);
-    auto pivot = b->asset()->pivot + b->asset()->modelOrigin;
-    auto localPivot = wb::partMatrix(originalPart).inverted().map(pivot);
+    auto localPivot = wb::partPivot(originalPart);
+    auto pivot = wb::partMatrix(originalPart).map(localPivot);
     QVector3D pos, rot, scale;
     check(b->transform(pos, rot, scale) && pos == pivot + b->worldOffset(),
-          "part gizmo is anchored at asset pivot");
+          "part gizmo is anchored at its own pivot");
     b->beginGesture();
     b->previewTransform({{"rotationY", 90}, {"scaleX", 2}});
     check((wb::partMatrix(findPart(basePart)).map(localPivot) - pivot).length() < .001f,
-          "rotation and scale preserve the asset pivot exactly");
+          "rotation and scale preserve the part pivot exactly");
     b->endGesture();
     b->undo();
     check(findPart(basePart) == originalPart, "pivot transform undoes exactly");
@@ -876,6 +883,134 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
          {"expected_revision", double(editor.revision())}},
         true);
     check(b->asset()->toJson() == beforeInvalid, "invalid vertex command rejects atomically over real stdio");
+
+    auto modifiersAsset = b->create("Modifier workflow", "open");
+    check(QMetaObject::invokeMethod(window, "openAsset", Q_ARG(QVariant, modifiersAsset)),
+          "open modifier workflow tab");
+    QTest::qWait(100);
+    write("shape", {{"shape", "cuboid"}, {"size", QJsonArray{4, 4, 4}}, {"position", QJsonArray{0, 0, 0}}});
+    auto modifierPart = b->asset()->parts.back().id;
+    b->select(modifierPart);
+    b->setTool("select");
+    QTest::qWait(80);
+    auto positionField = findTool(window->contentItem(), "builderPart_position_0");
+    check(positionField, "part position field");
+    auto beforeNumeric = b->asset()->toJson();
+    auto numericStart =
+        positionField->mapToScene({positionField->width() / 2, positionField->height() / 2}).toPoint();
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, numericStart);
+    QTest::mouseMove(window, numericStart + QPoint(15, 0), 40);
+    QTest::mouseMove(window, numericStart + QPoint(30, 0), 40);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, numericStart + QPoint(30, 0));
+    check(!b->gestureActive() && b->asset()->toJson() != beforeNumeric, "numeric transform scrub completes");
+    b->undo();
+    check(b->asset()->toJson() == beforeNumeric, "numeric transform scrub undoes in one step");
+    auto details = findTool(window->contentItem(), "builderDetailsScroll");
+    check(details, "details has independent scrolling");
+    auto scroll = details->property("contentItem").value<QObject *>();
+    auto scrollDown = [&] {
+        if (scroll)
+            scroll->setProperty("contentY", std::max(0., scroll->property("contentHeight").toDouble() -
+                                                             scroll->property("height").toDouble()));
+        QTest::qWait(80);
+    };
+    scrollDown();
+    clickTool("builderAddArrayModifier");
+    check(b->asset()->parts.back().modifiers.size() == 1 && b->asset()->blocks.size() == 128,
+          "native add modifier produces array without new part");
+    auto modifierId = b->asset()->parts.back().modifiers.front().id;
+    write("modifier",
+          {{"id", modifierPart}, {"modifierId", modifierId}, {"operation", "update"}, {"count", 3}});
+    check(b->asset()->blocks.size() == 192 && b->asset()->parts.size() == 2,
+          "MCP changes array count while retaining component");
+    write("modifier",
+          {{"id", modifierPart}, {"modifierId", modifierId}, {"operation", "update"}, {"enabled", false}});
+    check(b->asset()->blocks.size() == 64, "disabled array restores source geometry");
+    write("undo");
+    check(b->asset()->blocks.size() == 192, "undo restores enabled modifier");
+    auto validModifier = b->asset()->toJson();
+    check(!b->command(
+              "modifier",
+              {{"id", modifierPart}, {"modifierId", modifierId}, {"operation", "update"}, {"count", 999}}) &&
+              b->asset()->toJson() == validModifier,
+          "invalid modifier update leaves geometry and stack unchanged");
+    auto modifierSnapshot = b->asset()->toJson();
+    check(b->save(), "save modifier stack");
+    b->discard(modifiersAsset);
+    check(b->open(modifiersAsset) && b->asset()->toJson() == modifierSnapshot,
+          "modifier stack roundtrips native asset");
+    b->select(modifierPart);
+    b->setTool("select");
+    auto modifierViewport = qobject_cast<Viewport *>(findTool(window->contentItem(), "assetPreviewViewport"));
+    check(modifierViewport, "modifier viewport");
+    modifierViewport->builderView("front");
+    check(QTest::qWaitFor([&] { return !editor.assetInspector()->meshBusy(); }, 10000),
+          "modifier mesh ready");
+    QTest::qWait(100);
+    scrollDown();
+    check(window->grabWindow().save(QCoreApplication::applicationDirPath() +
+                                    "/builder-evidence/modifier-stack.png"),
+          "capture array details");
+    clickTool("builderApplyArrayModifier");
+    check(b->asset()->parts.back().modifiers.empty() && b->asset()->blocks.size() == 192 &&
+              b->asset()->parts.back().blocks.size() == 192,
+          "native apply bakes array into existing component");
+    b->undo();
+    check(b->asset()->toJson() == modifierSnapshot, "baking undoes as one operation");
+    auto partPivotBefore = wb::partPivot(b->asset()->parts.back());
+    auto assetPivotBefore = b->asset()->pivot;
+    auto pivotGeometry = b->asset()->blocks;
+    auto pv = findTool(window->contentItem(), "assetPreviewViewport");
+    auto partViewport = qobject_cast<Viewport *>(pv);
+    check(partViewport, "pivot test viewport");
+    partViewport->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_P);
+    QTest::qWait(50);
+    check(b->tool() == "pivot", "P with selection enters part pivot mode");
+    auto po = partViewport->gizmoOverlay();
+    auto pts = po["axes"].toList().front().toMap()["points"].toList();
+    auto firstPt = pts.front().toMap(), lastPt = pts.back().toMap();
+    QPointF origin(firstPt["x"].toDouble(), firstPt["y"].toDouble()),
+        direction(lastPt["x"].toDouble() - origin.x(), lastPt["y"].toDouble() - origin.y());
+    auto pivotFrom = partViewport->mapToScene(origin + direction * .8).toPoint(),
+         pivotTo = partViewport->mapToScene(origin + direction * 1.6).toPoint();
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, pivotFrom);
+    QTest::mouseMove(window, pivotTo, 40);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, pivotTo);
+    if (wb::partPivot(b->asset()->parts.back()) == partPivotBefore) {
+        qWarning() << "PIVOT DIAGNOSTIC" << pivotFrom << pivotTo << po << b->state();
+        window->grabWindow().save(QCoreApplication::applicationDirPath() +
+                                  "/builder-evidence/failed-pivot.png");
+    }
+    check(wb::partPivot(b->asset()->parts.back()) != partPivotBefore &&
+              b->asset()->pivot == assetPivotBefore && b->asset()->blocks == pivotGeometry,
+          "native part pivot moves without moving geometry or asset pivot");
+    b->undo();
+    check(wb::partPivot(b->asset()->parts.back()) == partPivotBefore, "part pivot undo exact");
+    b->select({});
+    partViewport->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_P);
+    QTest::keyClick(window, Qt::Key_P);
+    check(b->editingPivot() == b->asset()->pivot + b->asset()->modelOrigin,
+          "no selected part targets asset pivot");
+    b->setTool("shape");
+    write("shape",
+          {{"shape", "ellipsoid"}, {"size", QJsonArray{48, 48, 48}}, {"position", QJsonArray{0, 0, 0}}});
+    partViewport->builderView("perspective");
+    QTest::qWait(80);
+    QElapsedTimer overlayClock;
+    overlayClock.start();
+    int controlCount = 0;
+    for (int n = 0; n < 100; ++n) {
+        auto list = partViewport->builderOverlay();
+        if (n == 0)
+            for (auto x : list)
+                controlCount += x.toMap()["handle"].toBool();
+    }
+    auto overlayMs = overlayClock.elapsed();
+    std::cout << "building_overlay_100_ms=" << overlayMs << " controls=" << controlCount << "\n";
+    check(controlCount == 3 && overlayMs < 2000,
+          "large ellipsoid overlays remain bounded to three semantic controls");
     b->discardAll();
     bridge.kill();
     check(scriptErrors.empty(), "building interactions produce no QML reference/type errors");
