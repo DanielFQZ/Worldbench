@@ -40,13 +40,18 @@ QImage loadSkyImage(const QString &path, QString &error) {
             FreeEXRHeader(&header);
             return {};
         }
-        w = header.data_window.max_x - header.data_window.min_x + 1;
-        h = header.data_window.max_y - header.data_window.min_y + 1;
+        const qint64 width = qint64(header.data_window.max_x) - header.data_window.min_x + 1;
+        const qint64 height = qint64(header.data_window.max_y) - header.data_window.min_y + 1;
+        const int channelCount = header.num_channels;
         FreeEXRHeader(&header);
-        if (w < 1 || h < 1 || w > 16384 || h > 8192 || qint64(w) * h > 32 * 1024 * 1024) {
-            error = "天空图尺寸超出32M像素预算";
+        if (width < 1 || height < 1 || width > 16384 || height > 8192 ||
+            width * height > 32 * 1024 * 1024 || channelCount < 1 || channelCount > 64 ||
+            width * height * channelCount > 128 * 1024 * 1024) {
+            error = "天空图超出32M像素或512MiB解码通道预算";
             return {};
         }
+        w = int(width);
+        h = int(height);
         if (LoadEXRFromMemory(&pixels, &w, &h, data, bytes.size(), &msg) != 0) {
             error = msg ? QString::fromUtf8(msg) : "EXR解码失败";
             if (msg)
@@ -65,6 +70,11 @@ QImage loadSkyImage(const QString &path, QString &error) {
             return {};
         }
         QImage image(w, h, QImage::Format_RGBA32FPx4);
+        if (image.isNull()) {
+            free(pixels);
+            error = "内存不足，无法创建天空图";
+            return {};
+        }
         auto *dst = reinterpret_cast<float *>(image.bits());
         for (qint64 i = 0; i < qint64(w) * h * 4; ++i)
             dst[i] =

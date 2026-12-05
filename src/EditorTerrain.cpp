@@ -143,12 +143,10 @@ void Editor::commitTerrain(std::vector<wb::TerrainInstance> next, const QString 
         command.creationBefore = std::make_shared<const wb::CreationState>(m_world.creation);
         command.creationAfter = std::make_shared<const wb::CreationState>(std::move(creationNames));
     }
-    auto libraryCandidate = m_world; libraryCandidate.heights.instances = *command.terrainAfter;
-    if (!publishLibraryChanges(m_world, libraryCandidate, error)) { emit failure(error); return; }
     try { m_world.apply(command, true); }
     catch (const std::exception &e) { emit failure(QString::fromUtf8(e.what())); return; }
     ++m_revision;
-    if (!dirtyCommand(command))
+    if (!dirtyCommand(command, true, true))
         return;
     // Do not cancel every pointer event: let the current complete preview
     // publish, then coalesce pending changes into the next snapshot.

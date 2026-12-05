@@ -4,11 +4,11 @@ Worldbench 是一个面向大型 Minecraft 世界的开源 3D 地形与资产编
 
 ## 当前版本
 
-当前公开稳定性测试版本为 **0.26.4-pre.11**，已完成开放结构缩放性能、地形资产重复以及高度图库导入与场景放置分离修复（见 [DEVELOPMENT.md](DEVELOPMENT.md) §1.17）。缩放在不影响散布时复用已有结果，地形拖入场景不再新增库卡片。Minecraft 资源与导出基线仍为 **1.20.1**；资产编辑器改版和方块建筑工具待设计确认。项目仍处于预发布阶段。
+**1.0.0 正式版正在发布验证中**（见 [DEVELOPMENT.md](DEVELOPMENT.md) §12.12）。当前已公开版本为0.26.4-pre.17。支持目录项目、项目与共享 `.wbasset` 资产库、地形实例分层编辑、可调海平面和柏林丘陵。Minecraft 资源与导出基线为 **1.20.1**。开放/封闭结构的方块建筑工具、路网/独立水体和PCG交互将继续完善；地形制作暂缓。
 
 ## 已实现能力
 
-- 体素地形的 3D 视口编辑，支持抬升、整平、挖除、填充、涂绘、平滑和选区操作
+- 体素地形的 3D 视口编辑，支持抬升/降低、整平、涂绘、平滑和选区操作
 - 近景高精度方块网格与远景高保真地形预览
 - 高度图地貌实例，支持位置、旋转、缩放、智能混合和实时变换预览
 - PCG 地表材质、植被散点、道路网络和封闭结构资产
@@ -51,11 +51,11 @@ Worldbench is an open-source 3D terrain and asset editor for large Minecraft wor
 
 ## Current version
 
-The current public preview is **0.26.4-pre.11**, with validated transform-performance, library-duplication, and heightmap library/scene placement separation fixes (see DEVELOPMENT.md §1.17). Isolated transforms reuse unaffected scatter; terrain placements retain their library origin. Minecraft resource loading and export target **1.20.1**. Asset-editor redesign and block-building tools remain pending design confirmation.
+**1.0.0 is undergoing stable-release validation** (DEVELOPMENT.md §12.12); the published version is currently 0.26.4-pre.17. Features include directory projects, project/shared `.wbasset` libraries, terrain-instance editing, editable sea level and Perlin hills. Minecraft resources and export target **1.20.1**. Structure block-building editors, roads, independent water bodies and PCG interactions are the next priorities; terrain-authoring extensions are deferred.
 
 ## Features
 
-- 3D voxel terrain editing with raise, flatten, carve, fill, paint, smooth, and selection tools
+- 3D voxel terrain editing with raise/lower, flatten, paint, smooth, and selection tools
 - High-fidelity near terrain and distant terrain preview
 - Heightmap terrain instances with transform controls, smart blending, and interactive previews
 - PCG surface materials, vegetation scattering, road networks, and enclosed structure assets

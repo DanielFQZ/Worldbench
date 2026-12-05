@@ -30,10 +30,22 @@ static bool equal(const wb::World &a, const wb::World &b) {
            a.seed == b.seed && a.seaLevel == b.seaLevel && a.heights == b.heights &&
            a.overrides == b.overrides;
 }
+// The guard deliberately lives in a frame without a local catch. MSVC's
+// default partial exception support skips this destructor without /EHsc.
+Q_NEVER_INLINE static void throwWithCleanup(bool &released) {
+    struct Guard {
+        bool &released;
+        ~Guard() { released = true; }
+    } guard{released};
+    throw std::runtime_error("intentional cleanup test");
+}
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     QTemporaryDir tmp;
     try {
+        bool released = false;
+        try { throwWithCleanup(released); } catch (const std::runtime_error &) {}
+        check(released, "exception unwinds resources in intermediate stack frames");
         check(tmp.isValid(), "temporary directory");
         using namespace wb;
         check(floorDiv(-1, 16) == -1 && floorDiv(-16, 16) == -1 && floorDiv(-17, 16) == -2,

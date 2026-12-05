@@ -6064,6 +6064,8 @@ static int DecodeEXRImage(EXRImage *exr_image, const EXRHeader *exr_header,
 
 #if 1
       FreeEXRImage(exr_image);
+      // Worldbench: the caller still owns this object after a failed decode.
+      InitEXRImage(exr_image);
 #else
       // release memory(if exists)
       if ((exr_header->num_channels > 0) && exr_image && exr_image->images) {
@@ -6482,6 +6484,7 @@ int ParseEXRHeaderFromMemory(EXRHeader *exr_header, const EXRVersion *version,
   info.clear();
 
   int ret;
+  bool error_message_set = false;  // Worldbench: avoid overwriting an allocated error.
   {
     std::string err_str;
     ret = ParseEXRHeader(&info, NULL, version, &err_str, marker, marker_size);
@@ -6489,6 +6492,7 @@ int ParseEXRHeaderFromMemory(EXRHeader *exr_header, const EXRVersion *version,
     if (ret != TINYEXR_SUCCESS) {
       if (err && !err_str.empty()) {
         tinyexr::SetErrorMessage(err_str, err);
+        error_message_set = true;
       }
     }
   }
@@ -6505,6 +6509,7 @@ int ParseEXRHeaderFromMemory(EXRHeader *exr_header, const EXRVersion *version,
         }
       }
       if (err && !err_str.empty()) {
+        if (error_message_set) FreeEXRErrorMessage(*err);
         tinyexr::SetErrorMessage(err_str, err);
       }
       ret = TINYEXR_ERROR_INVALID_HEADER;
@@ -6530,6 +6535,13 @@ int LoadEXRFromMemory(float **out_rgba, int *width, int *height,
   EXRHeader exr_header;
 
   InitEXRHeader(&exr_header);
+  InitEXRImage(&exr_image);
+  // Worldbench local fix: own decoder allocations on every error/exception path.
+  struct ScopedEXRMemory {
+    EXRHeader *header;
+    EXRImage *image;
+    ~ScopedEXRMemory() { FreeEXRImage(image); FreeEXRHeader(header); }
+  } cleanup{&exr_header, &exr_image};
 
   int ret = ParseEXRVersionFromMemory(&exr_version, memory, size);
   if (ret != TINYEXR_SUCCESS) {
@@ -6551,7 +6563,6 @@ int LoadEXRFromMemory(float **out_rgba, int *width, int *height,
     }
   }
 
-  InitEXRImage(&exr_image);
   ret = LoadEXRImageFromMemory(&exr_image, &exr_header, memory, size, err);
   if (ret != TINYEXR_SUCCESS) {
     return ret;
@@ -6579,8 +6590,12 @@ int LoadEXRFromMemory(float **out_rgba, int *width, int *height,
     // Grayscale channel only.
 
     (*out_rgba) = reinterpret_cast<float *>(
-        malloc(4 * sizeof(float) * static_cast<size_t>(exr_image.width) *
-               static_cast<size_t>(exr_image.height)));
+        calloc(static_cast<size_t>(exr_image.width) *
+                   static_cast<size_t>(exr_image.height), 4 * sizeof(float)));
+    if (!*out_rgba) {
+      tinyexr::SetErrorMessage("Unable to allocate EXR RGBA pixels", err);
+      return TINYEXR_ERROR_INVALID_DATA;
+    }
 
     if (exr_header.tiled) {
       const size_t tile_size_x = static_cast<size_t>(exr_header.tile_size_x);
@@ -6636,25 +6651,29 @@ int LoadEXRFromMemory(float **out_rgba, int *width, int *height,
     if (idxR == -1) {
       tinyexr::SetErrorMessage("R channel not found", err);
 
-      // @todo { free exr_image }
+      // ScopedEXRMemory releases decoded channels and header.
       return TINYEXR_ERROR_INVALID_DATA;
     }
 
     if (idxG == -1) {
       tinyexr::SetErrorMessage("G channel not found", err);
-      // @todo { free exr_image }
+      // ScopedEXRMemory releases decoded channels and header.
       return TINYEXR_ERROR_INVALID_DATA;
     }
 
     if (idxB == -1) {
       tinyexr::SetErrorMessage("B channel not found", err);
-      // @todo { free exr_image }
+      // ScopedEXRMemory releases decoded channels and header.
       return TINYEXR_ERROR_INVALID_DATA;
     }
 
     (*out_rgba) = reinterpret_cast<float *>(
-        malloc(4 * sizeof(float) * static_cast<size_t>(exr_image.width) *
-               static_cast<size_t>(exr_image.height)));
+        calloc(static_cast<size_t>(exr_image.width) *
+                   static_cast<size_t>(exr_image.height), 4 * sizeof(float)));
+    if (!*out_rgba) {
+      tinyexr::SetErrorMessage("Unable to allocate EXR RGBA pixels", err);
+      return TINYEXR_ERROR_INVALID_DATA;
+    }
 
     if (exr_header.tiled) {
       const size_t tile_size_x = static_cast<size_t>(exr_header.tile_size_x);
@@ -6717,9 +6736,6 @@ int LoadEXRFromMemory(float **out_rgba, int *width, int *height,
 
   (*width) = exr_image.width;
   (*height) = exr_image.height;
-
-  FreeEXRHeader(&exr_header);
-  FreeEXRImage(&exr_image);
 
   return TINYEXR_SUCCESS;
 }

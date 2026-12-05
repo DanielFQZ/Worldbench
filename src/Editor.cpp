@@ -748,14 +748,11 @@ void Editor::undo() {
     if (!canUndo())
         return;
     const auto &e = m_history[m_cursor - 1];
-    auto libraryCandidate = m_world; libraryCandidate.apply(e.command, false);
-    QString libraryError;
-    if (!publishLibraryChanges(m_world, libraryCandidate, libraryError)) { emit failure(libraryError); return; }
     --m_cursor;
     m_world.apply(e.command, false);
     m_state = e.before;
     ++m_revision;
-    if (!dirtyCommand(e.command, false)) {
+    if (!dirtyCommand(e.command, false, true)) {
         ++m_cursor;
         m_state = e.after;
         return;
@@ -774,14 +771,11 @@ void Editor::redo() {
     if (!canRedo())
         return;
     const auto &e = m_history[m_cursor];
-    auto libraryCandidate = m_world; libraryCandidate.apply(e.command, true);
-    QString libraryError;
-    if (!publishLibraryChanges(m_world, libraryCandidate, libraryError)) { emit failure(libraryError); return; }
     ++m_cursor;
     m_world.apply(e.command, true);
     m_state = e.after;
     ++m_revision;
-    if (!dirtyCommand(e.command, true)) {
+    if (!dirtyCommand(e.command, true, true)) {
         --m_cursor;
         m_state = e.before;
         return;
@@ -1015,7 +1009,28 @@ void Editor::invalidateTerrainBounds(QRectF bounds) {
             m_dirty.insert(id);
     }
 }
-bool Editor::dirtyCommand(const wb::Command &command, bool forward) {
+bool Editor::dirtyCommand(const wb::Command &command, bool forward, bool publishLibrary) {
+    // Publish disk assets only after derived generation has succeeded.
+    // Rejected undo/redo must leave both the scene and its files intact.
+    std::optional<wb::World> libraryBefore;
+    if (publishLibrary) {
+        libraryBefore = m_world;
+        libraryBefore->apply(command, !forward);
+    }
+    bool libraryPublished = false;
+    auto publish = [&](const wb::World &candidate) {
+        if (!libraryBefore || libraryPublished) return true;
+        QString error;
+        if (!publishLibraryChanges(*libraryBefore, candidate, error)) {
+            m_world = std::move(*libraryBefore);
+            --m_revision;
+            dirtyAll();
+            emit failure(error + "；本次修改已回滚");
+            return false;
+        }
+        libraryPublished = true;
+        return true;
+    };
     refreshTerrainSolo();
     const bool terrainMetadataOnly = !command.terrainAfter || (command.terrainBefore &&
         wb::sameSceneTerrain(*command.terrainBefore, *command.terrainAfter));
@@ -1024,7 +1039,7 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward) {
          creationMetadataOnly(*command.creationBefore, *command.creationAfter))) &&
         command.cells.empty() && command.heights.empty() && !command.layersAfter &&
         !command.deltaAfter && !command.editsAfter && !command.environmentAfter && !command.seaAfter && !command.themeAfter)
-        return true;
+        return publish(m_world);
     if (command.creationAfter || ((!m_world.creation.volumes.empty() || !m_world.creation.presets.empty() ||
                                   !m_world.creation.roadEdges.empty()) &&
                                      wb::creationAffectedByTerrain(m_world, command))) {
@@ -1051,6 +1066,7 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward) {
             emit failure(error + "；本次修改已回滚");
             return false;
         }
+        if (!publish(candidate)) return false;
         m_world = std::move(candidate);
         m_revision = committedRevision;
         if (reuseScatter || (!command.creationAfter && !command.themeAfter))
@@ -1059,6 +1075,7 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward) {
             dirtyAll();
         if (command.creationAfter || command.themeAfter) return true;
     }
+    if (!publish(m_world)) return false;
     if (command.seaAfter) {
         m_rejectStaleMeshes = true;
         dirtyAll();

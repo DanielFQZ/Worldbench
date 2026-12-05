@@ -395,7 +395,7 @@ class Editor : public QObject {
     void dirtyAll();
     void dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &before);
     void invalidateTerrainBounds(QRectF bounds);
-    bool dirtyCommand(const wb::Command &command, bool forward = true);
+    bool dirtyCommand(const wb::Command &command, bool forward = true, bool publishLibrary = false);
     void startMesh();
     void resetHistory();
     void pushCommand(wb::Command command, bool notify = true);

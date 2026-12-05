@@ -1,4 +1,5 @@
 TinyEXR v1.0.9 https://github.com/syoyo/tinyexr/tree/v1.0.9
+Worldbench local modification (2026-12-05): LoadEXRFromMemory now releases its header/image on every exit and checks zero-initialized RGBA allocation; failed decode output is reset and overwritten error messages are released.
 
 /*
 Copyright (c) 2014 - 2021, Syoyo Fujita and many contributors.

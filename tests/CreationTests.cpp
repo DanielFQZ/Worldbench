@@ -468,6 +468,40 @@ int main(int argc, char **argv) {
         sky = loadSkyImage(QString::fromLocal8Bit(exrPath), error);
         check(!sky.isNull() && reinterpret_cast<const float *>(sky.constBits())[0] > 3.9f,
               "EXR preserves HDR range");
+        QFile exrFixture(QString::fromLocal8Bit(exrPath));
+        check(exrFixture.open(QIODevice::ReadOnly), "read EXR header fixture");
+        auto oversizedExr = exrFixture.readAll();
+        exrFixture.close();
+        const auto validExr = oversizedExr;
+        const QByteArray windowTag("dataWindow\0box2i\0", 17);
+        const auto windowOffset = oversizedExr.indexOf(windowTag);
+        check(windowOffset >= 0, "find EXR data window");
+        // Width 2^32 must be rejected before the decoder or signed int arithmetic.
+        const auto windowData = windowOffset + windowTag.size() + 4;
+        oversizedExr.replace(windowData, 4, QByteArray::fromHex("00000080"));
+        oversizedExr.replace(windowData + 8, 4, QByteArray::fromHex("ffffff7f"));
+        QFile malformedExr(dir.filePath("oversized.exr"));
+        check(malformedExr.open(QIODevice::WriteOnly) &&
+                  malformedExr.write(oversizedExr) == oversizedExr.size(), "write oversized EXR");
+        malformedExr.close();
+        check(loadSkyImage(malformedExr.fileName(), error).isNull() && !error.isEmpty(),
+              "overflowing EXR data window rejected safely");
+        for (bool missingChannel : {false, true}) {
+            auto broken = validExr;
+            if (missingChannel) {
+                const QByteArray redChannel("R\0\x02\0\0\0", 6);
+                const auto channelAt = broken.indexOf(redChannel);
+                check(channelAt >= 0, "find EXR red channel");
+                broken[channelAt] = 'X';
+            } else {
+                broken.chop(4);
+            }
+            check(malformedExr.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+                      malformedExr.write(broken) == broken.size(), "write damaged EXR");
+            malformedExr.close();
+            check(loadSkyImage(malformedExr.fileName(), error).isNull() && !error.isEmpty(),
+                  "damaged EXR fails safely after decoder allocation");
+        }
 
         // Scalar subgraphs and per-instance exposed parameters use the same plan.
         PcgGraph field;

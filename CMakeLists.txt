@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
-project(Worldbench VERSION 0.26.4 LANGUAGES CXX)
-set(WORLDBENCH_APP_VERSION "0.26.4-pre.17" CACHE STRING "Displayed application version")
+project(Worldbench VERSION 1.0.0 LANGUAGES CXX)
+set(WORLDBENCH_APP_VERSION "1.0.0" CACHE STRING "Displayed application version")
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -8,6 +8,9 @@ set(CMAKE_AUTORCC ON)
 find_package(Qt6 6.8.3 EXACT REQUIRED COMPONENTS Core Gui Quick QuickControls2 Concurrent ShaderTools Network)
 qt_standard_project_setup(REQUIRES 6.8)
 if(MSVC)
+  # Error/cancellation paths rely on stack unwinding even when an existing
+  # CMake cache has cleared the toolchain's default CMAKE_CXX_FLAGS.
+  add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/EHsc>)
   add_compile_options(/utf-8 /permissive-)
   # Some CMake/Chinese MSVC combinations misdecode the /showIncludes probe.
   # A wrong prefix silently loses header dependencies in Ninja incremental builds.

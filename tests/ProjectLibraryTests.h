@@ -151,5 +151,57 @@ static void runProjectLibraryChecks(Editor &editor, QQuickWindow *window) {
         check(window->grabWindow().save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE") +
                                         "/project-browser.png"),
               "browser evidence");
+    settle();
+    check(editor.createPcgGraph("事务审计", true), "transaction graph fixture");
+    const auto graphId = editor.world().creation.graphs.back().id;
+    auto graph = editor.world().creation.graphs.back();
+    graph.nodes.back().parameters["block"] = "audit:block[state=valid]";
+    auto patchGraph = [&] {
+        return editor.creationEdit("patch", {{"kind", "graphs"}, {"id", graphId},
+                                              {"changes", graph.toJson().toVariantMap()}});
+    };
+    check(patchGraph() && editor.addPcgVolume(graphId), "transaction graph placed");
+    graph.nodes.front().parameters["value"] = .5;
+    check(patchGraph(), "transaction graph edit");
+    settle();
+    const auto assetFile = editor.libraryPath() + "/事务审计.wbasset";
+    auto fileBytes = [&] {
+        QFile file(assetFile);
+        check(file.open(QIODevice::ReadOnly), "transaction asset readable");
+        return file.readAll();
+    };
+    const auto beforeFailure = fileBytes();
+    const auto beforeState = editor.world().creation;
+    const auto beforeRevision = editor.revision();
+    // Simulate a resource reload making an old state invalid. Generation must
+    // reject the undo without publishing its older graph to the native file.
+    auto &faultWorld = const_cast<wb::World &>(editor.world());
+    const auto originalResources = faultWorld.assets;
+    auto incompatible = std::make_shared<wb::AssetLibrary>();
+    incompatible->catalog["audit:block"].options["state"] = {"other"};
+    faultWorld.assets = incompatible;
+    editor.undo();
+    check(editor.world().creation == beforeState && editor.revision() == beforeRevision &&
+              fileBytes() == beforeFailure,
+          "failed generation leaves undo state and native asset unchanged");
+    faultWorld.assets = originalResources;
+    settle();
+    if (auto *dialog = window->findChild<QObject *>("errorDialog"))
+        QMetaObject::invokeMethod(dialog, "close");
+    for (bool redo : {false, true}) {
+        const auto bytesBefore = fileBytes();
+        bool observed = false, unchangedDuringGeneration = true;
+        auto observation = QObject::connect(&editor, &Editor::changed, &feedback, [&] {
+            if (editor.creationBusy()) {
+                observed = true;
+                unchangedDuringGeneration &= fileBytes() == bytesBefore;
+            }
+        });
+        if (redo) editor.redo(); else editor.undo();
+        QObject::disconnect(observation);
+        check(observed && unchangedDuringGeneration && fileBytes() != bytesBefore,
+              "undo redo publish native asset only after generation succeeds");
+        settle();
+    }
     editor.setMcpEnabled(false);
 }
