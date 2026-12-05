@@ -942,12 +942,32 @@ int main(int argc, char **argv) {
             const auto point = cardPoint(id);
             std::cout << "Open card " << id.toStdString() << " at " << point.x() << "," << point.y()
                       << std::endl;
+            std::function<QQuickItem *(QQuickItem *)> findPointer = [&](QQuickItem *item) -> QQuickItem * {
+                if (item->objectName() == "libraryPointer-" + id) return item;
+                for (auto *child : item->childItems())
+                    if (auto *found = findPointer(child)) return found;
+                return nullptr;
+            };
+            QPointer<QQuickItem> pointer = findPointer(shelf);
+            check(bool(pointer), "asset pointer target exists");
+            const auto inventoryBeforeClick = shelf->property("inventorySignature").toString();
+            QSignalSpy pressed(pointer, SIGNAL(pressed(QQuickMouseEvent*)));
+            QSignalSpy released(pointer, SIGNAL(released(QQuickMouseEvent*)));
+            QSignalSpy clicked(pointer, SIGNAL(clicked(QQuickMouseEvent*)));
+            QSignalSpy doubled(pointer, SIGNAL(doubleClicked(QQuickMouseEvent*)));
             QSignalSpy requested(shelf, SIGNAL(editorRequested(QString)));
             check(requested.isValid(), "observe real shelf open request");
             // Deliver a realistic pair of clicks, allowing the input/hover/layout
             // event loop to run between them. QTest::mouseDClick injects all four
             // events at one timestamp without processing the intermediate state.
+            const bool movingBeforeClick = shelfGrid->property("moving").toBool();
+            const bool pointerEnabled = pointer->isEnabled(), pointerVisible = pointer->isVisible();
+            auto pointerPos = pointer->mapToScene({0, 0});
+            auto grabBeforeClick = window->mouseGrabberItem();
             QTest::mouseMove(window, point, 10);
+            auto tip = shelf->findChild<QQuickItem *>("assetShelfTooltip");
+            check(tip && QTest::qWaitFor([&] { return tip->isVisible(); }, 1500),
+                  "asset hover hint is visible before double clicking through it");
             QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, point, 20);
             QTest::qWait(40);
             QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, point, 20);
@@ -961,7 +981,33 @@ int main(int argc, char **argv) {
                 std::cerr << "Modal=" << (modal ? modal->title().toStdString() : "none")
                           << " activeId=" << window->property("activeId").toString().toStdString()
                           << " busy=" << editor.commandBusy() << " openSignals=" << requested.count()
+                          << " pointerAlive=" << bool(pointer) << " pressed=" << pressed.count()
+                          << " released=" << released.count() << " clicked=" << clicked.count()
+                          << " doubled=" << doubled.count()
+                          << " catalogChanged=" << (inventoryBeforeClick != shelf->property("inventorySignature").toString())
+                          << " moving=" << movingBeforeClick << " enabled=" << pointerEnabled
+                          << " visible=" << pointerVisible << " pointerXY=" << pointerPos.x() << "," << pointerPos.y()
+                          << " grab=" << (grabBeforeClick ? grabBeforeClick->objectName().toStdString() : "none")
                           << std::endl;
+                auto item = window->contentItem();
+                while (item) {
+                    std::cerr << "Hit chain: " << item->metaObject()->className() << " " << item->objectName().toStdString() << std::endl;
+                    auto p = item->mapFromScene(point);
+                    item = item->childAt(p.x(), p.y());
+                }
+                for (auto *o : window->findChildren<QObject *>())
+                    if (o->property("visible").toBool() && o->property("modal").isValid())
+                        std::cerr << "Popup " << o->metaObject()->className() << " " << o->objectName().toStdString()
+                                  << " modal=" << o->property("modal").toBool() << " opened=" << o->property("opened").toBool()
+                                  << " title=" << o->property("title").toString().toStdString() << std::endl;
+                for (auto *o : window->contentItem()->childItems())
+                    if (QByteArray(o->metaObject()->className()).contains("Overlay"))
+                        for (auto *c : o->childItems())
+                            std::cerr << "Overlay child " << c->metaObject()->className() << " " << c->objectName().toStdString()
+                                      << " visible=" << c->isVisible() << " enabled=" << c->isEnabled() << " opacity=" << c->opacity()
+                                      << " xy=" << c->x() << "," << c->y() << " wh=" << c->width() << "," << c->height() << std::endl;
+                for (auto w : QGuiApplication::topLevelWindows())
+                    if (w->isVisible()) std::cerr << "Visible window " << w->metaObject()->className() << " " << w->title().toStdString() << " flags=" << int(w->flags()) << std::endl;
             }
             check(!requested.empty() && requested.last().front().toString() == id,
                   "native double-click emits the requested asset identity");

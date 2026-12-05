@@ -46,7 +46,32 @@ Rectangle {
         Label {width:380;wrapMode:Text.WordWrap;text:deleteDialog.assetId?"将此资产移入库内回收目录？":"将文件夹“"+deleteDialog.folderPath+"”及其中所有内容移入库内回收目录？"}
         onAccepted:{if(assetId)editor.removeLibraryAsset(assetId);else editor.removeAssetFolder(folderPath)}
     }
+    // Keep hover hints out of Popup/Overlay: an input-free visual must never
+    // become the recipient of a card press after window/layout changes.
+    property Item tooltipCard: null
+    property bool tooltipReady: false
+    onTooltipCardChanged: {
+        tooltipReady = false;
+        if (tooltipCard) tooltipDelay.restart(); else tooltipDelay.stop();
+    }
+    onWidthChanged: tooltipCard = null
+    Timer { id: tooltipDelay; interval: 700; onTriggered: root.tooltipReady = true }
+    Rectangle {
+        id: cardTip; objectName: "assetShelfTooltip"; z: 50
+        visible: root.expanded && root.tooltipReady && root.tooltipCard !== null && !root.dragActive
+        readonly property point anchorPoint: root.tooltipCard ? root.tooltipCard.mapToItem(root, root.tooltipCard.width / 2, 0) : Qt.point(0, 0)
+        x: Math.max(4, Math.min(root.width - width - 4, anchorPoint.x - width / 2))
+        y: Math.max(4, anchorPoint.y - height - 6)
+        width: Math.min(Math.max(80, root.width - 8), 420, tipText.implicitWidth + 16)
+        height: tipText.implicitHeight + 12
+        color: Theme.panel; border.color: Theme.border; radius: 3
+        Text {
+            id: tipText; x: 8; y: 6; width: parent.width - 16; wrapMode: Text.Wrap; color: Theme.text
+            text: root.tooltipCard ? root.tooltipCard.modelData.name + (root.tooltipCard.modelData.isFolder ? " · 双击打开，右键管理" : " · 双击编辑，拖入地表放置") : ""
+        }
+    }
     property bool expanded:false
+    onExpandedChanged: tooltipCard = null
     signal editorRequested(string id)
     signal importRequested()
     signal graphRequested(bool material)
@@ -175,6 +200,7 @@ Rectangle {
                 boundsBehavior:Flickable.StopAtBounds
                 id:grid;objectName:"assetShelfGrid";anchors.top:crumbs.bottom;anchors.bottom:parent.bottom;anchors.left:parent.left;anchors.right:parent.right;anchors.margins:8
                 clip:true;cellWidth:150;cellHeight:142
+                onContentYChanged: root.tooltipCard = null
                 model:root.expanded?root.items():[]
                 ScrollBar.vertical:ScrollBar{}
                 delegate:Rectangle {
@@ -197,14 +223,17 @@ Rectangle {
                         Text {text:card.modelData.isFolder?"文件夹":root.kindName(card.modelData.kind)+(card.modelData.collection==="graphs"?"":" · "+card.modelData.width+" × "+card.modelData.height+" × "+card.modelData.depth);width:parent.width;elide:Text.ElideRight;color:Theme.muted;font.pixelSize:10}
                     }
                     MouseArea {
-                        id:drag;anchors.fill:parent;hoverEnabled:true;preventStealing:true
+                        id:drag;objectName:"libraryPointer-"+card.modelData.id;anchors.fill:parent;hoverEnabled:true;preventStealing:true
                         property point startPoint
                         property bool dragging:false
                         readonly property bool hovered:containsMouse
                         acceptedButtons:Qt.LeftButton|Qt.RightButton
                         cursorShape:dragging?Qt.DragCopyCursor:Qt.OpenHandCursor
-                        onPressed:function(mouse){if(mouse.button===Qt.RightButton){if(card.modelData.isFolder){folderMenu.path=card.modelData.path;folderMenu.popup()}else{assetMenu.assetId=card.modelData.id;assetMenu.collection=card.modelData.collection;assetMenu.popup()}return;}root.dragCancelled=false;startPoint=Qt.point(mouse.x,mouse.y);dragging=false}
+                        onEntered: root.tooltipCard = card
+                        onExited: if(root.tooltipCard === card) root.tooltipCard = null
+                        onPressed:function(mouse){root.tooltipCard=null;if(mouse.button===Qt.RightButton){if(card.modelData.isFolder){folderMenu.path=card.modelData.path;folderMenu.popup()}else{assetMenu.assetId=card.modelData.id;assetMenu.collection=card.modelData.collection;assetMenu.popup()}return;}root.dragCancelled=false;startPoint=Qt.point(mouse.x,mouse.y);dragging=false}
                         onPositionChanged:function(mouse){
+                            if(!pressedButtons) root.tooltipCard=card
                             if((pressedButtons&Qt.LeftButton)&&Math.hypot(mouse.x-startPoint.x,mouse.y-startPoint.y)>8){dragging=true;root.dragActive=true}
                             if(dragging&&!root.dragCancelled&&root.viewport&&!card.modelData.isFolder){let p=mapToItem(root.viewport,mouse.x,mouse.y);root.viewport.previewAsset(card.modelData.id,p.x,p.y)}
                         }
@@ -223,7 +252,7 @@ Rectangle {
                         onCanceled:{dragging=false;root.dragActive=false;if(root.viewport)root.viewport.clearAssetPreview()}
                         onDoubleClicked:{if(card.modelData.isFolder)root.folder=card.modelData.path;else root.editorRequested(card.modelData.id)}
                     }
-                    ToolTip.visible:drag.containsMouse&&!drag.pressed;ToolTip.delay:700;ToolTip.text:card.modelData.name+(card.modelData.isFolder?" · 双击打开，右键管理":" · 双击编辑，拖入地表放置")
+
                 }
             }
             Column {
