@@ -21,6 +21,8 @@ WorkbenchButton {
    }else if(root.glyph==="cube"||root.glyph==="blockAdd"||root.glyph==="blockRemove"){
     c.moveTo(3,7);c.lineTo(11,3);c.lineTo(19,7);c.lineTo(19,16);c.lineTo(11,20);c.lineTo(3,16);c.closePath();c.moveTo(3,7);c.lineTo(11,11);c.lineTo(19,7);c.moveTo(11,11);c.lineTo(11,20);c.stroke()
     if(root.glyph!=="cube"){c.fillStyle=Theme.panel;c.fillRect(13,13,11,11);c.beginPath();c.moveTo(14,18);c.lineTo(22,18);if(root.glyph==="blockAdd"){c.moveTo(18,14);c.lineTo(18,22)}c.stroke()}
+   }else if(root.glyph==="selectionBox"){
+    c.setLineDash([3,2]);c.rect(2,7,14,14);c.rect(8,2,14,14);c.moveTo(2,7);c.lineTo(8,2);c.moveTo(16,21);c.lineTo(22,16);c.stroke()
    }else if(root.glyph==="pivot"){
     c.rect(8,8,8,8);c.moveTo(12,2);c.lineTo(12,8);c.moveTo(12,16);c.lineTo(12,22);c.moveTo(2,12);c.lineTo(8,12);c.moveTo(16,12);c.lineTo(22,12);c.stroke()
    }else if(root.glyph==="door"){
@@ -43,8 +45,8 @@ WorkbenchButton {
     c.arc(12,12,4,0,Math.PI*2);c.stroke();c.beginPath();for(var a=0;a<8;a++){var t=a*Math.PI/4;c.moveTo(12+7*Math.cos(t),12+7*Math.sin(t));c.lineTo(12+10*Math.cos(t),12+10*Math.sin(t))}c.stroke()
    }else if(root.glyph==="map"){
     c.moveTo(2,5);c.lineTo(8,2);c.lineTo(16,5);c.lineTo(22,2);c.lineTo(22,19);c.lineTo(16,22);c.lineTo(8,19);c.lineTo(2,22);c.closePath();c.moveTo(8,2);c.lineTo(8,19);c.moveTo(16,5);c.lineTo(16,22);c.stroke()
-   }else if(root.glyph==="eye"){
-    c.moveTo(2,12);c.bezierCurveTo(8,3,16,3,22,12);c.bezierCurveTo(16,21,8,21,2,12);c.stroke();c.beginPath();c.arc(12,12,3,0,Math.PI*2);c.stroke()
+   }else if(root.glyph==="eye"||root.glyph==="eyeOff"){
+    c.moveTo(2,12);c.bezierCurveTo(8,3,16,3,22,12);c.bezierCurveTo(16,21,8,21,2,12);c.stroke();c.beginPath();c.arc(12,12,3,0,Math.PI*2);c.stroke();if(root.glyph==="eyeOff"){c.beginPath();c.moveTo(2,22);c.lineTo(22,2);c.stroke()}
    }else if(root.glyph==="grid"){
     c.rect(3,3,18,18);for(var n=9;n<21;n+=6){c.moveTo(n,3);c.lineTo(n,21);c.moveTo(3,n);c.lineTo(21,n)}c.stroke()
    }else if(root.glyph==="stats"){

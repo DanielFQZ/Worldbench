@@ -353,6 +353,7 @@ void Viewport::pick(QPointF pos) {
 void Viewport::changedCamera() {
     m_pitch = std::clamp(m_pitch, -89.f, 89.f);
     updatePreviewDetail();
+    if (m_builderPointerInside) updateBuilderHover(m_pointer);
     pick(m_pointer);
     update();
 }
@@ -667,9 +668,9 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
     e->accept();
 }
 void Viewport::mouseReleaseEvent(QMouseEvent *e) {
-    if(m_builderBox&&e->button()==Qt::LeftButton){m_builderBoxEnd=e->position();finishBuilderBox();e->accept();return;}
+    if(m_builderBox&&e->button()==Qt::LeftButton){m_builderBoxEnd=e->position();if(m_builderVolumeBox)m_builderBoxTo=builderBoxPoint(e->position());finishBuilderBox();e->accept();return;}
     if(m_builder && m_builder->drawing() && e->button()==Qt::LeftButton){
-        m_builder->drawMove(builderPoint(e->position(),m_builder->tool()!="erase",m_builder->tool()=="shape"));
+        m_builder->drawMove(builderPoint(e->position(),true,true));
         m_builder->drawEnd();m_buttons=e->buttons();e->accept();return;
     }
     if (m_gizmoDragging && e->button() == Qt::LeftButton) {
@@ -698,9 +699,10 @@ void Viewport::mouseReleaseEvent(QMouseEvent *e) {
     e->accept();
 }
 void Viewport::mouseMoveEvent(QMouseEvent *e) {
-    if(m_builderBox){m_builderBoxEnd=e->position();emit cameraChanged();e->accept();return;}
+    if(m_builder&&m_builder->tool()=="block"&&!m_altNav&&!m_buttons.testFlag(Qt::MiddleButton)){updateBuilderHover(e->position());e->accept();return;}
+    if(m_builderBox){m_builderBoxEnd=e->position();if(m_builderVolumeBox)m_builderBoxTo=builderBoxPoint(e->position());emit cameraChanged();e->accept();return;}
     if(m_builder && m_builder->drawing()){
-        m_builder->drawMove(builderPoint(e->position(),m_builder->tool()!="erase",m_builder->tool()=="shape"));e->accept();return;
+        m_builder->drawMove(builderPoint(e->position(),true,true));e->accept();return;
     }
     if (m_gizmoDragging) {
         moveGizmo(e->position());
@@ -735,18 +737,39 @@ void Viewport::wheelEvent(QWheelEvent *e) {
     e->accept();
 }
 void Viewport::hoverMoveEvent(QHoverEvent *e) {
+    updateBuilderHover(e->position());
     if (m_buttons == Qt::NoButton) {
         m_gizmoHover = hitGizmo(e->position(), gizmoOverlay());
         pick(e->position());
     }
 }
 void Viewport::hoverLeaveEvent(QHoverEvent *) {
+    m_builderPointerInside=false;
+    m_builderHoverValid=m_builderEraseValid=false;
     if (m_buttons == Qt::NoButton) {
         m_hit = {};
         m_gizmoHover = -1;
         update();
         emit cameraChanged();
     }
+}
+bool Viewport::event(QEvent *event) {
+    if (event->type() == QEvent::ShortcutOverride && m_builder) {
+        auto key = static_cast<QKeyEvent *>(event);
+        if (key->key() == Qt::Key_D && key->modifiers() == Qt::ControlModifier) {
+            event->accept();
+            return true;
+        }
+    }
+    return QQuickRhiItem::event(event);
+}
+void Viewport::clearBuilderSelection() {
+    if (!m_builder) return;
+    finishBuilderBox(true);
+    if (m_gizmoDragging) finishGizmo(true);
+    m_builder->drawEnd(true);
+    m_builder->endGesture(true);
+    m_builder->clearSelectionBoxes();
 }
 void Viewport::keyPressEvent(QKeyEvent *e) {
     if (!m_editor) {
@@ -759,7 +782,7 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
             if(e->key()==Qt::Key_Z){m_builder->undo();e->accept();return;}
             if(e->key()==Qt::Key_Y){m_builder->redo();e->accept();return;}
             if(e->key()==Qt::Key_S){m_builder->save();e->accept();return;}
-            if(e->key()==Qt::Key_D){m_builder->command("copy");e->accept();return;}
+            if(e->key()==Qt::Key_D){clearBuilderSelection();e->accept();return;}
         }
         if(e->key()==Qt::Key_P){m_builder->setTool(m_builder->tool()=="pivot"?"select":"pivot");setGizmoMode(0);e->accept();return;}
         if(e->key()==Qt::Key_O){m_builder->setTool(m_builder->tool()=="opening"?"select":"opening");e->accept();return;}

@@ -3,6 +3,27 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     QTemporaryDir temp;
     check(editor.setLibraryPath(QUrl::fromLocalFile(temp.filePath("Library"))), "isolated building library");
     check(editor.createWorld(32, 1, 4, 0, -64, true), "builder test world");
+    const auto materialResource = temp.filePath("builder-materials.zip");
+    {
+        QImage tile(16, 16, QImage::Format_RGBA8888);
+        tile.fill(QColor("#a3a3a3"));
+        QByteArray png;
+        QBuffer buffer(&png);
+        buffer.open(QIODevice::WriteOnly);
+        tile.save(&buffer, "PNG");
+        QZipWriter zip(materialResource);
+        zip.addFile("assets/minecraft/textures/block/stone.png", png);
+        zip.close();
+    }
+    editor.importResource(QUrl::fromLocalFile(materialResource), false);
+    check(QTest::qWaitFor([&] { return !editor.assetBusy() && !editor.meshBusy(); }, 15000),
+          "builder material fixture ready");
+    check(QTest::qWaitFor(
+              [&] {
+                  return !window->findChild<QObject *>("editorSettingsDialog")->property("visible").toBool();
+              },
+              5000),
+          "material import dialog closes before viewport gestures");
     auto b = editor.structureEditor();
     auto id = b->create("Model test", "open");
     check(!id.isEmpty(), "empty asset created");
@@ -121,6 +142,108 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     b->undo();
     check(b->asset()->parts.size() == count && b->asset()->blocks.size() == 48,
           "one undo removes complete shape drag");
+    // Native single-block editing: wireframes precede mutation, holding either button never paints.
+    b->clearSelectionBoxes();
+    b->setTool("block");
+    viewport->builderView("top");
+    QTest::qWait(80);
+    auto blockPoint = screen(QVector3D(.5f, 3.f, .5f) + b->asset()->modelOrigin + b->worldOffset());
+    auto dragPoint = screen(QVector3D(2.5f, 3.f, 2.5f) + b->asset()->modelOrigin + b->worldOffset());
+    auto hasOverlay = [&](QString id) {
+        for (auto v : viewport->builderOverlay())
+            if (v.toMap()["id"].toString() == id)
+                return true;
+        return false;
+    };
+    QTest::mouseMove(window, blockPoint, 40);
+    QTest::qWait(80);
+    check(hasOverlay("placement-hover") && hasOverlay("erase-hover") && b->asset()->blocks.size() == 48,
+          "both hover wireframes visible before first block edit");
+    auto cameraBeforeBlock = viewport->viewProjection();
+    QTest::mousePress(window, Qt::RightButton, Qt::NoModifier, blockPoint);
+    QTest::mouseMove(window, dragPoint, 50);
+    QTest::qWait(80);
+    QTest::mouseRelease(window, Qt::RightButton, Qt::NoModifier, dragPoint);
+    check(b->asset()->blocks.size() == 49 && !b->drawing() && viewport->viewProjection() == cameraBeforeBlock,
+          "right drag places exactly one block without moving camera");
+    b->undo();
+    check(b->asset()->blocks.size() == 48, "one undo reverses right click");
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, blockPoint);
+    QTest::mouseMove(window, dragPoint, 50);
+    QTest::qWait(80);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, dragPoint);
+    check(b->asset()->blocks.size() == 47 && !b->drawing(), "left drag erases exactly one block");
+    b->undo();
+    check(b->asset()->blocks.size() == 48, "one undo reverses left click");
+
+    // A regular marquee selects entire parts; a volume marquee remains voxel-precise.
+    b->setTool("select");
+    b->clearSelectionBoxes();
+    auto marqueeStart = screen(QVector3D(-1, 3, -1) + b->worldOffset());
+    auto marqueeEnd = screen(QVector3D(5, 3, 5) + b->worldOffset());
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, marqueeStart);
+    QTest::mouseMove(window, marqueeEnd, 50);
+    QTest::qWait(80);
+    auto marqueeOverlay = viewport->builderOverlay();
+    check(std::any_of(marqueeOverlay.begin(), marqueeOverlay.end(),
+                      [](auto v) { return v.toMap().contains("rectangle"); }),
+          "part marquee is a screen rectangle");
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, marqueeEnd);
+    check(b->selected().contains(part) && b->selectedCells().empty() && b->selectionBoxes().empty(),
+          "ordinary drag selects part identities only");
+    b->clearSelectionBoxes();
+    b->setTool("box");
+    b->setOption("boxHeight", 3);
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, blockPoint);
+    QTest::mouseMove(window, dragPoint, 50);
+    QTest::qWait(80);
+    check(hasOverlay("selection-preview") && b->selectionBoxes().empty(),
+          "volume drag previews without storing");
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, dragPoint);
+    check(b->selectionBoxes().size() == 1 && !b->selectedCells().empty() && b->selected().empty(),
+          "volume release selects actual cells instead of whole part");
+    auto boxId = b->selectionBoxes().front().id;
+    check(b->selectionBox(
+              "update",
+              {{"id", boxId}, {"position", QVariantList{0, 0, 0}}, {"size", QVariantList{2, 3, 2}}}) &&
+              b->selectedCells().size() == 12,
+          "resizing selection controls exact voxel coverage");
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, blockPoint);
+    QTest::mouseMove(window, dragPoint, 50);
+    QTest::qWait(50);
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, dragPoint);
+    check(b->selectionBoxes().size() == 1 && b->selectedCells().size() == 12,
+          "escape cancels pending frame without clearing previous boxes");
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, blockPoint);
+    QTest::mouseMove(window, dragPoint, 50);
+    QTest::qWait(50);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, dragPoint);
+    check(b->selectionBoxes().size() == 2, "successive native drags retain multiple boxes");
+    viewport->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_D, Qt::ControlModifier);
+    check(b->selectionBoxes().empty() && b->selectedCells().empty() && b->asset()->blocks.size() == 48,
+          "Ctrl+D clears all boxes without copying or altering geometry");
+
+    // Union spans component boundaries, deduplicates overlap, and rejects bad input atomically.
+    check(b->command("shape", {{"size", QVariantList{2, 3, 2}}, {"position", QVariantList{4, 0, 0}}}),
+          "second selection fixture part");
+    check(b->selectionBox("add", {{"position", QVariantList{3, 0, 0}}, {"size", QVariantList{2, 3, 2}}}) &&
+              b->selectedCells().size() == 12,
+          "selection crosses component boundaries");
+    check(b->selectionBox("add", {{"position", QVariantList{4, 0, 0}}, {"size", QVariantList{2, 3, 2}}}) &&
+              b->selectedCells().size() == 18,
+          "overlapping selection boxes deduplicate cells");
+    auto selectionRevision = b->revision();
+    check(!b->selectionBox("update", {{"axis", "bad"}, {"field", "size"}, {"value", 0}}) &&
+              b->revision() == selectionRevision && b->selectedCells().size() == 18,
+          "invalid box edit preserves union");
+    check(b->command("remove") && b->asset()->blocks.size() == 42 && b->selectionBoxes().empty(),
+          "delete consumes voxel union and preserves unselected cells");
+    b->undo();
+    check(b->asset()->blocks.size() == 60, "one undo restores union deletion");
+    b->undo();
+    check(b->asset()->blocks.size() == 48, "restore first fixture after selection tests");
     b->discard(id);
     check(b->open(id) && b->asset()->parts.size() == 2, "reload restores editable native parts");
     auto saved = b->asset()->toJson();
@@ -192,6 +315,60 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
                           target->mapToScene({target->width() / 2, target->height() / 2}).toPoint());
         QTest::qWait(50);
     };
+    auto materialGeometry = b->asset()->toJson();
+    clickTool("builderTool_block");
+    auto picker = findTool(window->contentItem(), "builderMaterialPicker");
+    auto search = findTool(picker, "materialSearch");
+    auto materials = findTool(picker, "materialResults");
+    check(picker && search && materials, "building hosts shared material search and preview");
+    search->forceActiveFocus();
+    for (auto key : QByteArray("shitou"))
+        QTest::keyClick(window, key);
+    check(QTest::qWaitFor(
+              [&] { return materials->property("count").toInt() == editor.blockCatalog("shitou").size(); },
+              2000),
+          "native material search uses same pinyin catalog as scene");
+    QTest::qWait(100);
+    auto choice = findTool(picker, "materialChoice_minecraft:stone");
+    auto thumbnail = findTool(picker, "materialPreview_minecraft:stone");
+    check(choice && thumbnail && !thumbnail->property("source").toUrl().isEmpty(),
+          "searched material has preview image");
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                      choice->mapToScene({choice->width() / 2, choice->height() / 2}).toPoint());
+    check(b->options()["state"] == editor.structureMaterial() && b->asset()->toJson() == materialGeometry,
+          "material choice changes paint state without changing existing blocks");
+    QDir().mkpath(QCoreApplication::applicationDirPath() + "/builder-evidence");
+    check(window->grabWindow().save(QCoreApplication::applicationDirPath() +
+                                    "/builder-evidence/material-outliner.png"),
+          "material and compact outliner screenshot");
+    auto firstPartId = b->asset()->parts[1].id;
+    b->clearSelectionBoxes();
+    clickTool("partVisible_" + firstPartId);
+    check(b->selected().empty() && !b->asset()->parts[1].visible,
+          "eye toggles visibility without changing selection");
+    clickTool("partVisible_" + firstPartId);
+    clickTool("builderPart_" + firstPartId);
+    check(b->selected().contains(firstPartId) && b->tool() == "select",
+          "compact outliner row selects its component");
+    clickTool("builderTool_box");
+    check(b->selectionBox("add", {{"position", QVariantList{0, 0, 0}}, {"size", QVariantList{2, 3, 2}}}) &&
+              b->selectionBox("add", {{"position", QVariantList{3, 0, 3}}, {"size", QVariantList{2, 3, 2}}}),
+          "multiple boxes for parameter and overlay inspection");
+    QTest::qWait(80);
+    auto boxWidth = findTool(window->contentItem(), "builderBoxSize0");
+    check(boxWidth && boxWidth->isVisible(), "box width control visible");
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                      boxWidth->mapToScene({boxWidth->width() - 10, boxWidth->height() / 2}).toPoint());
+    QTest::qWait(80);
+    check(b->selectionBoxes().back().size.x() == 3, "native width control resizes active selection volume");
+    actualViewport->resetCamera();
+    QTest::qWait(80);
+    check(window->grabWindow().save(QCoreApplication::applicationDirPath() +
+                                    "/builder-evidence/volume-selection.png"),
+          "multiple selection boxes and parameters screenshot");
+    boxWidth->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_D, Qt::ControlModifier);
+    check(b->selectionBoxes().empty(), "Ctrl+D also clears boxes while parameter panel has focus");
     auto toolsPanel = findTool(window->contentItem(), "builderToolPanel");
     auto rail = findTool(window->contentItem(), "builderToolRail");
     check(toolsPanel && rail && rail->width() == 46, "building uses terrain-sized icon rail");
@@ -199,7 +376,7 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     window->resize(1100, 680);
     QTest::qWait(100);
     QDir().mkpath(QCoreApplication::applicationDirPath() + "/builder-evidence");
-    for (auto tool : {"shape", "block", "erase", "pivot", "opening", "settings", "select"}) {
+    for (auto tool : {"shape", "block", "box", "pivot", "opening", "settings", "select"}) {
         clickTool("builderTool_" + QString(tool));
         check(b->tool() == tool && toolsPanel->isVisible(), "icon selects tool and opens its parameters");
         auto icon = findTool(window->contentItem(), "builderTool_" + QString(tool));
@@ -211,8 +388,9 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
                                             "/builder-evidence/toolbar-" + tool + ".png"),
                   "toolbar layout screenshot");
     }
-    clickTool("builderBoxSelect");
+    clickTool("builderTool_box");
     check(toolsPanel->isVisible() && b->tool() == "box", "box selection keeps selection parameters visible");
+    clickTool("builderTool_select");
     clickTool("builderFaceSelect");
     check(toolsPanel->isVisible() && b->tool() == "face",
           "face selection keeps selection parameters visible");

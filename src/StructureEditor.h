@@ -50,6 +50,15 @@ class StructureEditor : public QObject {
     QStringList selected() const { return m_selected; }
     void selectAt(QVector3D point, bool toggle);
     void selectCells(const std::vector<QVector3D> &points, bool toggle = false);
+    struct SelectionBox {
+        QString id;
+        QVector3D position, size;
+    };
+    const std::vector<SelectionBox> &selectionBoxes() const { return m_boxes; }
+    Q_INVOKABLE bool selectionBox(const QString &action, const QVariantMap &data = {});
+    Q_INVOKABLE void clearSelectionBoxes();
+    bool editBlock(QVector3D point, bool remove);
+    void selectParts(const QStringList &ids, bool append);
     const std::vector<wb::StructureBlock> &selectedCells() const { return m_cells; }
     QVector3D selectionNormal() const { return m_normal; }
     void setSelectionNormal(QVector3D normal) { m_normal = normal; }
@@ -83,26 +92,21 @@ class StructureEditor : public QObject {
     QString m_id, m_tool = "select";
     QStringList m_selected;
     std::vector<wb::StructureBlock> m_cells;
+    std::vector<SelectionBox> m_boxes;
+    QString m_activeBox;
     QVector3D m_normal{0, 1, 0};
-    QVariantMap m_options{{"shape", "cuboid"},
-                          {"height", 4},
-                          {"width", 4},
-                          {"depth", 4},
-                          {"state", "minecraft:stone"},
-                          {"hollow", false},
-                          {"thickness", 1},
-                          {"subtract", false},
-                          {"selectionMode", "part"},
-                          {"through", false},
-                          {"pushDistance", 1},
-                          {"clipHeight", 384},
-                          {"count", 3},
-                          {"spacing", 5},
-                          {"rotationStep", 15}};
+    QVariantMap m_options{{"shape", "cuboid"}, {"height", 4},
+                          {"boxHeight", 4},    {"width", 4},
+                          {"depth", 4},        {"state", "minecraft:stone"},
+                          {"hollow", false},   {"thickness", 1},
+                          {"subtract", false}, {"selectionMode", "part"},
+                          {"through", false},  {"pushDistance", 1},
+                          {"clipHeight", 384}, {"count", 3},
+                          {"spacing", 5},      {"rotationStep", 15}};
     std::optional<Snapshot> m_gesture;
     bool m_drawing = false;
-    QVector3D m_drawStart, m_drawCurrent, m_lastPaint;
-    QString m_strokePart, m_selectionPart;
+    QVector3D m_drawStart, m_drawCurrent;
+    QString m_selectionPart;
     uint64_t m_revision = 0, m_checkRevision = 0;
     QString m_checkId;
     QFutureWatcher<wb::CaveAnalysis> m_check;

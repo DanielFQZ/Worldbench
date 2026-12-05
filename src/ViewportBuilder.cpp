@@ -6,36 +6,101 @@ void Viewport::finishBuilderBox(bool cancel) {
     if (!m_builderBox)
         return;
     m_builderBox = false;
-    if (cancel || !m_builder || !m_builder->asset()) {
+    if (cancel || !m_builder || !m_builder->asset() || m_builderBoxRevision != m_builder->revision()) {
         emit cameraChanged();
         return;
     }
-    auto a = m_builder->asset();
-    auto rect = QRectF(m_builderBoxStart, m_builderBoxEnd).normalized();
-    std::vector<QVector3D> points;
-    auto offset = m_builder->worldOffset();
-    bool through = m_builder->options()["through"].toBool();
-    for (auto &b : a->blocks) {
-        auto local = QVector3D(b.x, b.y, b.z) + a->modelOrigin;
-        if (local.y() >= m_builder->options()["clipHeight"].toInt())
-            continue;
-        auto center = local + offset + QVector3D(.5, .5, .5);
-        bool visible;
-        auto p = projectPoint(center, &visible);
-        if (!visible || !rect.contains(p))
-            continue;
-        if (!through) {
-            auto hit =
-                m_editor->pickWorld().raycast(m_camera, center - m_camera, (center - m_camera).length() + 1);
-            if (!hit.valid || QVector3D(hit.x, hit.y, hit.z) != local + offset)
-                continue;
+    if (m_builderVolumeBox) {
+        QVector3D lo, hi;
+        for (int k = 0; k < 3; ++k) {
+            lo[k] = std::min(m_builderBoxFrom[k], m_builderBoxTo[k]);
+            hi[k] = std::max(m_builderBoxFrom[k], m_builderBoxTo[k]) + 1;
         }
-        points.push_back(local);
-        if (points.size() > 65536)
-            break;
+        hi.setY(lo.y() + std::clamp(m_builder->options()["boxHeight"].toInt(), 1, 384));
+        auto size = hi - lo;
+        m_builder->selectionBox("add", {{"position", QVariantList{lo.x(), lo.y(), lo.z()}},
+                                        {"size", QVariantList{size.x(), size.y(), size.z()}}});
+    } else {
+        auto rect = QRectF(m_builderBoxStart, m_builderBoxEnd).normalized();
+        if (rect.width() + rect.height() < 6) {
+            pick(m_builderBoxEnd);
+            if (m_hit.valid && m_hit.y >= -63) {
+                m_builder->setOption("selectionMode", "part");
+                m_builder->selectAt(QVector3D(m_hit.x, m_hit.y, m_hit.z), m_builderBoxAppend);
+            } else if (!m_builderBoxAppend)
+                m_builder->selectParts({}, false);
+        } else {
+            QStringList ids;
+            auto offset = m_builder->worldOffset();
+            for (const auto &part : m_builder->asset()->parts)
+                if (part.visible && !part.subtract) {
+                    auto pose = wb::partMatrix(part);
+                    for (const auto &block : part.blocks) {
+                        auto center = pose.map(QVector3D(block.x + .5f, block.y + .5f, block.z + .5f));
+                        if (center.y() >= m_builder->options()["clipHeight"].toInt())
+                            continue;
+                        bool visible;
+                        auto p = projectPoint(center + offset, &visible);
+                        if (visible && rect.contains(p)) {
+                            ids.append(part.id);
+                            break;
+                        }
+                    }
+                }
+            m_builder->selectParts(ids, m_builderBoxAppend);
+        }
     }
-    m_builder->selectCells(points);
     emit cameraChanged();
+}
+QVector3D Viewport::builderBoxPoint(QPointF p) const {
+    auto inv = viewProjection().inverted();
+    auto far = inv * QVector4D(float(p.x() / width() * 2 - 1), float(1 - p.y() / height() * 2), 1, 1);
+    auto ray = (far.toVector3DAffine() - m_camera).normalized();
+    auto offset = m_builder->worldOffset();
+    if (std::abs(ray.y()) > .0001f) {
+        auto t = (m_builderBoxFrom.y() + offset.y() - m_camera.y()) / ray.y();
+        if (t > 0 && t < 10000) {
+            auto v = m_camera + ray * t - offset;
+            return {float(std::floor(v.x())), m_builderBoxFrom.y(), float(std::floor(v.z()))};
+        }
+    }
+    return m_builderBoxFrom;
+}
+void Viewport::updateBuilderHover(QPointF p) {
+    m_builderPointerInside = true;
+    m_pointer = p;
+    m_builderHoverValid = m_builderEraseValid = false;
+    if (!m_builder || !m_builder->asset() || m_builder->tool() != "block" || !m_editor)
+        return;
+    auto inv = viewProjection().inverted();
+    auto far = inv * QVector4D(float(p.x() / width() * 2 - 1), float(1 - p.y() / height() * 2), 1, 1);
+    auto ray = (far.toVector3DAffine() - m_camera).normalized();
+    auto hit = m_editor->pickWorld().raycast(m_camera, ray, 10000);
+    auto offset = m_builder->worldOffset();
+    if (hit.valid) {
+        auto local = QVector3D(hit.x, hit.y, hit.z) - offset;
+        m_builderEraseCell = local;
+        // The inspector already indexes the composed asset separately from its ground plane.
+        // Use that index so moving the cursor does not scan an entire large building.
+        const auto &world = m_editor->pickWorld();
+        m_builderEraseValid =
+            world.generated && world.generated->cells.contains(world.key(hit.x, hit.y, hit.z));
+        m_builderHoverCell = local + hit.normal;
+        m_builderHoverValid = true;
+    } else if (std::abs(ray.y()) > .0001f) {
+        auto t = (-63 - m_camera.y()) / ray.y();
+        if (t > 0 && t < 10000) {
+            auto v = m_camera + ray * t - offset;
+            m_builderHoverCell = {float(std::floor(v.x())), 0, float(std::floor(v.z()))};
+            m_builderHoverValid = true;
+        }
+    }
+    if (m_builderHoverValid &&
+        (m_builderHoverCell.y() < 0 || m_builderHoverCell.y() > 383 ||
+         std::abs(m_builderHoverCell.x()) > 4096 || std::abs(m_builderHoverCell.z()) > 4096))
+        m_builderHoverValid = false;
+    emit cameraChanged();
+    update();
 }
 
 void Viewport::setBuilder(StructureEditor *builder) {
@@ -51,6 +116,8 @@ void Viewport::setBuilder(StructureEditor *builder) {
     m_builderSolid.clear();
     if (builder)
         connect(builder, &StructureEditor::previewChanged, this, [this] {
+            if (m_builderPointerInside)
+                updateBuilderHover(m_pointer);
             emit cameraChanged();
             update();
         });
@@ -80,16 +147,33 @@ QVector3D Viewport::builderPoint(QPointF p, bool add, bool plane) const {
     return m_builder ? m_builder->drawCurrent() + m_builder->worldOffset() : QVector3D(0, -63, 0);
 }
 bool Viewport::builderPress(QMouseEvent *e) {
-    if (e->button() != Qt::LeftButton || e->modifiers().testFlag(Qt::AltModifier))
+    if (e->modifiers().testFlag(Qt::AltModifier) || e->button() == Qt::MiddleButton)
         return false;
-    if (m_builder->tool() == "box") {
+    if (m_builder->tool() == "block" && (e->button() == Qt::LeftButton || e->button() == Qt::RightButton)) {
+        updateBuilderHover(e->position());
+        if (e->button() == Qt::LeftButton && m_builderEraseValid)
+            m_builder->editBlock(m_builderEraseCell + m_builder->worldOffset(), true);
+        if (e->button() == Qt::RightButton && m_builderHoverValid)
+            m_builder->editBlock(m_builderHoverCell + m_builder->worldOffset(), false);
+        updateBuilderHover(e->position());
+        return true;
+    }
+    if (e->button() != Qt::LeftButton)
+        return false;
+    if (pressGizmo(e->position()))
+        return true;
+    if (m_builder->tool() == "box" || m_builder->tool() == "select") {
+        m_builderBoxRevision = m_builder->revision();
         m_builderBox = true;
+        m_builderVolumeBox = m_builder->tool() == "box";
+        m_builderBoxAppend = e->modifiers().testFlag(Qt::ShiftModifier);
         m_builderBoxStart = m_builderBoxEnd = e->position();
+        auto point = builderPoint(e->position(), false) - m_builder->worldOffset();
+        m_builderBoxFrom = m_builderBoxTo = QVector3D(
+            std::floor(point.x()), std::max(0.f, float(std::floor(point.y()))), std::floor(point.z()));
         emit cameraChanged();
         return true;
     }
-    if (pressGizmo(e->position()))
-        return true;
     if (m_builder->tool() == "opening") {
         auto a = m_builder->asset();
         if (!a)
@@ -177,7 +261,7 @@ bool Viewport::builderPress(QMouseEvent *e) {
         m_builder->command(
             "inside", {{"position", QVariantList{point.x() - m_builder->worldOffset().x(), point.y() + 63,
                                                  point.z() - m_builder->worldOffset().z()}}});
-    else if (tool == "shape" || tool == "block" || tool == "erase")
+    else if (tool == "shape")
         m_builder->drawBegin(point);
     return true;
 }
@@ -271,7 +355,7 @@ QVariantList Viewport::builderOverlay() const {
                 }
         }
     }
-    if (m_builderBox) {
+    if (m_builderBox && !m_builderVolumeBox) {
         auto r = QRectF(m_builderBoxStart, m_builderBoxEnd).normalized();
         result.append(QVariantMap{{"rectangle", QVariantList{r.x(), r.y(), r.width(), r.height()}}});
     }
@@ -289,12 +373,31 @@ QVariantList Viewport::builderOverlay() const {
         }
         result.append(QVariantMap{{"points", points}, {"color", color}, {"fill", fill}, {"id", id}});
     };
+    for (const auto &selection : m_builder->selectionBoxes())
+        box(selection.position, selection.position + selection.size, {}, "#7bd9ec", false, selection.id);
+    if (m_builderBox && m_builderVolumeBox) {
+        QVector3D lo, hi;
+        for (int k = 0; k < 3; ++k) {
+            lo[k] = std::min(m_builderBoxFrom[k], m_builderBoxTo[k]);
+            hi[k] = std::max(m_builderBoxFrom[k], m_builderBoxTo[k]) + 1;
+        }
+        hi.setY(lo.y() + m_builder->options()["boxHeight"].toInt());
+        box(lo, hi, {}, "#ffd76c", false, "selection-preview");
+    }
+    if (m_builder->tool() == "block") {
+        if (m_builderHoverValid)
+            box(m_builderHoverCell, m_builderHoverCell + QVector3D(1, 1, 1), {}, "#a7e8b8", false,
+                "placement-hover");
+        if (m_builderEraseValid)
+            box(m_builderEraseCell, m_builderEraseCell + QVector3D(1, 1, 1), {}, "#ffd76c", false,
+                "erase-hover");
+    }
     for (auto &p : a->parts)
         if (p.visible && m_builder->selected().contains(p.id)) {
             auto bounds = m_builderBounds.value(p.id);
             box(bounds.first, bounds.second, {}, "#7bd9ec", false, p.id);
         }
-    if (!m_builder->selectedCells().empty()) {
+    if (!m_builder->selectedCells().empty() && m_builder->selectionBoxes().empty()) {
         QVector3D lo(1e9, 1e9, 1e9), hi(-1e9, -1e9, -1e9);
         for (auto &b : m_builder->selectedCells()) {
             QVector3D p(b.x, b.y, b.z);
@@ -349,7 +452,7 @@ QVariantList Viewport::builderOverlay() const {
         }
         if (m_builder->tool() == "shape")
             hi.setY(lo.y() + m_builder->drawHeight());
-        box(lo, hi, {}, m_builder->tool() == "erase" ? "#f18585" : "#a7e8b8", true, "preview");
+        box(lo, hi, {}, "#a7e8b8", true, "preview");
     }
     return result;
 }

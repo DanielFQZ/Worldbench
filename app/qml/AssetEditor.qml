@@ -12,6 +12,11 @@ Item {
     property string kind: "closed"
     readonly property var builder: controller.structureEditor
     readonly property var viewState: builder.state
+    Shortcut {
+        sequence: "Ctrl+D"
+        enabled: root.visible
+        onActivated: preview.clearBuilderSelection()
+    }
     signal placeRequested
     function activate() {
         if (visible && assetId)
@@ -19,14 +24,17 @@ Item {
     }
     onAssetIdChanged: activate()
     onVisibleChanged: activate()
-    Component.onCompleted: { activate(); panelExpanded = false }
-    readonly property string activeTool: ["box", "face"].includes(builder.tool) ? "select" : builder.tool === "inside" ? "opening" : builder.tool
+    Component.onCompleted: {
+        activate();
+        panelExpanded = false;
+    }
+    readonly property string activeTool: builder.tool === "face" ? "select" : builder.tool === "inside" ? "opening" : builder.tool
     readonly property var toolItems: [
         {
             id: "select",
-            name: "选择 / 变换",
+            name: "部件选择",
             icon: "cursor",
-            hint: "选择部件或方块，进行变换与组合。"
+            hint: "点击选择部件；拖动平面矩形批量选择部件。Shift 可追加。"
         },
         {
             id: "shape",
@@ -36,15 +44,15 @@ Item {
         },
         {
             id: "block",
-            name: "放置方块",
+            name: "方块编辑",
             icon: "blockAdd",
-            hint: "沿表面点击或拖动；一次笔画为一个部件。"
+            hint: "左键单击敲除，右键单击放置。拖动不会连续修改。"
         },
         {
-            id: "erase",
-            name: "敲除方块",
-            icon: "blockRemove",
-            hint: "沿表面点击或拖动；一次撤销恢复整笔。"
+            id: "box",
+            name: "立体选框",
+            icon: "selectionBox",
+            hint: "拖出底面建立立体选框，可继续拖动添加多个框。Ctrl+D 清空。"
         },
         {
             id: "pivot",
@@ -69,6 +77,9 @@ Item {
     ]
     readonly property var activeInfo: toolItems.find(t => t.id === activeTool) || toolItems[0]
     property bool panelExpanded: false
+    readonly property var activeBox: (viewState.selectionBoxes || []).find(b => b.id === viewState.activeBox) || ({})
+    readonly property var selectedPart: (viewState.parts || []).find(p => p.selected) || ({})
+    readonly property var selectedItem: (viewState.parts || []).concat(viewState.openings || []).find(p => p.selected) || ({})
     readonly property bool hasSelection: (viewState.selection || []).length > 0 || (viewState.selectedCells || 0) > 0
     onActiveToolChanged: panelExpanded = true
     function tool(id) {
@@ -345,44 +356,144 @@ Item {
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         spacing: 8
-                                        visible: root.activeTool === "select"
+                                        visible: root.activeTool === "box"
+                                        SectionTitle {
+                                            text: "创建选框"
+                                            Layout.topMargin: 0
+                                        }
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            Label {
+                                                text: "初始高度 / 格"
+                                                Layout.fillWidth: true
+                                                color: Theme.secondary
+                                            }
+                                            WorkbenchSpinBox {
+                                                Layout.preferredWidth: 110
+                                                from: 1
+                                                to: 384
+                                                value: builder.options.boxHeight
+                                                onValueModified: builder.setOption("boxHeight", value)
+                                            }
+                                        }
+                                        ToolAction {
+                                            text: "清空全部选框 · Ctrl+D"
+                                            onClicked: builder.clearSelectionBoxes()
+                                        }
+                                        SectionTitle {
+                                            text: "选择框列表"
+                                        }
+                                        Repeater {
+                                            model: root.viewState.selectionBoxes || []
+                                            delegate: RowLayout {
+                                                required property var modelData
+                                                required property int index
+                                                Layout.fillWidth: true
+                                                ToolAction {
+                                                    text: "选框 " + (index + 1)
+                                                    checkable: true
+                                                    checked: modelData.active
+                                                    onClicked: builder.selectionBox("select", {
+                                                        id: modelData.id
+                                                    })
+                                                }
+                                                WorkbenchButton {
+                                                    text: "×"
+                                                    onClicked: builder.selectionBox("remove", {
+                                                        id: modelData.id
+                                                    })
+                                                }
+                                            }
+                                        }
+                                        Label {
+                                            visible: !(root.viewState.selectionBoxes || []).length
+                                            text: "在视口拖动以添加选框"
+                                            color: Theme.muted
+                                            Layout.fillWidth: true
+                                            wrapMode: Text.WordWrap
+                                        }
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+                                            visible: !!root.activeBox.id
+                                            SectionTitle {
+                                                text: "当前选框位置 / 格"
+                                            }
+                                            Repeater {
+                                                model: ["X", "Y", "Z"]
+                                                delegate: RowLayout {
+                                                    required property string modelData
+                                                    required property int index
+                                                    Layout.fillWidth: true
+                                                    Label {
+                                                        text: modelData
+                                                        Layout.fillWidth: true
+                                                        color: Theme.secondary
+                                                    }
+                                                    WorkbenchSpinBox {
+                                                        objectName: "builderBoxPosition" + index
+                                                        Layout.preferredWidth: 140
+                                                        from: -4096
+                                                        to: 4096
+                                                        value: root.activeBox.position ? root.activeBox.position[index] : 0
+                                                        onValueModified: builder.selectionBox("update", {
+                                                            id: root.activeBox.id,
+                                                            field: "position",
+                                                            axis: index,
+                                                            value: value
+                                                        })
+                                                    }
+                                                }
+                                            }
+                                            SectionTitle {
+                                                text: "当前选框尺寸 / 格"
+                                            }
+                                            Repeater {
+                                                model: ["宽 X", "高 Y", "深 Z"]
+                                                delegate: RowLayout {
+                                                    required property string modelData
+                                                    required property int index
+                                                    Layout.fillWidth: true
+                                                    Label {
+                                                        text: modelData
+                                                        Layout.fillWidth: true
+                                                        color: Theme.secondary
+                                                    }
+                                                    WorkbenchSpinBox {
+                                                        objectName: "builderBoxSize" + index
+                                                        Layout.preferredWidth: 140
+                                                        from: 1
+                                                        to: 512
+                                                        value: root.activeBox.size ? root.activeBox.size[index] : 1
+                                                        onValueModified: builder.selectionBox("update", {
+                                                            id: root.activeBox.id,
+                                                            field: "size",
+                                                            axis: index,
+                                                            value: value
+                                                        })
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 8
+                                        visible: root.activeTool === "select" || root.activeTool === "box"
                                         SectionTitle {
                                             text: "选择范围"
                                             Layout.topMargin: 0
                                         }
-                                        WorkbenchComboBox {
-                                            Layout.fillWidth: true
-                                            model: ["部件选择", "方块选择"]
-                                            currentIndex: builder.options.selectionMode === "block" ? 1 : 0
-                                            onActivated: builder.setOption("selectionMode", currentIndex === 0 ? "part" : "block")
-                                        }
-                                        RowLayout {
-                                            Layout.fillWidth: true
-                                            ToolAction {
-                                                objectName: "builderBoxSelect"
-                                                text: "框选方块"
-                                                checkable: true
-                                                checked: builder.tool === "box"
-                                                onClicked: {
-                                                    builder.tool = "box";
-                                                    preview.forceActiveFocus();
-                                                }
+                                        ToolAction {
+                                            objectName: "builderFaceSelect"
+                                            visible: root.activeTool === "select"
+                                            text: "选面"
+                                            checkable: true
+                                            checked: builder.tool === "face"
+                                            onClicked: {
+                                                builder.tool = "face";
+                                                preview.forceActiveFocus();
                                             }
-                                            ToolAction {
-                                                objectName: "builderFaceSelect"
-                                                text: "选面"
-                                                checkable: true
-                                                checked: builder.tool === "face"
-                                                onClicked: {
-                                                    builder.tool = "face";
-                                                    preview.forceActiveFocus();
-                                                }
-                                            }
-                                        }
-                                        WorkbenchCheckBox {
-                                            text: "框选穿透遮挡"
-                                            checked: builder.options.through
-                                            onToggled: builder.setOption("through", checked)
                                         }
                                         Label {
                                             text: "已选 " + (root.viewState.selection || []).length + " 个部件 / " + (root.viewState.selectedCells || 0) + " 个方块"
@@ -428,7 +539,7 @@ Item {
                                             text: "部件组合"
                                         }
                                         ToolAction {
-                                            text: "复制 · Ctrl+D"
+                                            text: "复制选中内容"
                                             enabled: root.hasSelection
                                             onClicked: builder.command("copy")
                                         }
@@ -493,47 +604,25 @@ Item {
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         spacing: 8
-                                        visible: ["shape", "block", "select"].includes(root.activeTool)
+                                        visible: ["shape", "block", "select", "box"].includes(root.activeTool)
                                         SectionTitle {
-                                            text: root.activeTool === "select" ? "替换材质" : "绘制材质"
+                                            text: (root.activeTool === "select" || root.activeTool === "box") ? "替换材质" : "绘制材质"
                                         }
-                                        Label {
-                                            text: "方块 ID / 状态"
-                                            color: Theme.secondary
-                                        }
-                                        WorkbenchTextField {
-                                            objectName: "builderMaterial"
+                                        MaterialPicker {
+                                            objectName: "builderMaterialPicker"
                                             Layout.fillWidth: true
-                                            text: builder.options.state
-                                            placeholderText: "minecraft:stone"
-                                            onEditingFinished: builder.setOption("state", text)
+                                            controller: root.controller
+                                            selectedMaterial: builder.options.state
+                                            onMaterialChosen: state => builder.setOption("state", state)
                                         }
                                         ToolAction {
-                                            text: "使用当前材质"
-                                            onClicked: builder.setOption("state", controller.structureMaterial)
-                                        }
-                                        ToolAction {
-                                            visible: root.activeTool === "select"
+                                            visible: root.activeTool === "select" || root.activeTool === "box"
                                             text: "替换选中内容的材质"
                                             enabled: root.hasSelection
                                             onClicked: builder.command("material")
                                         }
                                     }
-                                    ColumnLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 8
-                                        visible: root.activeTool === "erase"
-                                        SectionTitle {
-                                            text: "操作提示"
-                                            Layout.topMargin: 0
-                                        }
-                                        Label {
-                                            text: "左键敲除命中的方块。\n拖动可连续敲除。\n\nCtrl+Z 撤销整笔\nEsc 取消本次笔画"
-                                            Layout.fillWidth: true
-                                            wrapMode: Text.WordWrap
-                                            color: Theme.secondary
-                                        }
-                                    }
+
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         spacing: 8
@@ -914,62 +1003,107 @@ Item {
                             anchors.bottom: parent.bottom
                             anchors.left: parent.left
                             anchors.margins: 8
-                            text: "右键转向 / Alt+左键环绕 · 每次拖动一次撤销 · " + (root.viewState.blocks || 0) + " 方块"
+                            text: (builder.tool === "block" ? "左键敲除 / 右键放置 · Alt+鼠标导航" : builder.tool === "box" ? "拖动添加立体选框 · Ctrl+D 清空" : "左键选择部件 · 右键转向 / Alt+左键环绕") + " · " + (root.viewState.blocks || 0) + " 方块"
                             color: Theme.secondary
                             font.pixelSize: 11
                         }
                     }
                 }
-                ScrollView {
-                    id: right
+                ColumnLayout {
                     SplitView.preferredWidth: 250
                     SplitView.minimumWidth: 200
-                    contentWidth: availableWidth
-                    clip: true
-                    ColumnLayout {
-                        width: right.availableWidth
-                        spacing: 4
-                        Label {
-                            text: "部件大纲"
-                            font.bold: true
-                            Layout.margins: 8
-                        }
-                        Label {
-                            Layout.fillWidth: true
-                            wrapMode: Text.WordWrap
-                            text: "下方部件覆盖上方部件；减去部件只影响其上方内容。"
-                            color: Theme.secondary
-                            Layout.margins: 8
-                        }
-                        Repeater {
-                            model: root.viewState.parts || []
-                            delegate: RowLayout {
-                                required property var modelData
-                                Layout.fillWidth: true
-                                WorkbenchCheckBox {
-                                    objectName: "partVisible_" + modelData.id
-                                    checked: modelData.visible
-                                    onToggled: builder.command("visible", {
-                                        id: modelData.id,
-                                        visible: checked
-                                    })
-                                }
-                                WorkbenchButton {
-                                    Layout.fillWidth: true
-                                    text: (modelData.subtract ? "− " : "") + modelData.name
-                                    checkable: true
-                                    checked: modelData.selected
-                                    onClicked: {
-                                        builder.tool = "select";
-                                        builder.selectFromUi(modelData.id);
-                                        preview.forceActiveFocus();
+                    spacing: 0
+                    Label {
+                        text: "部件大纲"
+                        font.bold: true
+                        Layout.margins: 12
+                    }
+                    ListView {
+                        id: partList
+                        objectName: "builderPartList"
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.minimumHeight: 120
+                        clip: true
+                        model: root.viewState.parts || []
+                        ScrollBar.vertical: ScrollBar {}
+                        delegate: ItemDelegate {
+                            id: partRow
+                            required property var modelData
+                            width: ListView.view.width
+                            implicitHeight: 30
+                            rightPadding: 38
+                            highlighted: modelData.selected
+                            objectName: "builderPart_" + modelData.id
+                            background: Rectangle {
+                                color: parent.highlighted ? Theme.selection : parent.hovered ? Theme.hover : "transparent"
+                            }
+                            contentItem: RowLayout {
+                                spacing: 8
+                                Canvas {
+                                    Layout.preferredWidth: 16
+                                    Layout.preferredHeight: 16
+                                    onPaint: {
+                                        let c = getContext("2d");
+                                        c.reset();
+                                        c.strokeStyle = Theme.secondary;
+                                        c.lineWidth = 1.2;
+                                        c.strokeRect(2, 2, 12, 12);
+                                        c.beginPath();
+                                        c.moveTo(2, 6);
+                                        c.lineTo(14, 6);
+                                        if (partRow.modelData.subtract) {
+                                            c.moveTo(5, 10);
+                                            c.lineTo(11, 10);
+                                        }
+                                        c.stroke();
                                     }
                                 }
+                                Text {
+                                    text: partRow.modelData.name
+                                    Layout.fillWidth: true
+                                    elide: Text.ElideRight
+                                    color: partRow.modelData.visible ? Theme.text : Theme.muted
+                                    font.pixelSize: 12
+                                }
                             }
+                            onClicked: {
+                                builder.tool = "select";
+                                builder.selectFromUi(modelData.id);
+                                preview.forceActiveFocus();
+                            }
+                            ViewportIconButton {
+                                objectName: "partVisible_" + partRow.modelData.id
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 30
+                                height: 28
+                                glyph: partRow.modelData.visible ? "eye" : "eyeOff"
+                                hint: partRow.modelData.visible ? "隐藏部件" : "显示部件"
+                                onClicked: builder.command("visible", {
+                                    id: partRow.modelData.id,
+                                    visible: !partRow.modelData.visible
+                                })
+                            }
+                        }
+                    }
+                    Rectangle {
+                        Layout.fillWidth: true
+                        height: 1
+                        color: Theme.border
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.margins: 12
+                        spacing: 12
+                        Label {
+                            text: "详细信息"
+                            font.bold: true
                         }
                         WorkbenchTextField {
                             Layout.fillWidth: true
                             visible: (root.viewState.selection || []).length === 1
+                            text: root.selectedItem.name || ""
                             placeholderText: "所选部件 / 开口名称"
                             onEditingFinished: {
                                 if (text)
@@ -978,10 +1112,23 @@ Item {
                                     });
                             }
                         }
-                        WorkbenchButton {
+                        Label {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            color: Theme.secondary
+                            text: root.selectedPart.id ? ((root.selectedPart.subtract ? "减去部件" : "实体部件") + " · " + root.selectedPart.blocks + " 方块") : "选择部件以查看详情"
+                        }
+                        ToolAction {
                             text: "删除选中 · Delete"
                             enabled: (root.viewState.selection || []).length > 0
                             onClicked: builder.command("remove")
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            color: Theme.muted
+                            font.pixelSize: 11
+                            text: "下方部件覆盖上方部件；减去部件只影响其上方内容。"
                         }
                     }
                 }

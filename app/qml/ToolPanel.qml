@@ -4,13 +4,9 @@ import QtQuick.Controls
 import QtQuick.Layouts
 ColumnLayout {
  id:panel;objectName:"brushToolControls";spacing:8
- property var catalog:[]
  property bool usesMaterial:editor.tool===4
  property bool surfaceTool:editor.tool===0||editor.tool===1||editor.tool===5
  property var options:editor.brushOptions
- function refresh(){catalog=editor.blockCatalog(search.text)}
- Component.onCompleted:refresh()
- Connections{target:editor;function onCatalogChanged(){panel.refresh()}}
  Label{text:"绘制目标："+editor.layerDetails.activeName;Layout.fillWidth:true;Layout.margins:12;color:Theme.accent}
  WorkbenchCheckBox {objectName:"terrainSoloBrush";text:"独显绘制目标（不改变保存/导出）";checked:editor.terrainSolo;Layout.leftMargin:12;onToggled:editor.terrainSolo=checked}
  Label{text:"笔刷设置";font.pixelSize:14;font.bold:true;Layout.leftMargin:12;Layout.topMargin:2}
@@ -73,43 +69,7 @@ ColumnLayout {
   Label{text:"所有条件同时满足才会修改。坡度依据地形层高度；形状工具检测地表材质，材质涂绘逐格检测。";Layout.fillWidth:true;wrapMode:Text.WordWrap;color:Theme.secondary;font.pixelSize:11}
  }
  Label{visible:panel.usesMaterial;text:"涂绘材质";font.bold:true;Layout.leftMargin:12;Layout.topMargin:8}
- WorkbenchTextField {id:search;visible:panel.usesMaterial;objectName:"materialSearch";Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;placeholderText:"中文 / 拼音 / 首字母 / ID";selectByMouse:true;onTextEdited:searchTimer.restart()}
- Timer{id:searchTimer;interval:180;onTriggered:panel.refresh()}
- Label{visible:panel.usesMaterial;text:panel.catalog.length+" 个匹配方块";color:Theme.muted;font.pixelSize:11;Layout.leftMargin:12}
- ListView {
-  id:materials;visible:panel.usesMaterial;Layout.fillWidth:true;Layout.preferredHeight:240;clip:true;model:panel.catalog
-  ScrollBar.vertical:ScrollBar{}
-  delegate:ItemDelegate {
-   required property var modelData
-   width:materials.width;height:48;highlighted:editor.materialLabel.split("[")[0]===modelData.name
-   background:Rectangle { color:parent.highlighted?Theme.selection:parent.hovered?Theme.hover:"transparent" }
-   onClicked:editor.selectBlock(modelData.name)
-   ToolTip.visible:hovered;ToolTip.delay:700;ToolTip.text:modelData.name+(modelData.diagnostic?"\n"+modelData.diagnostic:"")
-   contentItem:RowLayout {
-    spacing:10
-    Rectangle{
-     Layout.preferredWidth:30;Layout.preferredHeight:30;color:modelData.color;radius:2
-     Image{anchors.fill:parent;source:modelData.thumbnail;smooth:false;fillMode:Image.PreserveAspectFit}
-     Label{visible:modelData.fallback;text:"!";color:"#ff95ce";anchors.centerIn:parent}
-    }
-    ColumnLayout{
-     spacing:1;Layout.fillWidth:true
-     Label{text:modelData.title;elide:Text.ElideRight;Layout.fillWidth:true;font.pixelSize:12}
-     Label{text:modelData.name;elide:Text.ElideRight;Layout.fillWidth:true;color:Theme.muted;font.pixelSize:10}
-    }
-   }
-  }
- }
- Label{visible:panel.usesMaterial;text:editor.materialLabel;wrapMode:Text.WrapAnywhere;Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;color:Theme.secondary;font.pixelSize:11}
+ MaterialPicker {visible:panel.usesMaterial;Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12}
  Label{text:editor.tool<0?"": ["左键抬升地表，Shift + 左键降低。", "左键将笔刷范围整平至命中高度。", "", "", "左键涂绘表面材质。", "左键柔化局部高度差，保留体素阶梯外观与地下空腔。", "左键拖动选择矩形区域。"][editor.tool];Layout.fillWidth:true;Layout.margins:12;wrapMode:Text.WordWrap;color:Theme.muted}
- Repeater{
-  model:panel.usesMaterial?editor.materialProperties:[]
-  delegate:RowLayout{
-   required property var modelData
-   Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
-   Label{text:modelData.key;Layout.fillWidth:true;color:Theme.secondary}
-   WorkbenchComboBox{model:modelData.values;currentIndex:modelData.values.indexOf(modelData.value);Layout.preferredWidth:145;onActivated:editor.setBlockProperty(modelData.key,currentText)}
-  }
- }
- Label{visible:panel.usesMaterial;text:"模型状态按所选值放置；门的上下半、栅栏连接需分别指定，当前不模拟游戏邻居更新。";Layout.fillWidth:true;Layout.margins:12;wrapMode:Text.WordWrap;color:Theme.muted;font.pixelSize:11}
+
 }

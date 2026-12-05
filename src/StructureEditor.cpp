@@ -97,7 +97,12 @@ QVariantMap StructureEditor::state() const {
     auto d = draft();
     if (!d)
         return {};
-    QVariantList parts, openings;
+    QVariantList parts, openings, boxes;
+    for (const auto &box : m_boxes)
+        boxes.append(QVariantMap{{"id", box.id},
+                                 {"position", vec(box.position)},
+                                 {"size", vec(box.size)},
+                                 {"active", box.id == m_activeBox}});
     for (auto &p : d->current.asset.parts)
         parts.append(QVariantMap{{"id", p.id},
                                  {"name", p.name},
@@ -113,7 +118,9 @@ QVariantMap StructureEditor::state() const {
         row["selected"] = m_selected.contains(m.id);
         openings.append(row);
     }
-    return {{"draft_revision", qulonglong(m_revision)},
+    return {{"selectionBoxes", boxes},
+            {"activeBox", m_activeBox},
+            {"draft_revision", qulonglong(m_revision)},
             {"name", d->current.asset.name},
             {"category", d->current.asset.category},
             {"placement", d->current.asset.placement},
@@ -162,6 +169,8 @@ bool StructureEditor::open(const QString &id) {
         return true;
     }
     m_id = id;
+    m_boxes.clear();
+    m_activeBox.clear();
     m_selected.clear();
     m_cells.clear();
     m_tool = "select";
@@ -190,8 +199,8 @@ QString StructureEditor::create(const QString &name, const QString &category) {
     return a.id;
 }
 void StructureEditor::setTool(const QString &tool) {
-    if (!QStringList{"select", "shape", "block", "erase", "pivot", "opening", "inside", "paint", "push",
-                     "box", "face", "settings"}
+    if (!QStringList{"select", "shape", "block", "pivot", "opening", "inside", "paint", "push", "box", "face",
+                     "settings"}
              .contains(tool))
         return;
     if (m_gesture)
@@ -217,6 +226,11 @@ void StructureEditor::invalidate() {
     m_checkTimer.start();
 }
 void StructureEditor::refresh(bool geometry) {
+    if (geometry && !m_boxes.empty()) {
+        m_boxes.clear();
+        m_activeBox.clear();
+        m_cells.clear();
+    }
     invalidate();
     if (geometry)
         preview();
@@ -332,6 +346,8 @@ void StructureEditor::select(const QString &id, bool toggle) {
     if (m_gesture)
         endGesture(true);
     if (!toggle) {
+        m_boxes.clear();
+        m_activeBox.clear();
         m_selected.clear();
         m_cells.clear();
     }
@@ -409,9 +425,154 @@ void StructureEditor::selectCells(const std::vector<QVector3D> &points, bool tog
     for (auto &[key, b] : selected)
         m_cells.push_back(b);
     m_tool = "select";
+    m_boxes.clear();
+    m_activeBox.clear();
     ++m_revision;
     emit changed();
     emit previewChanged();
+}
+void StructureEditor::clearSelectionBoxes() {
+    if (m_gesture)
+        return;
+    m_boxes.clear();
+    m_activeBox.clear();
+    m_cells.clear();
+    m_selected.clear();
+    ++m_revision;
+    emit changed();
+    emit previewChanged();
+}
+void StructureEditor::selectParts(const QStringList &ids, bool append) {
+    if (m_gesture)
+        return;
+    m_boxes.clear();
+    m_activeBox.clear();
+    m_cells.clear();
+    if (!append)
+        m_selected.clear();
+    for (const auto &id : ids)
+        if (!m_selected.contains(id))
+            m_selected.append(id);
+    ++m_revision;
+    emit changed();
+    emit previewChanged();
+}
+bool StructureEditor::selectionBox(const QString &action, const QVariantMap &data) {
+    if (!asset() || m_gesture)
+        return false;
+    if (action == "clear") {
+        clearSelectionBoxes();
+        return true;
+    }
+    auto boxes = m_boxes;
+    QString active = data.value("id", m_activeBox).toString();
+    if (action == "select") {
+        if (std::none_of(boxes.begin(), boxes.end(), [&](const auto &box) { return box.id == active; }))
+            return fail("选框不存在");
+        m_activeBox = active;
+        ++m_revision;
+        emit changed();
+        emit previewChanged();
+        return true;
+    }
+    if (action == "add") {
+        if (boxes.size() >= 128)
+            return fail("最多保留128个选择框");
+        active = fresh();
+        boxes.push_back({active, {}, {1, 1, 1}});
+    } else if (action != "update" && action != "remove")
+        return fail("未知选框操作");
+    auto target = std::find_if(boxes.begin(), boxes.end(), [&](const auto &box) { return box.id == active; });
+    if (target == boxes.end())
+        return fail("选框不存在");
+    if (action == "remove") {
+        boxes.erase(target);
+        active = boxes.empty() ? QString() : boxes.back().id;
+    } else {
+        for (const auto &key : {"position", "size"})
+            if (data.contains(key)) {
+                auto values = QJsonArray::fromVariantList(data[key].toList());
+                if (values.size() != 3)
+                    return fail("选框坐标需要三个整数");
+                QVector3D value;
+                for (int k = 0; k < 3; ++k) {
+                    auto n = values[k].toDouble(1e20);
+                    if (!std::isfinite(n) || n != std::floor(n) || std::abs(n) > 4096 ||
+                        (QString(key) == "size" && (n < 1 || n > 512)))
+                        return fail("选框位置须为整数，尺寸为1至512格");
+                    value[k] = float(n);
+                }
+                if (QString(key) == "position")
+                    target->position = value;
+                else
+                    target->size = value;
+            }
+        if (data.contains("axis")) {
+            auto axisValue = QJsonValue::fromVariant(data["axis"]).toDouble(-1);
+            int axis = std::isfinite(axisValue) && axisValue >= 0 && axisValue <= 2 ? int(axisValue) : -1;
+            auto n = QJsonValue::fromVariant(data["value"]).toDouble(1e20);
+            bool size = data["field"] == "size";
+            if (!std::isfinite(axisValue) || axisValue != axis || (!size && data["field"] != "position") ||
+                axis < 0 || axis > 2 || !std::isfinite(n) || n != std::floor(n) || std::abs(n) > 4096 ||
+                (size && (n < 1 || n > 512)))
+                return fail("选框参数超出范围");
+            (size ? target->size : target->position)[axis] = float(n);
+        }
+    }
+    std::vector<wb::StructureBlock> cells;
+    const auto a = asset();
+    for (auto block : a->blocks) {
+        QVector3D point = QVector3D(block.x, block.y, block.z) + a->modelOrigin;
+        bool inside = false;
+        for (const auto &box : boxes)
+            if (point.x() >= box.position.x() && point.y() >= box.position.y() &&
+                point.z() >= box.position.z() && point.x() < box.position.x() + box.size.x() &&
+                point.y() < box.position.y() + box.size.y() && point.z() < box.position.z() + box.size.z()) {
+                inside = true;
+                break;
+            }
+        if (!inside)
+            continue;
+        if (cells.size() >= 65536)
+            return fail("选框并集超过65536个方块，请缩小范围");
+        block.x = qRound(point.x());
+        block.y = qRound(point.y());
+        block.z = qRound(point.z());
+        cells.push_back(block);
+    }
+    m_boxes = std::move(boxes);
+    m_activeBox = active;
+    m_cells = std::move(cells);
+    m_selected.clear();
+    ++m_revision;
+    emit changed();
+    emit previewChanged();
+    return true;
+}
+bool StructureEditor::editBlock(QVector3D point, bool remove) {
+    auto d = draft();
+    if (!d || m_gesture || m_owner->commandBusy())
+        return false;
+    auto local = integer(point - worldOffset());
+    if (remove) {
+        const auto relative = local - d->current.asset.modelOrigin;
+        if (std::none_of(d->current.asset.blocks.begin(), d->current.asset.blocks.end(), [&](const auto &b) {
+                return b.x == relative.x() && b.y == relative.y() && b.z == relative.z();
+            }))
+            return false;
+    }
+    auto next = d->current;
+    wb::StructurePart part;
+    QString error;
+    if (!wb::shapePart("block", {1, 1, 1},
+                       remove ? QString("minecraft:stone") : m_options["state"].toString(), false, 1, part,
+                       error))
+        return fail(error);
+    part.name = remove ? "敲除方块" : "放置方块";
+    part.position = local;
+    part.subtract = remove;
+    next.asset.parts.push_back(part);
+    return apply(std::move(next));
 }
 void StructureEditor::extractCells(Snapshot &snapshot, bool remove, bool copy) {
     if (m_cells.empty())
@@ -609,6 +770,12 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
     auto d = draft();
     if (!d)
         return false;
+    if (action == "selectionBox")
+        return selectionBox(data.value("action", "add").toString(), data);
+    if (action == "clearSelection") {
+        clearSelectionBoxes();
+        return true;
+    }
     auto next = d->current;
     auto &a = next.asset;
     for (const auto &key : {"position", "size", "rotation", "scale", "offset"})
@@ -695,8 +862,10 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
     } else if (action == "remove") {
         if (!m_cells.empty()) {
             extractCells(next, true, false);
+            if (!apply(std::move(next)))
+                return false;
             m_cells.clear();
-            return apply(std::move(next));
+            return true;
         }
         std::erase_if(a.parts, [&](auto &p) { return chosen(p.id); });
         std::erase_if(next.markers, [&](auto &m) { return chosen(m.id); });
@@ -892,56 +1061,19 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
     return fail(QString::fromUtf8(e.what()));
 }
 void StructureEditor::drawBegin(QVector3D point) {
-    if (m_tool == "block") {
-        wb::BlockState state;
-        QString error;
-        if (!wb::parseCreationBlock(m_options["state"].toString(), state, error)) {
-            fail(error);
-            return;
-        }
-        if (wb::pairedOffset(state)) {
-            fail("请导入完整门、床或双格植物后复制，不能只放置一半");
-            return;
-        }
-    }
+    if (m_tool != "shape")
+        return;
     beginGesture();
     if (!m_gesture)
         return;
     m_drawing = true;
     m_drawStart = m_drawCurrent = integer(point - worldOffset());
-    m_lastPaint = {1e9, 1e9, 1e9};
-    m_strokePart = fresh();
     drawMove(point);
 }
 void StructureEditor::drawMove(QVector3D point) {
     if (!m_drawing)
         return;
     m_drawCurrent = integer(point - worldOffset());
-    if (m_tool == "block" || m_tool == "erase") {
-        if (m_drawCurrent == m_lastPaint)
-            return;
-        auto d = draft();
-        auto &a = d->current.asset;
-        if (a.parts.empty() || a.parts.back().id != m_strokePart) {
-            wb::StructurePart p;
-            p.id = m_strokePart;
-            p.name = m_tool == "erase" ? "敲除笔画" : "放置笔画";
-            p.subtract = m_tool == "erase";
-            a.parts.push_back(p);
-        }
-        auto &p = a.parts.back();
-        auto start = m_lastPaint.x() > 1e8 ? m_drawCurrent : m_lastPaint;
-        auto delta = m_drawCurrent - start;
-        int count =
-            std::max(1, int(std::max({std::abs(delta.x()), std::abs(delta.y()), std::abs(delta.z())})));
-        if (count > 512 || p.blocks.size() + count > 65536)
-            return;
-        for (int i = 0; i <= count; ++i) {
-            auto q = integer(start + delta * (float(i) / count));
-            p.blocks.push_back({int(q.x()), int(q.y()), int(q.z()), m_options["state"].toString()});
-        }
-        m_lastPaint = m_drawCurrent;
-    }
     emit previewChanged();
 }
 void StructureEditor::drawEnd(bool cancel) {
@@ -1053,6 +1185,8 @@ bool StructureEditor::saveAll() {
 }
 void StructureEditor::discard(const QString &id) {
     if (m_id == id) {
+        m_boxes.clear();
+        m_activeBox.clear();
         m_gesture.reset();
         m_drawing = false;
         m_id.clear();
@@ -1065,6 +1199,8 @@ void StructureEditor::discard(const QString &id) {
     emit previewChanged();
 }
 void StructureEditor::discardAll() {
+    m_boxes.clear();
+    m_activeBox.clear();
     m_gesture.reset();
     m_drawing = false;
     m_drafts.clear();

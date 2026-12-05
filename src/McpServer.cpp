@@ -45,6 +45,7 @@ QJsonArray toolList() {
         "Filesystem operations are not scene undo commands; removed files remain in the library .trash "
         "directory. Building draft actions: model_new(name,kind=open/closed), model_open(asset_id), model_inspect, model(operation,data). "
         "Model mutations require data.draft_revision from model_inspect. Operations: shape(position,size,shape,state,hollow,thickness,subtract), "
+        "selectionBox(action=add/update/remove/select/clear,id,position,size or field=position/size,axis=0/1/2,value), clearSelection, "
         "select(id,toggle), transform(id,position,rotation,scale), visible(id,visible), rename(id,name), copy, array(count,offset), mirror(axis=0/2), merge, material(state), "
         "pivot(position or mode=bottom/center/selection), opening(position), openingTransform(id,position,size,rotation), remove, undo, redo, save, save_as(name), settings(category,placement,groundBlend). "
         "Building drafts do not affect scene/library until save. Transform integer voxels in 90-degree steps; opening rotations are arbitrary. "

@@ -49,6 +49,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     StructureEditor *builder() const { return m_builder; }
     void setBuilder(StructureEditor *builder);
     QVariantList builderOverlay() const;
+    Q_INVOKABLE void clearBuilderSelection();
     Q_INVOKABLE void builderView(const QString &view);
     explicit Viewport(QQuickItem *parent = nullptr);
     ~Viewport() override;
@@ -124,6 +125,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     void wheelEvent(QWheelEvent *) override;
     void hoverMoveEvent(QHoverEvent *) override;
     void hoverLeaveEvent(QHoverEvent *) override;
+    bool event(QEvent *event) override;
     void keyPressEvent(QKeyEvent *) override;
     void keyReleaseEvent(QKeyEvent *) override;
     void focusOutEvent(QFocusEvent *) override;
@@ -138,7 +140,13 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     mutable std::set<std::tuple<int, int, int>> m_builderSolid;
     QVector3D builderPoint(QPointF p, bool add, bool plane = false) const;
     bool builderPress(QMouseEvent *event);
-    bool m_builderBox=false;
+    uint64_t m_builderBoxRevision = 0;
+    bool m_builderPointerInside = false;
+    bool m_builderBox=false, m_builderVolumeBox=false, m_builderBoxAppend=false;
+    bool m_builderHoverValid=false, m_builderEraseValid=false;
+    QVector3D m_builderHoverCell, m_builderEraseCell, m_builderBoxFrom, m_builderBoxTo;
+    void updateBuilderHover(QPointF position);
+    QVector3D builderBoxPoint(QPointF position) const;
     QPointF m_builderBoxStart,m_builderBoxEnd;
     void finishBuilderBox(bool cancel=false);
     int m_textureAnisotropy = 8;
