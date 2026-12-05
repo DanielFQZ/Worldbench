@@ -1171,3 +1171,5 @@ P1 为应在新增功能前修复的崩溃/数据损失问题；P2 为正确性�
 - 独立pre.4副本通过实际更新脚本升级pre.5，**1381个程序文件**摘要逐一匹配；wbasset、旧库记录/索引及工程保留哨兵未变。安装后真实stdio MCP401项检查通过；移除开发Qt路径后，打包的Qt/FFmpeg、本地OGG解码和302项建筑GUI/stdio检查通过，无QML ReferenceError/TypeError。用户工程、安装EXE与INI保持本轮基线摘要，未覆盖用户安装。
 - 已公开[v1.1.0-pre.5](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.5)，四附件长度与GitHub SHA256 digest匹配，稳定latest保持v1.0.0。上传出现两次TLS连接中断，重试先核验已上传附件后继续，未重复创建发布。公开后生成更新清单，实际公开下载验证结果另补记。
 - 本轮证据位于仓库外`E:/AppProject/Worldbench-test-archive/1.1.0-pre5-shape-editing-20261206/`。BW01–BW10待用户验收；§12.16旧控制柄拖动规则由本节“先选择、再拖XYZ轴”替代，不将前轮反馈追认为通过。
+
+- 公开交付闭环：真实Qt更新器在独立可写目录中发现并下载pre.5，4项检查通过。ZIP **61037713字节**，SHA256 `c972a4d172593a1fa87232cb5f4a0fe847c137072203e0ee7f2edb3d5ed692dc`；包内版本/源码/EXE摘要与正式构建一致，匿名静态清单同版，标签指向f15e3f5。首次检查静态连接关闭、API备用返回限流；保留失败记录，随后实际重试经静态清单成功，未改检查器或关闭验证。原用户工程、安装EXE、配置INI最终摘要均未变。
