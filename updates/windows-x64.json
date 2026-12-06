@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.5",
+      "tag_name": "v1.1.0-pre.6",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.5",
-      "body": "本版按九项建筑编辑反馈改进开放/封闭结构编辑器。\n\n- 绘制底面、拉高度与移动控制点时显示实际形状表面及轮廓；确认后按 Minecraft 方块网格生成。\n- 空心、框架、减去、替换改为带说明的图标开关。空心/框架互斥，减去/替换互斥；替换只改相交的已有方块，不填空气。\n- 棱锥及多边形柱可在右下详细信息调整3–32边。先选择顶点、边或面，再拖XYZ轴，支持偏心锥尖、不规则柱体；一步撤销、Esc取消。\n- Shift约束正方形/正圆/正多边形底面；墙可以沿斜线绘制。楼梯提供台阶深度，悬停说明区分楼梯与斜坡。\n- 有限可见接地层代替无限隐藏地面，空白处不误放；枢轴下允许根部。部件变换围绕资产枢轴。\n\n使用提示：改变边数或楼梯步深会重建规则轮廓，可撤销恢复。预览为连续表面，最终结果有方块阶梯；控制柄按世界坐标整数格移动。复杂形状超出计算预算会提示拆分，失败不改资产。\n\n用户可从软件内“检查更新”安装。本版为预发布，BW01–BW10等待用户观感与操作验收。开发/测试文档继续唯一维护。地形制作与扩大精确范围未扩展。\n\n验证：正式源码完整39/39测试套件通过，包含真实GUI操作、结构几何和stdio MCP。独立pre.4→pre.5实际升级1381个程序文件校验通过，资产/工程哨兵保留；安装后真实MCP、302项建筑GUI/stdio检查和本地OGG音效解码通过。\n",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.6",
+      "body": "本版按八项反馈调整开放/封闭结构的建筑编辑流程。\n\n- 接地层使用三维深度遮挡；结构控制轴与场景控件统一。\n- 十二种结构按用途精简控制柄，楼梯强制等高等深；减少创建时重复合成及每帧扫描。\n- 绘制和控制柄调整显示真实方块预览；形状图标四列三行，生成模式独立分组。\n- 部件拥有独立枢轴：选中部件按 P 编辑部件枢轴，取消选择后按 P 编辑资产枢轴；调整枢轴不移动方块。\n- 部件选择不展开菜单；右侧提供位移/旋转/缩放，新增可开关、排序、删除、保存和烘焙的阵列修改器。\n\n预览在后台计算，大模型可能有短暂等待，不保证所有规模逐帧刷新。现有方块预算、整数变换和封闭检查保持。地形制作和精确范围调整继续暂缓。\n\n更新请使用软件内“检查更新”。资产和工程文件不属于更新覆盖目标。具体用户验收见仓库唯一 TESTING.md（BX01–BX10）。\n\n验证：干净源码 92a7aff93033eb10cad850a9b711221bb5cfc25b，39/39套件通过（486.27秒），包含347项建筑GUI/stdio检查及172项结构模型检查。真实可执行程序MCP覆盖18工具，包含阵列、枢轴和烘焙撤销；检查计数不等于功能覆盖率。\n\n隔离pre.5→pre.6升级通过，1381个程序文件摘要匹配，资产库/工程哨兵保留；安装后真实MCP与347项建筑GUI/stdio检查、本地音效解码通过。\n",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.5-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.5/Worldbench-1.1.0-pre.5-setup.exe",
-          "size": 48193888,
-          "digest": "sha256:e7d002f6e2821eb083c650d209cabd2d038a59ab03cf9fcde7a59519dfc2df53"
+          "name": "Worldbench-1.1.0-pre.6-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.6/Worldbench-1.1.0-pre.6-setup.exe",
+          "size": 48213648,
+          "digest": "sha256:9f52f440d8fa443ab162b09c101cc70f20e6f3bb0da8a97182b75376f8016186"
         },
         {
-          "name": "Worldbench-1.1.0-pre.5-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.5/Worldbench-1.1.0-pre.5-win-x64.zip",
-          "size": 61037713,
-          "digest": "sha256:c972a4d172593a1fa87232cb5f4a0fe847c137072203e0ee7f2edb3d5ed692dc"
+          "name": "Worldbench-1.1.0-pre.6-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.6/Worldbench-1.1.0-pre.6-win-x64.zip",
+          "size": 62226040,
+          "digest": "sha256:f525c1f67c676ce83faabdabc7b9bf71899987b699bf6c1a3292cfebcd268e0d"
         }
       ]
     }
