@@ -68,12 +68,14 @@ class StructureEditor : public QObject {
     const std::vector<wb::StructureBlock> &selectedCells() const { return m_cells; }
     QVector3D selectionNormal() const { return m_normal; }
     void setSelectionNormal(QVector3D normal) { m_normal = normal; }
-    void drawBegin(QVector3D point);
+    void drawBegin(QVector3D point, bool subtract = false);
+    void setDrawOperation(bool subtract);
     void drawMove(QVector3D point);
     void constrainDraw(bool enabled) { m_drawConstrained = enabled; }
     wb::StructurePart drawingPart() const;
     void drawEnd(bool cancel = false);
     bool drawing() const { return m_drawing; }
+    bool drawingReplace() const { return m_drawReplace; }
     QVector3D drawStart() const { return m_drawStart; }
     QVector3D drawCurrent() const { return m_drawCurrent; }
     float drawHeight() const { return m_drawHeight; }
@@ -113,6 +115,7 @@ class StructureEditor : public QObject {
     QString m_activeBox;
     QVector3D m_normal{0, 1, 0};
     QVariantMap m_options{{"shape", "cuboid"},
+                          {"blockShape", "block"},
                           {"height", 4},
                           {"sides", 6},
                           {"sound", true},
@@ -137,7 +140,7 @@ class StructureEditor : public QObject {
     bool m_gestureEvaluated = false;
     std::optional<History> m_boxGesture, m_gestureHistory;
     int m_drawHeight = 1;
-    bool m_drawing = false;
+    bool m_drawing = false, m_drawSubtract = false, m_drawReplace = false;
     bool m_drawConstrained = false;
     QVector3D m_drawStart, m_drawCurrent;
     QString m_selectionPart;

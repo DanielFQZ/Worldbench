@@ -161,11 +161,11 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     auto first = screen({6.2f, -63, 0.2f}), last = screen({8.2f, -63, 2.2f});
     auto count = b->asset()->parts.size();
     auto inspectorBeforeShape = editor.assetInspector()->revision();
-    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, first);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, first);
     QTest::mouseMove(window, last, 50);
     QTest::qWait(70);
     check(b->drawing() && b->asset()->parts.size() == count, "shape drag previews before committing");
-    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, last);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, last);
     QTest::qWait(50);
     check(b->drawing() && b->asset()->parts.size() == count, "base drag waits for height confirmation");
     QTest::mouseMove(window, last + QPoint(0, -70), 40);
@@ -179,9 +179,9 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     check(b->asset()->parts.size() == count && b->asset()->blocks.size() == 48,
           "one undo removes complete shape drag");
     b->setTool("shape");
-    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, first);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, first);
     QTest::mouseMove(window, last, 40);
-    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, last);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, last);
     QTest::qWait(40);
     check(b->drawing(), "height phase remains active after mouse ungrab");
     QTest::keyClick(window, Qt::Key_Escape);
@@ -214,15 +214,36 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
                   "placement wireframe is thin and translucent");
     }
     auto cameraBeforeBlock = viewport->viewProjection();
+    QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, blockPoint);
+    check(b->asset()->blocks.size() == 49 && !b->drawing() && viewport->viewProjection() == cameraBeforeBlock,
+          "right short click places exactly one block without moving camera");
+    check(b->asset()->parts.size() == partCountBeforeBlock, "placing blocks does not add outliner rows");
+    b->undo();
+    check(b->asset()->blocks.size() == 48, "one undo reverses right click");
+    QTest::mousePress(window, Qt::RightButton, Qt::NoModifier, blockPoint);
+    QTest::qWait(300);
+    QTest::keyPress(window, Qt::Key_W);
+    QTest::qWait(120);
+    QTest::keyRelease(window, Qt::Key_W);
+    check(viewport->viewProjection() != cameraBeforeBlock, "right long hold enables camera flight");
+    QTest::mouseRelease(window, Qt::RightButton, Qt::NoModifier, blockPoint);
+    check(b->asset()->blocks.size() == 48, "right long hold navigates without placement");
     QTest::mousePress(window, Qt::RightButton, Qt::NoModifier, blockPoint);
     QTest::mouseMove(window, dragPoint, 50);
     QTest::qWait(80);
     QTest::mouseRelease(window, Qt::RightButton, Qt::NoModifier, dragPoint);
-    check(b->asset()->blocks.size() == 49 && !b->drawing() && viewport->viewProjection() == cameraBeforeBlock,
-          "right drag places exactly one block without moving camera");
-    check(b->asset()->parts.size() == partCountBeforeBlock, "placing blocks does not add outliner rows");
-    b->undo();
-    check(b->asset()->blocks.size() == 48, "one undo reverses right click");
+    check(b->asset()->blocks.size() == 48, "right drag does not place a block");
+    viewport->builderView("top");
+    QTest::qWait(80);
+    QTest::mousePress(window, Qt::RightButton, Qt::NoModifier, blockPoint);
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTest::mouseRelease(window, Qt::RightButton, Qt::NoModifier, blockPoint);
+    check(b->asset()->blocks.size() == 48, "Escape cancels pending right click");
+    QTest::mousePress(window, Qt::RightButton, Qt::NoModifier, blockPoint);
+    b->setTool("shape");
+    b->setTool("block");
+    QTest::mouseRelease(window, Qt::RightButton, Qt::NoModifier, blockPoint);
+    check(b->asset()->blocks.size() == 48 && !b->drawing(), "tool switch cancels pending click");
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, blockPoint);
     QTest::mouseMove(window, dragPoint, 50);
     QTest::qWait(80);
@@ -231,6 +252,74 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     check(b->asset()->parts.size() == partCountBeforeBlock, "erasing blocks does not add outliner rows");
     b->undo();
     check(b->asset()->blocks.size() == 48, "one undo reverses left click");
+
+    b->setOption("blockShape", "cuboid");
+    auto blockBaseline = b->asset()->toJson();
+    auto previewTint = [&](QVector3D color) {
+        auto mesh = viewport->buildingMesh();
+        return mesh && std::any_of(mesh->opaque.begin(), mesh->opaque.end(), [&](const auto &v) {
+                   return std::abs(v.r - color.x()) < .001 && std::abs(v.g - color.y()) < .001 &&
+                          std::abs(v.b - color.z()) < .001 && v.u < 0;
+               });
+    };
+    auto waitTint = [&](QVector3D color) {
+        return QTest::qWaitFor([&] { return !viewport->buildingPreviewBusy() && previewTint(color); }, 10000);
+    };
+    QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, blockPoint);
+    QTest::mouseMove(window, dragPoint, 40);
+    check(b->drawing() && b->asset()->toJson() == blockBaseline,
+          "first right click starts non-mutating block shape");
+    check(waitTint({.12f, .45f, 1}), "new voxels preview blue");
+    QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, dragPoint);
+    QTest::mouseMove(window, dragPoint + QPoint(0, -40), 40);
+    QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, dragPoint + QPoint(0, -40));
+    check(!b->drawing() && b->asset()->blocks.size() > 48 && b->asset()->parts.size() == partCountBeforeBlock,
+          "three right clicks add shape without adding outliner parts");
+    check(!b->asset()->parts.front().blocks.empty() && !viewport->buildingMesh(),
+          "added shape belongs to initial part and preview tint clears");
+    b->undo();
+    check(b->asset()->toJson() == blockBaseline, "block shape addition undoes in one step");
+    b->setOption("replace", true);
+    b->setOption("state", "minecraft:gold_block");
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, blockPoint);
+    QTest::mouseMove(window, dragPoint, 40);
+    check(waitTint({1, .12f, .12f}), "left block shape previews removal red even when replace enabled");
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, dragPoint);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, dragPoint);
+    check(b->asset()->blocks.size() < 48 && b->asset()->parts.size() == partCountBeforeBlock,
+          "three left clicks remove rather than cancel or replace");
+    b->undo();
+    check(b->asset()->toJson() == blockBaseline, "block subtraction undoes in one step");
+    QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, blockPoint);
+    QTest::mouseMove(window, dragPoint, 40);
+    check(waitTint({1, .75f, .08f}), "right replacement previews changed voxels yellow");
+    auto replacementFrame = viewport->frameCounter()->load();
+    viewport->update();
+    check(QTest::qWaitFor([&] { return viewport->frameCounter()->load() > replacementFrame; }, 5000),
+          "tinted preview rendered");
+    QDir().mkpath(QCoreApplication::applicationDirPath() + "/builder-evidence");
+    check(window->grabWindow().save(QCoreApplication::applicationDirPath() +
+                                    "/builder-evidence/block-replace.png"),
+          "capture affected voxel tint");
+    QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, dragPoint);
+    QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, dragPoint);
+    check(b->asset()->blocks.size() == 48 && b->asset()->parts.size() == partCountBeforeBlock &&
+              std::any_of(b->asset()->blocks.begin(), b->asset()->blocks.end(),
+                          [](auto &v) { return v.state == "minecraft:gold_block"; }),
+          "right replacement changes intersecting cells without filling air");
+    b->undo();
+    check(b->asset()->toJson() == blockBaseline, "replacement has exactly one undo");
+    QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, blockPoint);
+    QTest::mouseMove(window, dragPoint, 40);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, dragPoint);
+    check(b->drawing() && waitTint({1, .12f, .12f}),
+          "changing mouse button changes intent without committing");
+    QTest::keyClick(window, Qt::Key_Escape);
+    check(!b->drawing() && !viewport->buildingMesh() && b->asset()->toJson() == blockBaseline,
+          "Esc discards incomplete block shape and tint");
+    b->setOption("replace", false);
+    b->setOption("state", "minecraft:stone");
+    b->setOption("blockShape", "block");
 
     // A regular marquee selects entire parts; a volume marquee remains voxel-precise.
     b->setTool("select");
@@ -695,14 +784,14 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     QTest::qWait(80);
     b->setOption("shape", "cylinder");
     auto from = advancedProject({-3, 0, -3}), to = advancedProject({3, 0, -2});
-    QTest::mousePress(window, Qt::LeftButton, Qt::ShiftModifier, from);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::ShiftModifier, from);
     QTest::mouseEvent(QTest::MouseMove, window, Qt::NoButton, Qt::ShiftModifier, to, 40);
     check(b->drawing() && b->drawingPart().shapeSize.x() == b->drawingPart().shapeSize.z(),
           "native Shift constrains footprint to a circle");
     check(QTest::qWaitFor([&] { return av->buildingMesh() && !av->buildingPreviewBusy(); }, 10000),
           "live cylinder generates an actual voxel mesh before commit");
     check(av->buildingMesh()->opaque.size() > 24, "voxel preview includes block faces");
-    QTest::mouseRelease(window, Qt::LeftButton, Qt::ShiftModifier, to);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::ShiftModifier, to);
     QTest::mouseMove(window, to + QPoint(0, -40), 30);
     check(QTest::qWaitFor([&] { return av->buildingMesh() && !av->buildingPreviewBusy(); }, 10000),
           "height preview ready");
@@ -720,9 +809,9 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     b->setOption("shape", "wall");
     from = advancedProject({-3, 0, -3});
     to = advancedProject({-1, 0, -1});
-    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, from);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, from);
     QTest::mouseMove(window, to, 40);
-    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, to);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, to);
     QTest::mouseMove(window, to + QPoint(0, -32), 30);
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, to + QPoint(0, -32));
     check(b->asset()->parts.size() == partCount + 1, "native diagonal wall created");
@@ -748,9 +837,38 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     auto blankBefore = b->asset()->toJson();
     QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, blank);
     b->setTool("shape");
+    b->select(basePart);
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, blank);
     check(!b->drawing() && b->asset()->toJson() == blankBefore,
           "blank space cannot place block or start shape");
+    check(b->selected().empty(), "shape blank click clears selected part");
+    b->setTool("block");
+    QTest::qWait(50);
+    clickTool("builderShape_cylinder");
+    check(b->options()["blockShape"] == "cylinder", "block preset icons select independent block recipe");
+    auto subtractTool = findTool(window->contentItem(), "builderMode_subtract");
+    check(!subtractTool || !subtractTool->isVisible(), "block toolbar omits subtract switch");
+    auto bp = advancedProject({.5f, 4, .5f}), ep = advancedProject({2.5f, 4, 2.5f});
+    QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, bp);
+    QTest::mouseMove(window, ep, 40);
+    check(b->drawing(), "real tab begins block preset");
+    QTest::mousePress(window, Qt::RightButton, Qt::NoModifier, ep);
+    QTest::qWait(300);
+    QTest::mouseRelease(window, Qt::RightButton, Qt::NoModifier, ep);
+    check(b->drawing() && b->asset()->toJson() == blankBefore,
+          "right navigation during block preview does not commit or cancel");
+    check(QTest::qWaitFor([&] { return av->buildingMesh() && !av->buildingPreviewBusy(); }, 10000),
+          "real block preview ready");
+    auto coloredFrame = av->frameCounter()->load();
+    av->update();
+    check(QTest::qWaitFor([&] { return av->frameCounter()->load() > coloredFrame; }, 5000),
+          "real block preview rendered");
+    check(window->grabWindow().save(QCoreApplication::applicationDirPath() +
+                                    "/builder-evidence/block-shape-tab.png"),
+          "capture real block preset tab");
+    QTest::keyClick(window, Qt::Key_Escape);
+    b->setOption("blockShape", "block");
+    b->setTool("shape");
     write("shape", {{"shape", "cuboid"}, {"position", QJsonArray{1, -4, 1}}, {"size", QJsonArray{1, 4, 1}}});
     check(b->asset()->modelOrigin.y() == -4, "roots can extend below the pivot ground");
     check(QTest::qWaitFor([&] { return !editor.assetInspector()->meshBusy(); }, 10000),
@@ -811,6 +929,42 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
           "capture deformed cone controls");
     b->undo();
     check(b->asset()->toJson() == coneBefore, "apex deformation undoes in one step");
+    av->resetCamera();
+    QTest::qWait(80);
+    for (auto v : av->builderOverlay()) {
+        auto h = v.toMap();
+        if (h["handle"].toBool() && h["id"] == coneId && h["key"].toString().endsWith(":v32"))
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                              av->mapToScene({h["x"].toDouble(), h["y"].toDouble()}).toPoint());
+    }
+    auto controls = av->builderControlGizmo();
+    check(controls["axes"].toList().size() == 3, "free apex offers three axes");
+    for (auto v : controls["axes"].toList()) {
+        auto points = v.toMap()["points"].toList();
+        auto a = points.front().toMap(), z = points.back().toMap();
+        check(std::abs(QLineF(QPointF(a["x"].toDouble(), a["y"].toDouble()),
+                              QPointF(z["x"].toDouble(), z["y"].toDouble()))
+                           .length() -
+                       90) < .01,
+              "semantic axes have equal screen length");
+    }
+    check(!controls["planes"].toList().empty(), "free apex offers dual-axis plane pads");
+    auto plane = controls["planes"].toList().front().toMap();
+    QPointF pad;
+    for (auto v : plane["points"].toList()) {
+        auto p = v.toMap();
+        pad += QPointF(p["x"].toDouble(), p["y"].toDouble());
+    }
+    pad /= 4;
+    auto padStart = av->mapToScene(pad).toPoint(), padEnd = padStart + QPoint(50, -45);
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, padStart);
+    QTest::mouseMove(window, padEnd, 40);
+    check(b->gestureActive() && av->builderControlGizmo()["axis"].toInt() == plane["axis"].toInt(),
+          "plane pad begins dual-axis drag");
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, padEnd);
+    check(b->asset()->toJson() != coneBefore, "plane drag deforms cone");
+    b->undo();
+    check(b->asset()->toJson() == coneBefore, "plane drag is one undo");
     b->redo();
     auto deformed = b->asset()->toJson();
     check(b->save(), "save deformed mesh recipe");

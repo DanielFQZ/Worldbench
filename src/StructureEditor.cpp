@@ -250,6 +250,8 @@ void StructureEditor::setTool(const QString &tool) {
 void StructureEditor::setOption(const QString &key, const QVariant &value) {
     if (!m_options.contains(key))
         return;
+    if (m_drawing && (key == "shape" || key == "blockShape"))
+        drawEnd(true);
     m_options[key] = value;
     if (value.toBool()) {
         if (key == "hollow")
@@ -261,9 +263,13 @@ void StructureEditor::setOption(const QString &key, const QVariant &value) {
         if (key == "subtract")
             m_options["replace"] = false;
     }
-    if (key == "shape" && value.toString() == "pyramid")
+    if ((key == "shape" || key == "blockShape") && value.toString() == "pyramid")
         m_options["sides"] = 4;
     ++m_revision;
+    if (m_drawing && (key == "replace" || key == "subtract")) {
+        m_drawSubtract = m_tool == "block" ? m_drawSubtract : m_options["subtract"].toBool();
+        m_drawReplace = !m_drawSubtract && m_options["replace"].toBool();
+    }
     if (key == "clipHeight")
         preview();
     emit changed();
@@ -630,25 +636,9 @@ bool StructureEditor::editBlock(QVector3D point, bool remove) {
                 break;
             }
     }
-    QString owner = m_selected.value(0);
-    if (owner.isEmpty()) {
-        for (auto &p : d->current.asset.parts)
-            if (p.visible && !p.subtract) {
-                auto inv = wb::partMatrix(p).inverted();
-                for (auto shift : {QVector3D(), QVector3D(1, 0, 0), QVector3D(-1, 0, 0), QVector3D(0, 1, 0),
-                                   QVector3D(0, -1, 0), QVector3D(0, 0, 1), QVector3D(0, 0, -1)}) {
-                    auto at = integer(inv.map(local + shift + QVector3D(.5, .5, .5)));
-                    if (std::any_of(p.blocks.begin(), p.blocks.end(), [&](auto &b) {
-                            return b.x == at.x() && b.y == at.y() && b.z == at.z();
-                        })) {
-                        owner = p.id;
-                        break;
-                    }
-                }
-                if (!owner.isEmpty())
-                    break;
-            }
-    }
+    const auto owner = next.asset.parts.empty() ? QString() : next.asset.parts.front().id;
+    if (!remove && !next.asset.parts.empty() && !next.asset.parts.front().visible)
+        return fail("请先显示初始部件，再添加方块");
     next.asset.parts.push_back(part);
     if (!apply(std::move(next), true, owner))
         return false;
@@ -1118,9 +1108,10 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
         if (!wb::regenerateShape(*it, error))
             return fail(error);
         return apply(std::move(next));
-    } else if (action == "shape") {
+    } else if (action == "shape" || action == "blockShape") {
+        const bool blockEdit = action == "blockShape";
         wb::StructurePart p;
-        auto shape = data.value("shape", m_options["shape"]).toString();
+        auto shape = data.value("shape", m_options[blockEdit ? "blockShape" : "shape"]).toString();
         if (!wb::shapePart(shape, vector(data.value("size"), {4, 4, 4}),
                            data.value("state", m_options["state"]).toString(),
                            data.value("hollow", m_options["hollow"]).toBool(),
@@ -1161,7 +1152,7 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
                 return true;
             p.blocks = std::move(clipped);
         }
-        p.editOperation = p.subtract || replace;
+        p.editOperation = blockEdit || p.subtract || replace;
         p.name = data.value("name", QMap<QString, QString>{{"cuboid", "长方体"},
                                                            {"cylinder", "圆柱"},
                                                            {"ellipsoid", "球 / 椭球"},
@@ -1177,8 +1168,11 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
                                                            {"floor", "平面"}}
                                         .value(shape))
                      .toString();
+        const QString initialPart = blockEdit && !a.parts.empty() ? a.parts.front().id : QString();
+        if (blockEdit && !p.subtract && !replace && !a.parts.empty() && !a.parts.front().visible)
+            return fail("请先显示初始部件，再添加方块");
         a.parts.push_back(p);
-        if (!apply(std::move(next)))
+        if (!apply(std::move(next), true, initialPart))
             return false;
         if (!p.editOperation)
             m_selected = {p.id};
@@ -1437,8 +1431,8 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
 } catch (const std::exception &e) {
     return fail(QString::fromUtf8(e.what()));
 }
-void StructureEditor::drawBegin(QVector3D point) {
-    if (m_tool != "shape")
+void StructureEditor::drawBegin(QVector3D point, bool subtract) {
+    if (m_tool != "shape" && m_tool != "block")
         return;
     beginGesture();
     if (!m_gesture)
@@ -1446,7 +1440,13 @@ void StructureEditor::drawBegin(QVector3D point) {
     m_drawing = true;
     m_drawHeight = 1;
     m_drawStart = m_drawCurrent = integer(point - worldOffset());
+    setDrawOperation(subtract);
     drawMove(point);
+}
+void StructureEditor::setDrawOperation(bool subtract) {
+    m_drawSubtract = m_tool == "block" ? subtract : m_options["subtract"].toBool();
+    m_drawReplace = !m_drawSubtract && m_options["replace"].toBool();
+    emit previewChanged();
 }
 void StructureEditor::drawMove(QVector3D point) {
     if (!m_drawing)
@@ -1468,23 +1468,28 @@ void StructureEditor::setDrawHeight(int height) {
 void StructureEditor::drawEnd(bool cancel) {
     if (!m_drawing)
         return;
-    if (!cancel && m_tool == "shape") {
+    if (!cancel && (m_tool == "shape" || m_tool == "block")) {
         auto part = drawingPart();
-        QVariantMap data{{"position", vec(part.position)}, {"size", vec(part.shapeSize)}};
+        QVariantMap data{{"position", vec(part.position)},
+                         {"size", vec(part.shapeSize)},
+                         {"shape", part.shape},
+                         {"subtract", m_drawSubtract},
+                         {"replace", m_drawReplace}};
         if (!part.shapeVertices.empty()) {
             QVariantList points;
             for (auto v : part.shapeVertices)
                 points.append(QVariant(vec(v)));
             data["vertices"] = points;
         }
-        if (!command("shape", data))
+        if (!command(m_tool == "block" ? "blockShape" : "shape", data))
             cancel = true;
     }
     endGesture(cancel);
 }
 wb::StructurePart StructureEditor::drawingPart() const {
     wb::StructurePart p;
-    p.shape = m_options["shape"].toString();
+    p.shape = m_options[m_tool == "block" ? "blockShape" : "shape"].toString();
+    p.subtract = m_drawSubtract;
     p.shapeSides = m_options["sides"].toInt();
     p.shapeStepDepth = m_options["stepDepth"].toInt();
     p.shapeFrame = m_options["frame"].toBool();

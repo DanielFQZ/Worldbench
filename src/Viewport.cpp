@@ -696,6 +696,14 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
     e->accept();
 }
 void Viewport::mouseReleaseEvent(QMouseEvent *e) {
+    if (m_builderRightPending && e->button() == Qt::RightButton) {
+        m_builderRightPending = false;
+        m_builderRightTimer.stop();
+        if (m_builder && m_builder->tool() == "block" && m_builder->assetId() == m_builderRightAsset)
+            builderClick(e->position(), e->button(), e->modifiers());
+        e->accept();
+        return;
+    }
     if (m_builderHandleDrag && e->button() == Qt::LeftButton) {
         moveBuilderHandle(e->position());
         finishBuilderHandle();
@@ -707,19 +715,6 @@ void Viewport::mouseReleaseEvent(QMouseEvent *e) {
         if (m_builderVolumeBox)
             m_builderBoxTo = builderBoxPoint(e->position());
         finishBuilderBox();
-        e->accept();
-        return;
-    }
-    if (m_builder && m_builder->drawing() && e->button() == Qt::LeftButton) {
-        m_builder->constrainDraw(e->modifiers().testFlag(Qt::ShiftModifier));
-        auto point = builderPoint(e->position(), true, true);
-        if (std::isfinite(point.x()))
-            m_builder->drawMove(point);
-        if (!m_builderHeightStage) {
-            m_builderHeightStage = true;
-            m_builderHeightAnchor = e->position();
-        }
-        m_buttons = e->buttons();
         e->accept();
         return;
     }
@@ -749,17 +744,27 @@ void Viewport::mouseReleaseEvent(QMouseEvent *e) {
     e->accept();
 }
 void Viewport::mouseMoveEvent(QMouseEvent *e) {
+    if (m_builderRightPending) {
+        if (QLineF(e->position(), m_builderRightStart).length() >= 6)
+            beginBuilderNavigation();
+        else {
+            e->accept();
+            return;
+        }
+    }
     if (m_builderHandleDrag) {
         moveBuilderHandle(e->position());
         e->accept();
         return;
     }
-    if (m_builderHeightStage && m_builder && m_builder->drawing()) {
+    if (m_builderHeightStage && m_builder && m_builder->drawing() && !m_buttons.testFlag(Qt::RightButton) &&
+        !m_buttons.testFlag(Qt::MiddleButton) && !m_altNav) {
         updateBuilderHeight(e->position());
         e->accept();
         return;
     }
-    if (m_builder && m_builder->tool() == "block" && !m_altNav && !m_buttons.testFlag(Qt::MiddleButton)) {
+    if (m_builder && m_builder->tool() == "block" && !m_builder->drawing() && !m_altNav &&
+        !m_buttons.testFlag(Qt::RightButton) && !m_buttons.testFlag(Qt::MiddleButton)) {
         updateBuilderHover(e->position());
         e->accept();
         return;
@@ -772,7 +777,8 @@ void Viewport::mouseMoveEvent(QMouseEvent *e) {
         e->accept();
         return;
     }
-    if (m_builder && m_builder->drawing()) {
+    if (m_builder && m_builder->drawing() && !m_buttons.testFlag(Qt::RightButton) &&
+        !m_buttons.testFlag(Qt::MiddleButton) && !m_altNav) {
         m_builder->constrainDraw(e->modifiers().testFlag(Qt::ShiftModifier));
         auto point = builderPoint(e->position(), true, true);
         if (std::isfinite(point.x()))
@@ -814,8 +820,16 @@ void Viewport::wheelEvent(QWheelEvent *e) {
     e->accept();
 }
 void Viewport::hoverMoveEvent(QHoverEvent *e) {
-    if (m_builderHeightStage && m_builder && m_builder->drawing()) {
+    if (m_builderHeightStage && m_builder && m_builder->drawing() && !m_buttons.testFlag(Qt::RightButton) &&
+        !m_buttons.testFlag(Qt::MiddleButton) && !m_altNav) {
         updateBuilderHeight(e->position());
+        return;
+    }
+    if (m_builder && m_builder->drawing() && m_buttons == Qt::NoButton && !m_altNav) {
+        m_builder->constrainDraw(e->modifiers().testFlag(Qt::ShiftModifier));
+        auto p = builderPoint(e->position(), true, true);
+        if (std::isfinite(p.x()))
+            m_builder->drawMove(p);
         return;
     }
     updateBuilderHover(e->position());
@@ -845,6 +859,8 @@ bool Viewport::event(QEvent *event) {
     return QQuickRhiItem::event(event);
 }
 void Viewport::clearBuilderSelection() {
+    m_builderRightPending = false;
+    m_builderRightTimer.stop();
     if (!m_builder)
         return;
     finishBuilderHandle(true);
@@ -863,6 +879,8 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
     }
     if (m_builder && !m_buttons.testFlag(Qt::RightButton)) {
         if (e->key() == Qt::Key_Escape) {
+            m_builderRightPending = false;
+            m_builderRightTimer.stop();
             finishBuilderHandle(true);
             m_builderHeightStage = false;
             finishBuilderBox(true);
@@ -1025,6 +1043,8 @@ void Viewport::keyReleaseEvent(QKeyEvent *e) {
     e->accept();
 }
 void Viewport::stopInput() {
+    m_builderRightPending = false;
+    m_builderRightTimer.stop();
     finishBuilderHandle(true);
     m_builderHeightStage = false;
     finishBuilderBox(true);
@@ -1048,7 +1068,8 @@ void Viewport::focusOutEvent(QFocusEvent *e) {
     QQuickRhiItem::focusOutEvent(e);
 }
 void Viewport::mouseUngrabEvent() {
-    if (m_builderHeightStage && m_builder && m_builder->drawing())
+    // Releasing between the three clicks ends the mouse grab, not the drawing transaction.
+    if (m_builder && m_builder->drawing() && m_buttons == Qt::NoButton)
         return;
     if (m_releasePending)
         return; // Normal release must not synchronously flush the remaining queue.

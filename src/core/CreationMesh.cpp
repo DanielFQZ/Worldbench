@@ -436,7 +436,7 @@ MeshPtr buildTerrainAssetPreview(const TerrainInstance &terrain, int maxSamples)
     bounds(*mesh);
     return mesh;
 }
-MeshPtr buildAssetGhost(World w, const StructureAsset &asset) {
+MeshPtr buildAssetGhost(World w, const StructureAsset &asset, const PreviewTints &tints) {
     auto key = [](int x, int y, int z) {
         return (uint64_t(uint16_t(x)) << 32) | (uint64_t(uint16_t(y)) << 16) | uint16_t(z);
     };
@@ -452,8 +452,26 @@ MeshPtr buildAssetGhost(World w, const StructureAsset &asset) {
         return it == blocks.end() ? Air : it->second;
     };
     auto mesh = std::make_shared<ChunkMesh>();
-    for (const auto &b : asset.blocks)
+    for (const auto &b : asset.blocks) {
+        auto opaque = mesh->opaque.size(), transparent = mesh->transparent.size(), water = mesh->water.size();
         cellMesh(w, *mesh, b.x, b.y, b.z, sample(b.x, b.y, b.z), sample);
+        auto tint = tints.find({b.x, b.y, b.z});
+        if (tint != tints.end()) {
+            auto color = [&](auto &vertices, size_t begin) {
+                for (size_t i = begin; i < vertices.size(); ++i) {
+                    auto &v = vertices[i];
+                    v.r = tint->second.x();
+                    v.g = tint->second.y();
+                    v.b = tint->second.z();
+                    v.a = 1;
+                    v.u = v.v = -1;
+                }
+            };
+            color(mesh->opaque, opaque);
+            color(mesh->transparent, transparent);
+            color(mesh->water, water);
+        }
+    }
     bounds(*mesh);
     return mesh;
 }

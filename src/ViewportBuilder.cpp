@@ -1,5 +1,7 @@
 #include "Viewport.h"
+#include <QCursor>
 #include <QMouseEvent>
+#include <QPolygonF>
 #include <QtConcurrent>
 #include <cmath>
 #include <limits>
@@ -127,6 +129,8 @@ void Viewport::setBuilder(StructureEditor *builder) {
         return;
     if (m_builder)
         disconnect(m_builder, nullptr, this, nullptr);
+    m_builderRightPending = false;
+    m_builderRightTimer.stop();
     m_builder = builder;
     m_builderControlKey.clear();
     m_builderLastOffset = builder ? builder->worldOffset() : QVector3D();
@@ -138,6 +142,12 @@ void Viewport::setBuilder(StructureEditor *builder) {
     m_builderSolid.clear();
     if (builder)
         connect(builder, &StructureEditor::previewChanged, this, [this] {
+            if (m_builderRightPending &&
+                (m_builder->tool() != "block" || m_builder->assetId() != m_builderRightAsset)) {
+                m_builderRightPending = false;
+                m_builderRightTimer.stop();
+            }
+
             auto offset = m_builder->worldOffset();
             if (m_builderOffsetAssetId == m_builder->assetId()) {
                 m_camera += offset - m_builderLastOffset;
@@ -197,25 +207,21 @@ QVector3D Viewport::builderPoint(QPointF p, bool add, bool plane) const {
     return invalid;
 }
 bool Viewport::builderPress(QMouseEvent *e) {
-    if (e->modifiers().testFlag(Qt::AltModifier) || e->button() == Qt::MiddleButton)
+    if (e->modifiers().testFlag(Qt::AltModifier) || e->button() == Qt::MiddleButton ||
+        m_buttons.testFlag(Qt::RightButton) || m_buttons.testFlag(Qt::MiddleButton))
         return false;
-    if (m_builder->tool() == "block" && (e->button() == Qt::LeftButton || e->button() == Qt::RightButton)) {
-        updateBuilderHover(e->position());
-        if (e->button() == Qt::LeftButton && m_builderEraseValid)
-            m_builder->editBlock(m_builderEraseCell + m_builder->worldOffset(), true);
-        if (e->button() == Qt::RightButton && m_builderHoverValid)
-            m_builder->editBlock(m_builderHoverCell + m_builder->worldOffset(), false);
-        updateBuilderHover(e->position());
+    if (m_builder->tool() == "block" && e->button() == Qt::RightButton) {
+        m_builderRightPending = true;
+        m_builderRightStart = e->position();
+        m_builderRightGlobal = e->globalPosition();
+        m_builderRightAsset = m_builder->assetId();
+        m_builderRightTimer.start();
         return true;
     }
     if (e->button() != Qt::LeftButton)
         return false;
-    if (m_builderHeightStage && m_builder->drawing()) {
-        updateBuilderHeight(e->position());
-        m_builderHeightStage = false;
-        m_builder->drawEnd();
-        return true;
-    }
+    if (m_builder->tool() == "block" || m_builder->drawing())
+        return builderClick(e->position(), e->button(), e->modifiers());
     if (pressBuilderHandle(e->position()))
         return true;
     if (pressGizmo(e->position()))
@@ -283,8 +289,13 @@ bool Viewport::builderPress(QMouseEvent *e) {
     }
     auto tool = m_builder->tool();
     auto point = builderPoint(e->position(), tool != "erase" && tool != "select" && tool != "face");
-    if (!std::isfinite(point.x()))
+    if (!std::isfinite(point.x())) {
+        if (tool == "shape") {
+            m_builderControlKey.clear();
+            m_builder->selectParts({}, false);
+        }
         return true;
+    }
     if (tool == "select" || tool == "face") {
         pick(e->position());
         m_builder->setSelectionNormal(m_hit.valid ? m_hit.normal : QVector3D(0, 1, 0));
@@ -331,12 +342,80 @@ bool Viewport::builderPress(QMouseEvent *e) {
         m_builder->command("inside", {{"position", QVariantList{point.x() - m_builder->worldOffset().x(),
                                                                 point.y() - m_builder->worldOffset().y(),
                                                                 point.z() - m_builder->worldOffset().z()}}});
-    else if (tool == "shape") {
-        m_builderControlKey.clear();
-        m_builder->constrainDraw(e->modifiers().testFlag(Qt::ShiftModifier));
-        m_builder->drawBegin(point);
-    }
+    else if (tool == "shape")
+        return builderClick(e->position(), e->button(), e->modifiers());
     return true;
+}
+bool Viewport::builderClick(QPointF point, Qt::MouseButton button, Qt::KeyboardModifiers modifiers) {
+    if (!m_builder || !m_builder->asset())
+        return true;
+    const bool block = m_builder->tool() == "block";
+    if (block && m_builder->options()["blockShape"].toString() == "block") {
+        updateBuilderHover(point);
+        if (button == Qt::LeftButton && m_builderEraseValid)
+            m_builder->editBlock(m_builderEraseCell + m_builder->worldOffset(), true);
+        else if (button == Qt::RightButton) {
+            if (m_builder->options()["replace"].toBool() && m_builderEraseValid) {
+                auto p = m_builderEraseCell;
+                m_builder->command("blockShape", {{"shape", "block"},
+                                                  {"size", QVariantList{1, 1, 1}},
+                                                  {"position", QVariantList{p.x(), p.y(), p.z()}},
+                                                  {"subtract", false},
+                                                  {"replace", true}});
+            } else if (!m_builder->options()["replace"].toBool() && m_builderHoverValid)
+                m_builder->editBlock(m_builderHoverCell + m_builder->worldOffset(), false);
+        }
+        updateBuilderHover(point);
+        return true;
+    }
+    m_builder->constrainDraw(modifiers.testFlag(Qt::ShiftModifier));
+    if (m_builder->drawing()) {
+        // Switching intent refreshes the tint without unexpectedly committing geometry.
+        if (block && button != m_builderDrawButton) {
+            m_builderDrawButton = button;
+            m_builder->setDrawOperation(button == Qt::LeftButton);
+            return true;
+        }
+        if (!m_builderHeightStage) {
+            auto p = builderPoint(point, true, true);
+            if (std::isfinite(p.x()))
+                m_builder->drawMove(p);
+            m_builderHeightStage = true;
+            m_builderHeightAnchor = point;
+            m_builder->setDrawHeight(1);
+        } else {
+            updateBuilderHeight(point);
+            m_builderHeightStage = false;
+            m_builder->drawEnd();
+            m_builderDrawButton = Qt::NoButton;
+        }
+        return true;
+    }
+    bool add = !block || (button == Qt::RightButton && !m_builder->options()["replace"].toBool());
+    auto p = builderPoint(point, add);
+    if (!std::isfinite(p.x())) {
+        m_builderControlKey.clear();
+        m_builder->selectParts({}, false);
+        return true;
+    }
+    m_builderControlKey.clear();
+    m_builderDrawButton = button;
+    m_builderHeightStage = false;
+    m_builder->drawBegin(p, block && button == Qt::LeftButton);
+    return true;
+}
+void Viewport::beginBuilderNavigation() {
+    m_builderRightTimer.stop();
+    if (!m_builderRightPending)
+        return;
+    m_builderRightPending = false;
+    if (!m_builder || m_builder->tool() != "block" || m_builder->assetId() != m_builderRightAsset)
+        return;
+    m_buttons = Qt::RightButton;
+    m_altNav = false;
+    m_anchorGlobal = m_builderRightGlobal;
+    setCursor(QCursor(Qt::BlankCursor));
+    beginRawInput();
 }
 void Viewport::builderView(const QString &view) {
     if (!m_builder || !m_builder->asset())
@@ -660,7 +739,7 @@ bool Viewport::pressBuilderHandle(QPointF point) {
             auto length = std::hypot(direction.x(), direction.y());
             if (length < .1)
                 continue;
-            auto axis = direction * ((64 + k * 18) / length);
+            auto axis = direction * (90.0 / length);
             double t = QPointF::dotProduct(point - start, axis) / QPointF::dotProduct(axis, axis);
             if (t < .18 || t > 1.15)
                 continue;
@@ -674,6 +753,19 @@ bool Viewport::pressBuilderHandle(QPointF point) {
             if (!endpoint && d < best) {
                 best = d;
                 selected = k;
+            }
+        }
+        // Use the same projected plane pads as the common scene gizmo.
+        for (const auto &entry : builderControlGizmo()["planes"].toList()) {
+            const auto plane = entry.toMap();
+            QPolygonF polygon;
+            for (const auto &entryPoint : plane["points"].toList()) {
+                const auto q = entryPoint.toMap();
+                polygon << QPointF(q["x"].toDouble(), q["y"].toDouble());
+            }
+            if (polygon.containsPoint(point, Qt::OddEvenFill)) {
+                selected = plane["axis"].toInt();
+                break;
             }
         }
         if (selected >= 0) {
@@ -737,16 +829,30 @@ void Viewport::moveBuilderHandle(QPointF point) {
     if (!m_builderHandleDrag)
         return;
     auto world = m_builderHandleAnchor + m_builder->worldOffset();
-    QVector3D unit;
-    unit[m_builderMoveAxis] = 1;
-    bool visible;
-    auto axis = projectPoint(world + unit, &visible) - projectPoint(world, &visible);
-    double length2 = QPointF::dotProduct(axis, axis);
-    if (length2 < .01)
-        return;
+    const auto start = projectPoint(world);
+    const auto delta = point - m_builderHandleStart;
     QVector3D move;
-    move[m_builderMoveAxis] =
-        float(std::round(QPointF::dotProduct(point - m_builderHandleStart, axis) / length2));
+    if (m_builderMoveAxis >= 4) {
+        const int pairs[3][2] = {{0, 1}, {0, 2}, {1, 2}};
+        const int u = pairs[m_builderMoveAxis - 4][0], v = pairs[m_builderMoveAxis - 4][1];
+        QVector3D unitU, unitV;
+        unitU[u] = 1;
+        unitV[v] = 1;
+        auto du = projectPoint(world + unitU) - start, dv = projectPoint(world + unitV) - start;
+        double det = du.x() * dv.y() - du.y() * dv.x();
+        if (std::abs(det) < .001)
+            return;
+        move[u] = float(std::round((delta.x() * dv.y() - delta.y() * dv.x()) / det));
+        move[v] = float(std::round((du.x() * delta.y() - du.y() * delta.x()) / det));
+    } else {
+        QVector3D unit;
+        unit[m_builderMoveAxis] = 1;
+        auto axis = projectPoint(world + unit) - start;
+        double length2 = QPointF::dotProduct(axis, axis);
+        if (length2 < .01)
+            return;
+        move[m_builderMoveAxis] = float(std::round(QPointF::dotProduct(delta, axis) / length2));
+    }
     if (m_builderHandlePart) {
         auto local = wb::partMatrix(m_builderOriginalPart).inverted().mapVector(move);
         wb::ShapeControl control;
@@ -758,17 +864,20 @@ void Viewport::moveBuilderHandle(QPointF point) {
     } else {
         m_builderHandlePreviewLo = m_builderHandleLo;
         m_builderHandlePreviewHi = m_builderHandleHi;
-        int k = m_builderMoveAxis;
-        if (m_builderHandleAxis < 0 || m_builderHandleAxis == k) {
-            if (m_builderHandleCorner & (1 << k))
-                m_builderHandlePreviewHi[k] = std::clamp(
-                    m_builderHandleHi[k] + move[k], m_builderHandleLo[k] + 1, m_builderHandleLo[k] + 512);
-            else
-                m_builderHandlePreviewLo[k] = std::clamp(
-                    m_builderHandleLo[k] + move[k], m_builderHandleHi[k] - 512, m_builderHandleHi[k] - 1);
-        } else {
-            m_builderHandlePreviewLo[k] += move[k];
-            m_builderHandlePreviewHi[k] += move[k];
+        for (int k = 0; k < 3; ++k) {
+            if (move[k] == 0)
+                continue;
+            if (m_builderHandleAxis < 0 || m_builderHandleAxis == k) {
+                if (m_builderHandleCorner & (1 << k))
+                    m_builderHandlePreviewHi[k] = std::clamp(
+                        m_builderHandleHi[k] + move[k], m_builderHandleLo[k] + 1, m_builderHandleLo[k] + 512);
+                else
+                    m_builderHandlePreviewLo[k] = std::clamp(
+                        m_builderHandleLo[k] + move[k], m_builderHandleHi[k] - 512, m_builderHandleHi[k] - 1);
+            } else {
+                m_builderHandlePreviewLo[k] += move[k];
+                m_builderHandlePreviewHi[k] += move[k];
+            }
         }
     }
     requestBuildingPreview();
@@ -883,6 +992,9 @@ std::vector<wb::Vertex> Viewport::builderGroundVertices() const {
     return out;
 }
 void Viewport::initializeBuildingPreview() {
+    m_builderRightTimer.setSingleShot(true);
+    m_builderRightTimer.setInterval(250);
+    connect(&m_builderRightTimer, &QTimer::timeout, this, &Viewport::beginBuilderNavigation);
     m_buildingTimer.setSingleShot(true);
     m_buildingTimer.setInterval(35);
     connect(&m_buildingTimer, &QTimer::timeout, this, &Viewport::launchBuildingPreview);
@@ -941,51 +1053,88 @@ void Viewport::launchBuildingPreview() {
     auto request = m_buildingRequest;
     auto session = m_buildingSession;
     const bool edit = m_builderHandleDrag;
+    const bool blockEdit = m_builder->tool() == "block";
+    options["replace"] = m_builder->drawingReplace();
     if (!edit) {
         part.blocks.clear();
         part.blocks.push_back({0, 0, 0, options["state"].toString()});
         part.id = "live-shape";
-        part.subtract = options["subtract"].toBool();
+        // drawingPart carries the operation chosen by the mouse button.
     }
-    m_buildingWatcher.setFuture(
-        QtConcurrent::run([part = std::move(part), asset = std::move(asset), world = std::move(world),
-                           options, offset, request, session, edit]() mutable {
-            BuildingPreviewResult r;
-            r.request = request;
-            r.session = session;
-            try {
-                if (!wb::regenerateShape(part, r.error))
-                    return r;
-                if (edit) {
-                    for (auto &p : asset.parts)
-                        if (p.id == part.id)
-                            p = part;
-                } else {
-                    if (options["replace"].toBool()) {
-                        std::set<std::tuple<int, int, int>> occupied;
-                        for (const auto &b : asset.blocks)
-                            occupied.insert({b.x + qRound(asset.modelOrigin.x()),
-                                             b.y + qRound(asset.modelOrigin.y()),
-                                             b.z + qRound(asset.modelOrigin.z())});
-                        wb::SharedValues<wb::StructureBlock> clipped;
-                        for (auto b : part.blocks)
-                            if (occupied.contains({b.x + qRound(part.position.x()),
-                                                   b.y + qRound(part.position.y()),
-                                                   b.z + qRound(part.position.z())}))
-                                clipped.push_back(b);
-                        part.blocks = clipped;
-                    }
-                    asset.parts.push_back(part);
+    m_buildingWatcher.setFuture(QtConcurrent::run([part = std::move(part), asset = std::move(asset),
+                                                   world = std::move(world), options, offset, request,
+                                                   session, edit, blockEdit]() mutable {
+        BuildingPreviewResult r;
+        r.request = request;
+        r.session = session;
+        try {
+            auto before = asset;
+            if (!wb::regenerateShape(part, r.error))
+                return r;
+            if (edit) {
+                for (auto &p : asset.parts)
+                    if (p.id == part.id)
+                        p = part;
+            } else {
+                if (options["replace"].toBool()) {
+                    std::set<std::tuple<int, int, int>> occupied;
+                    for (const auto &b : asset.blocks)
+                        occupied.insert({b.x + qRound(asset.modelOrigin.x()),
+                                         b.y + qRound(asset.modelOrigin.y()),
+                                         b.z + qRound(asset.modelOrigin.z())});
+                    wb::SharedValues<wb::StructureBlock> clipped;
+                    for (auto b : part.blocks)
+                        if (occupied.contains({b.x + qRound(part.position.x()),
+                                               b.y + qRound(part.position.y()),
+                                               b.z + qRound(part.position.z())}))
+                            clipped.push_back(b);
+                    part.blocks = clipped;
                 }
-                if (!wb::composeParts(asset, r.error))
-                    return r;
-                r.mesh = wb::buildAssetGhost(std::move(world), asset);
-                r.matrix.translate(asset.modelOrigin + offset);
-            } catch (const std::exception &e) {
-                r.error = QString::fromUtf8(e.what());
+                asset.parts.push_back(part);
             }
-            return r;
-        }));
+            if (!wb::composeParts(asset, r.error))
+                return r;
+            wb::PreviewTints tints;
+            if (blockEdit) {
+                using Key = std::tuple<int, int, int>;
+                auto key = [](const auto &b, QVector3D origin) {
+                    return Key{b.x + qRound(origin.x()), b.y + qRound(origin.y()), b.z + qRound(origin.z())};
+                };
+                std::map<Key, wb::StructureBlock> oldCells, newCells;
+                for (const auto &b : before.blocks)
+                    oldCells[key(b, before.modelOrigin)] = b;
+                for (const auto &b : asset.blocks)
+                    newCells[key(b, asset.modelOrigin)] = b;
+                auto local = [&](Key k) {
+                    auto [x, y, z] = k;
+                    return Key{x - qRound(asset.modelOrigin.x()), y - qRound(asset.modelOrigin.y()),
+                               z - qRound(asset.modelOrigin.z())};
+                };
+                for (const auto &[k, b] : newCells) {
+                    auto old = oldCells.find(k);
+                    if (old == oldCells.end() || old->second.state != b.state || old->second.nbt != b.nbt)
+                        tints[local(k)] =
+                            options["replace"].toBool() ? QVector3D(1, .75f, .08f) : QVector3D(.12f, .45f, 1);
+                }
+                // Removed cells remain as red preview geometry until confirmation.
+                for (const auto &[k, b] : oldCells)
+                    if (!newCells.contains(k)) {
+                        auto [x, y, z] = local(k);
+                        auto removed = b;
+                        removed.x = x;
+                        removed.y = y;
+                        removed.z = z;
+                        asset.blocks.push_back(removed);
+                        tints[{x, y, z}] = {1, .12f, .12f};
+                    }
+            }
+            r.mesh = wb::buildAssetGhost(std::move(world), asset, tints);
+            r.matrix.translate(asset.modelOrigin + offset);
+        } catch (const std::exception &e) {
+            r.error = QString::fromUtf8(e.what());
+        }
+        return r;
+    }));
 }
 
 QVariantMap Viewport::builderControlGizmo() const {
@@ -1009,14 +1158,46 @@ QVariantMap Viewport::builderControlGizmo() const {
             auto length = std::hypot(direction.x(), direction.y());
             if (length < .1)
                 continue;
-            auto end = start + direction * ((64 + k * 18) / length);
+            auto end = start + direction * (90.0 / length);
             axes.append(QVariantMap{{"axis", k},
                                     {"color", QStringList{"#ef6666", "#76d789", "#70a9ff"}[k]},
                                     {"points", QVariantList{QVariantMap{{"x", start.x()}, {"y", start.y()}},
                                                             QVariantMap{{"x", end.x()}, {"y", end.y()}}}},
                                     {"selected", m_builderHandleDrag && m_builderMoveAxis == k}});
         }
-        result = {{"active", true}, {"mode", 0}, {"axes", axes}, {"cx", start.x()}, {"cy", start.y()}};
+        QVariantList planes;
+        const int pairs[3][2] = {{0, 1}, {0, 2}, {1, 2}};
+        for (int n = 0; n < 3; ++n) {
+            int u = pairs[n][0], v = pairs[n][1], mask = h.value("axes", 7).toInt();
+            if (!(mask & (1 << u)) || !(mask & (1 << v)))
+                continue;
+            QVector3D a, b;
+            a[u] = 1;
+            b[v] = 1;
+            auto du = projectPoint(world + a) - start, dv = projectPoint(world + b) - start;
+            double lu = std::hypot(du.x(), du.y()), lv = std::hypot(dv.x(), dv.y());
+            if (lu < .1 || lv < .1)
+                continue;
+            du *= 90 / lu;
+            dv *= 90 / lv;
+            if (std::abs(du.x() * dv.y() - du.y() * dv.x()) < 300)
+                continue;
+            QVariantList points;
+            for (auto q : {QPointF(.22, .22), QPointF(.43, .22), QPointF(.43, .43), QPointF(.22, .43)}) {
+                auto p = start + du * q.x() + dv * q.y();
+                points.append(QVariantMap{{"x", p.x()}, {"y", p.y()}});
+            }
+            planes.append(QVariantMap{
+                {"axis", n + 4}, {"points", points}, {"label", QStringList{"XY", "XZ", "YZ"}[n]}});
+        }
+        result = {{"active", true},
+                  {"mode", 0},
+                  {"axes", axes},
+                  {"planes", planes},
+                  {"dragging", m_builderHandleDrag},
+                  {"axis", m_builderMoveAxis},
+                  {"cx", start.x()},
+                  {"cy", start.y()}};
         break;
     }
     return result;

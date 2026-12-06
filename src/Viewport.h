@@ -153,6 +153,13 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     bool builderPress(QMouseEvent *event);
     uint64_t m_builderBoxRevision = 0;
     bool m_builderPointerInside = false;
+    QTimer m_builderRightTimer;
+    bool m_builderRightPending = false;
+    QPointF m_builderRightStart, m_builderRightGlobal;
+    QString m_builderRightAsset;
+    Qt::MouseButton m_builderDrawButton = Qt::NoButton;
+    void beginBuilderNavigation();
+    bool builderClick(QPointF point, Qt::MouseButton button, Qt::KeyboardModifiers modifiers);
     bool m_builderBox = false, m_builderVolumeBox = false, m_builderBoxAppend = false;
     bool m_builderHoverValid = false, m_builderEraseValid = false;
     bool m_builderFaceValid = false, m_builderHeightStage = false, m_builderHandleDrag = false,

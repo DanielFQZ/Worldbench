@@ -59,6 +59,8 @@ QJsonArray toolList() {
         "modifier(id,operation=add/update/remove/move/"
         "apply,modifierId,count,enabled,relative,constant,relativeOffset,constantOffset,direction), "
         "mirror(axis=0/2), merge, material(state), "
+        "blockShape(shape,position,size,subtract,replace): voxel edit folded into initial part, no new "
+        "outliner part. "
         "pivot(target=asset or selected part,position or mode=bottom/center/selection), opening(position), "
         "openingTransform(id,position,size,rotation), remove, undo, redo, save, save_as(name), "
         "settings(category,placement,groundBlend). "

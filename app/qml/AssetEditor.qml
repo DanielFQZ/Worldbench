@@ -30,6 +30,7 @@ Item {
         panelExpanded = false;
     }
     readonly property string activeTool: builder.tool === "face" ? "select" : builder.tool === "inside" ? "opening" : builder.tool
+    readonly property string currentShape: activeTool === "block" ? builder.options.blockShape : builder.options.shape
     readonly property var toolItems: [
         {
             id: "select",
@@ -41,13 +42,13 @@ Item {
             id: "shape",
             name: "形状工具",
             icon: "cube",
-            hint: "拖出底面后松手，移动鼠标确定高度，再次左键确认；Shift 等比例，Esc 取消。"
+            hint: "依次左键点击起点、底面终点和高度。不必按住鼠标；Shift 等比例，Esc 放弃预览。"
         },
         {
             id: "block",
             name: "方块编辑",
             icon: "blockAdd",
-            hint: "左键单击敲除，右键单击放置。拖动不会连续修改。"
+            hint: "单方块：左键敲除、右键短按放置。结构：左键三次减去、右键三次添加；替换仅影响右键。右键长按或拖动转向，Esc 放弃预览。"
         },
         {
             id: "box",
@@ -277,10 +278,19 @@ Item {
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         spacing: 8
-                                        visible: root.activeTool === "shape"
+                                        visible: root.activeTool === "shape" || root.activeTool === "block"
                                         SectionTitle {
                                             text: "结构类型"
                                             Layout.topMargin: 0
+                                        }
+                                        WorkbenchButton {
+                                            objectName: "builderShape_block"
+                                            Layout.fillWidth: true
+                                            visible: root.activeTool === "block"
+                                            text: "单方块"
+                                            checkable: true
+                                            checked: root.currentShape === "block"
+                                            onClicked: builder.setOption("blockShape", "block")
                                         }
                                         GridLayout {
                                             columns: 4
@@ -350,8 +360,8 @@ Item {
                                                         glyph: "shape_" + modelData.id
                                                         hint: modelData.id === "stairs" ? "楼梯：自动吸附为等高、等深的台阶。" : modelData.id === "slope" ? "斜坡：连续坡度按方块离散，不使用楼梯的等高等深约束。" : modelData.name
                                                         checkable: true
-                                                        checked: builder.options.shape === modelData.id
-                                                        onClicked: builder.setOption("shape", modelData.id)
+                                                        checked: root.currentShape === modelData.id
+                                                        onClicked: builder.setOption(root.activeTool === "block" ? "blockShape" : "shape", modelData.id)
                                                     }
                                                     Label {
                                                         text: modelData.name
@@ -363,7 +373,7 @@ Item {
                                             }
                                         }
                                         RowLayout {
-                                            visible: builder.options.shape === "polygon" || builder.options.shape === "pyramid"
+                                            visible: root.currentShape === "polygon" || root.currentShape === "pyramid"
                                             Layout.fillWidth: true
                                             Label {
                                                 text: "多边形边数"
@@ -416,13 +426,14 @@ Item {
                                                 ]
                                                 delegate: ColumnLayout {
                                                     required property var modelData
+                                                    visible: root.activeTool !== "block" || modelData.key !== "subtract"
                                                     spacing: 2
                                                     ViewportIconButton {
                                                         objectName: "builderMode_" + modelData.key
                                                         implicitWidth: 44
                                                         implicitHeight: 36
                                                         glyph: "mode_" + modelData.key
-                                                        hint: modelData.hint
+                                                        hint: root.activeTool === "block" && modelData.key === "replace" ? "右键只替换相交方块，不填空气；左键始终减去。" : modelData.hint
                                                         checked: !!builder.options[modelData.key]
                                                         onClicked: builder.setOption(modelData.key, !builder.options[modelData.key])
                                                     }
@@ -435,8 +446,15 @@ Item {
                                                 }
                                             }
                                         }
+                                        Label {
+                                            visible: root.activeTool === "block" && root.currentShape !== "block"
+                                            Layout.fillWidth: true
+                                            wrapMode: Text.WordWrap
+                                            color: Theme.secondary
+                                            text: "预览：蓝色添加 · 红色减去 · 黄色替换\n只标记实际变动的方块，确认后恢复原材质。"
+                                        }
                                         RowLayout {
-                                            visible: builder.options.shape === "stairs"
+                                            visible: root.currentShape === "stairs"
                                             Label {
                                                 text: "台阶深度 / 格"
                                                 color: Theme.secondary
@@ -949,7 +967,7 @@ Item {
                                 required property int index
                                 objectName: "builderTransform" + index
                                 glyph: modelData.glyph
-                                hint: modelData.hint
+                                hint: root.activeTool === "block" && modelData.key === "replace" ? "右键只替换相交方块，不填空气；左键始终减去。" : modelData.hint
                                 checkable: true
                                 checked: root.buildingViewport.gizmoMode === index
                                 onClicked: {
@@ -1147,7 +1165,7 @@ Item {
                             anchors.bottom: parent.bottom
                             anchors.left: parent.left
                             anchors.margins: 8
-                            text: (builder.tool === "block" ? "左键敲除 / 右键放置 · Alt+鼠标导航" : builder.tool === "box" ? "拖动添加立体选框 · Ctrl+D 清空" : "左键选择部件 · 右键转向 / Alt+左键环绕") + " · " + (root.viewState.blocks || 0) + " 方块"
+                            text: (builder.tool === "block" ? "左键减去 / 右键添加 · 右键长按转向" : builder.tool === "box" ? "拖动添加立体选框 · Ctrl+D 清空" : "左键选择部件 · 右键转向 / Alt+左键环绕") + " · " + (root.viewState.blocks || 0) + " 方块"
                             color: Theme.secondary
                             font.pixelSize: 11
                         }

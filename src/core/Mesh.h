@@ -1,7 +1,9 @@
 #pragma once
 #include "World.h"
 #include <QRect>
+#include <map>
 #include <memory>
+#include <tuple>
 namespace wb {
 struct SurfaceMaterials;
 struct Vertex {
@@ -107,5 +109,6 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &world, uint64_t 
                                                    const MeshScene *previous = nullptr,
                                                    const QString &onlyPlacement = {});
 MeshPtr buildTerrainAssetPreview(const TerrainInstance &terrain, int maxSamples = 129);
-MeshPtr buildAssetGhost(World world, const StructureAsset &asset);
+using PreviewTints = std::map<std::tuple<int, int, int>, QVector3D>;
+MeshPtr buildAssetGhost(World world, const StructureAsset &asset, const PreviewTints &tints = {});
 } // namespace wb
