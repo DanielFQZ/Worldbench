@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.7",
+      "tag_name": "v1.1.0-pre.8",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.7",
-      "body": "本版改进开放／封闭结构的建筑编辑操作。\n\n- 形状工具改为三次左键点击：起点、底面、最后确定高度，无须按住拖动。\n- 方块编辑加入十二种结构预设；三次左键减去、三次右键添加，替换开关只影响右键。新方块归入初始部件，不增加大纲条目。\n- 添加、减去、替换预览分别以蓝、红、黄标出实际受影响方块；确认或Esc放弃后恢复材质。\n- 右键短按编辑，长按或拖动进入视角导航，避免转动镜头时误放方块。\n- 结构控制柄三轴显示等长，并提供适用的双轴移动面板；形状工具点击空白可取消选择。\n\n完整39/39套件回归通过。独立pre.6→pre.7升级核验1381个程序文件，资产与工程保留检查通过；安装后384项建筑GUI/stdio检查、真实MCP及本地音效解码通过。稳定版仍为1.0.0；地形制作与精确范围扩展继续暂缓。\n",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.8",
+      "body": "方块编辑的蓝／红／黄预览改为35%不透明度，方便观察后方结构。\n\n保留透明预览后方应当可见的相邻表面，确认或取消后恢复正常材质。三次点击、左右键与大纲归属沿用pre.7。\n\n39/39回归套件通过；pre.7→pre.8隔离升级核验1381个程序文件，资产与工程保留检查通过，安装后384项建筑GUI/stdio、真实MCP及音效解码通过。稳定版仍为1.0.0。\n",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.7-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.7/Worldbench-1.1.0-pre.7-setup.exe",
-          "size": 48222664,
-          "digest": "sha256:6dbaacc97bb8e7004b3692e5ade0d487dbd042f06b916991bf08bdc37a70fc3d"
+          "name": "Worldbench-1.1.0-pre.8-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.8/Worldbench-1.1.0-pre.8-setup.exe",
+          "size": 48224456,
+          "digest": "sha256:1cba163ed161a08caa59240b3fcb22dae6ba347567fdc45b7ae5581abd45c7fc"
         },
         {
-          "name": "Worldbench-1.1.0-pre.7-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.7/Worldbench-1.1.0-pre.7-win-x64.zip",
-          "size": 62233001,
-          "digest": "sha256:01fc5a6ce981404b7c7c94e8a1d45b5372f1c3d3e8ce7eecdcc641ba71ffdbe6"
+          "name": "Worldbench-1.1.0-pre.8-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.8/Worldbench-1.1.0-pre.8-win-x64.zip",
+          "size": 62234132,
+          "digest": "sha256:257f4a38dceb62b5a1a1eec65522fdfc9eac7634eeb75671abdb6837abf80c3e"
         }
       ]
     }
