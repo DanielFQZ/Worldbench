@@ -454,8 +454,12 @@ MeshPtr buildAssetGhost(World w, const StructureAsset &asset, const PreviewTints
     auto mesh = std::make_shared<ChunkMesh>();
     for (const auto &b : asset.blocks) {
         auto opaque = mesh->opaque.size(), transparent = mesh->transparent.size(), water = mesh->water.size();
-        cellMesh(w, *mesh, b.x, b.y, b.z, sample(b.x, b.y, b.z), sample);
         auto tint = tints.find({b.x, b.y, b.z});
+        // Unchanged geometry remains visible through the translucent changed cells.
+        auto previewSample = [&](int x, int y, int z) {
+            return tint == tints.end() && tints.contains({x, y, z}) ? Air : sample(x, y, z);
+        };
+        cellMesh(w, *mesh, b.x, b.y, b.z, sample(b.x, b.y, b.z), previewSample);
         if (tint != tints.end()) {
             auto color = [&](auto &vertices, size_t begin) {
                 for (size_t i = begin; i < vertices.size(); ++i) {
@@ -463,13 +467,20 @@ MeshPtr buildAssetGhost(World w, const StructureAsset &asset, const PreviewTints
                     v.r = tint->second.x();
                     v.g = tint->second.y();
                     v.b = tint->second.z();
-                    v.a = 1;
+                    v.a = .35f;
                     v.u = v.v = -1;
                 }
             };
             color(mesh->opaque, opaque);
             color(mesh->transparent, transparent);
             color(mesh->water, water);
+            // Alpha values only blend in the transparent pass; never leave tinted
+            // solids in the depth-writing opaque pass or the water shader.
+            mesh->transparent.insert(mesh->transparent.end(), mesh->opaque.begin() + opaque,
+                                     mesh->opaque.end());
+            mesh->transparent.insert(mesh->transparent.end(), mesh->water.begin() + water, mesh->water.end());
+            mesh->opaque.resize(opaque);
+            mesh->water.resize(water);
         }
     }
     bounds(*mesh);

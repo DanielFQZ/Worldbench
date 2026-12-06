@@ -257,9 +257,9 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     auto blockBaseline = b->asset()->toJson();
     auto previewTint = [&](QVector3D color) {
         auto mesh = viewport->buildingMesh();
-        return mesh && std::any_of(mesh->opaque.begin(), mesh->opaque.end(), [&](const auto &v) {
-                   return std::abs(v.r - color.x()) < .001 && std::abs(v.g - color.y()) < .001 &&
-                          std::abs(v.b - color.z()) < .001 && v.u < 0;
+        return mesh && std::any_of(mesh->transparent.begin(), mesh->transparent.end(), [&](const auto &v) {
+                   return v.a > 0 && v.a < .5f && std::abs(v.r - color.x()) < .001 &&
+                          std::abs(v.g - color.y()) < .001 && std::abs(v.b - color.z()) < .001 && v.u < 0;
                });
     };
     auto waitTint = [&](QVector3D color) {

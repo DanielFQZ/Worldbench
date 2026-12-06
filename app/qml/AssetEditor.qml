@@ -451,7 +451,7 @@ Item {
                                             Layout.fillWidth: true
                                             wrapMode: Text.WordWrap
                                             color: Theme.secondary
-                                            text: "预览：蓝色添加 · 红色减去 · 黄色替换\n只标记实际变动的方块，确认后恢复原材质。"
+                                            text: "半透明预览：蓝色添加 · 红色减去 · 黄色替换\n只标记实际变动的方块，确认后恢复原材质。"
                                         }
                                         RowLayout {
                                             visible: root.currentShape === "stairs"
