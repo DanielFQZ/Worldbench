@@ -80,6 +80,9 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             check(len(tools) == 18, "all 18 MCP tools discoverable")
             environment_description = next(t["description"] for t in tools if t["name"] == "environment")
             check("DDS and KTX2 are not supported" in environment_description, "sky format description matches implementation")
+            creation_description = next(t["description"] for t in tools if t["name"] == "creation")
+            check("each part's own pivot" in creation_description and "asset pivot controls scene placement" in creation_description,
+                  "building pivot description distinguishes part transforms from asset placement")
             def ready(mesh=False):
                 end = time.monotonic() + 45
                 while True:

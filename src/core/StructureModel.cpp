@@ -112,6 +112,12 @@ QJsonObject StructureModifier::toJson() const {
             {"constantOffset", vec(constantOffset)}};
 }
 bool StructureModifier::fromJson(const QJsonObject &o, StructureModifier &out, QString &error) {
+    for (auto key : {"enabled", "relative", "constant"}) {
+        if (o.contains(key) && !o[key].isBool()) {
+            error = "阵列修改器开关必须为布尔值";
+            return false;
+        }
+    }
     StructureModifier m;
     m.id = o["id"].toString();
     m.type = o["type"].toString();
@@ -241,6 +247,12 @@ QJsonObject StructurePart::toJson(bool includeBlocks) const {
             {"entities", e}};
 }
 bool StructurePart::fromJson(const QJsonObject &o, StructurePart &out, QString &error) {
+    for (auto key : {"visible", "subtract", "shapeHollow", "shapeFrame", "customPivot"}) {
+        if (o.contains(key) && !o[key].isBool()) {
+            error = "建筑部件开关必须为布尔值";
+            return false;
+        }
+    }
     StructurePart p;
     p.id = o["id"].toString();
     p.name = o["name"].toString();

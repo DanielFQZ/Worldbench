@@ -51,6 +51,15 @@ def scenario(kind):
     args = ['-ArchivePath', str(archive), '-InstallDir', str(install), '-ProcessId', '0',
             '-RestartPath', str(install / 'Worldbench.exe'), '-NoRestart', '-NonInteractive']
     command = [SHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(updater)] + args
+    environment = os.environ.copy()
+    if kind == 'foreign_archive_module':
+        # Deterministically model an inherited incompatible PowerShell archive module.
+        module = root / 'modules' / 'Microsoft.PowerShell.Archive'
+        module.mkdir(parents=True)
+        (module / 'Microsoft.PowerShell.Archive.psm1').write_text(
+            "function Expand-Archive { throw 'Foreign archive module must not be loaded' }\n"
+            "Export-ModuleMember -Function Expand-Archive\n", encoding='utf-8-sig')
+        environment['PSModulePath'] = str(module.parent) + os.pathsep + environment.get('PSModulePath', '')
     handle = None
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
     kernel.CreateFileW.restype = ctypes.c_void_p
@@ -80,7 +89,7 @@ def scenario(kind):
         wrapper.write_text(original, encoding='utf-8-sig')
         command[5] = str(wrapper)
     try:
-        result = subprocess.run(command, capture_output=True, timeout=60)
+        result = subprocess.run(command, capture_output=True, timeout=60, env=environment)
         output = result.stdout.decode('utf-8', errors='replace')
         (root / 'output.txt').write_bytes(result.stdout + result.stderr)
         if handle:
@@ -88,7 +97,7 @@ def scenario(kind):
             handle = None
         if kind == 'acl':
             subprocess.run(['icacls', str(install / 'b.bin'), '/remove:d', f'*{sid}'], check=True, capture_output=True)
-        if kind == 'success':
+        if kind in ('success', 'foreign_archive_module'):
             check(result.returncode == 0, f'{kind}: {output}')
             check((install / 'Worldbench.exe').read_bytes() == b'new executable', 'updated executable')
             check((install / 'b.bin').read_bytes() == b'new asset', 'updated existing asset')
@@ -113,6 +122,6 @@ def scenario(kind):
             subprocess.run(['icacls', str(install / 'b.bin'), '/remove:d', f'*{sid}'], check=True, capture_output=True)
 
 
-for case in ('success', 'readonly', 'locked', 'acl', 'rollback', 'library_payload', 'library_record', 'named_library_record'):
+for case in ('success', 'foreign_archive_module', 'readonly', 'locked', 'acl', 'rollback', 'library_payload', 'library_record', 'named_library_record'):
     scenario(case)
 print(f'PASS {checks} updater installation checks')

@@ -4,7 +4,7 @@ Worldbench 是一个面向大型 Minecraft 世界的开源 3D 地形与资产编
 
 ## 当前版本
 
-当前正式版本为 **[1.0.0](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.0.0)**（见 [DEVELOPMENT.md](DEVELOPMENT.md) §12.12）。支持目录项目、项目与共享 `.wbasset` 资产库、地形实例分层编辑、可调海平面和柏林丘陵。Minecraft 资源与导出基线为 **1.20.1**。开放/封闭结构的方块建筑工具、路网/独立水体和PCG交互将继续完善；地形制作暂缓。
+当前正式版本为 **[1.0.0](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.0.0)**（见 [DEVELOPMENT.md](DEVELOPMENT.md) §12.12）。支持目录项目、项目与共享 `.wbasset` 资产库、地形实例分层编辑、可调海平面和柏林丘陵。Minecraft 资源与导出基线为 **1.20.1**。开放/封闭结构的方块建筑工具已在1.1预发布中提供，路网/独立水体和PCG交互将继续完善；地形制作暂缓。
 
 ## 已实现能力
 

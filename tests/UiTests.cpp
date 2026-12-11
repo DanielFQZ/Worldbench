@@ -52,7 +52,7 @@ class UpdateServiceTests {
   public:
     static void run(QQuickWindow *win, UpdateService &updater) {
         QFile script(":/WorldbenchUpdate.ps1");
-        check(script.open(QIODevice::ReadOnly) && script.readAll().contains("Expand-Archive"),
+        check(script.open(QIODevice::ReadOnly) && script.readAll().contains("ZipFile]::ExtractToDirectory"),
               "packaged updater resource loads");
         check(UpdateService::compareVersions("v0.26.2-pre.3-updatetest", "0.26.2-pre.2-updatetest") > 0,
               "pre2 upgrades to pre3");

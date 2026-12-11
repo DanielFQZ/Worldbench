@@ -23,7 +23,11 @@ try {
         Wait-Process -Id $ProcessId -Timeout 60 -ErrorAction Stop
     }
     New-Item -ItemType Directory -Force -Path $stage | Out-Null
-    Expand-Archive -LiteralPath $ArchivePath -DestinationPath $stage -Force
+    # Use the framework API supported by Windows PowerShell 5.1. An inherited
+    # PSModulePath can otherwise load PowerShell 7's incompatible archive module.
+    # The uniquely created staging directory is empty, so no overwrite is needed.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory($ArchivePath, $stage)
     $entries = @(Get-ChildItem -LiteralPath $stage -Force)
     $source = $stage
     if ($entries.Count -eq 1 -and $entries[0].PSIsContainer) { $source = $entries[0].FullName }

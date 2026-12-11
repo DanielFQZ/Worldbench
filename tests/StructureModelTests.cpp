@@ -22,6 +22,34 @@ int main(int argc, char **argv) {
                   !wb::structureSeals("minecraft:oak_stairs") && !wb::structureSeals("minecraft:air"),
               "cap overlay and analysis share containment rules");
         QString error;
+        {
+            wb::StructureModifier modifier;
+            modifier.id = "audit-array";
+            auto valid = modifier.toJson();
+            wb::StructureModifier parsed;
+            check(wb::StructureModifier::fromJson(valid, parsed, error), "valid modifier roundtrip");
+            const auto before = parsed.toJson();
+            for (auto key : {"enabled", "relative", "constant"}) {
+                auto invalid = valid;
+                invalid[key] = "false";
+                check(!wb::StructureModifier::fromJson(invalid, parsed, error) && parsed.toJson() == before,
+                      "mistyped modifier switches rejected atomically");
+            }
+            wb::StructurePart part;
+            part.id = "audit-part";
+            valid = part.toJson();
+            wb::StructurePart parsedPart;
+            check(wb::StructurePart::fromJson(valid, parsedPart, error), "valid empty part roundtrip");
+            const auto partBefore = parsedPart.toJson();
+            for (auto key : {"visible", "subtract", "shapeHollow", "shapeFrame", "customPivot"}) {
+                auto invalid = valid;
+                invalid[key] = "false";
+                check(!wb::StructurePart::fromJson(invalid, parsedPart, error) && parsedPart.toJson() == partBefore,
+                      "mistyped part switches rejected atomically");
+                valid.remove(key); // Missing older optional fields keep their historical defaults.
+            }
+            check(wb::StructurePart::fromJson(valid, parsedPart, error), "old parts without optional switches remain readable");
+        }
         wb::StructureAsset a;
         a.id = "building";
         a.name = "Building";
