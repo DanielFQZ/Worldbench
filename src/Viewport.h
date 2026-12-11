@@ -54,6 +54,11 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     std::vector<wb::Vertex> builderGroundVertices() const;
     QVariantMap builderControlGizmo() const;
     wb::MeshPtr buildingMesh() const { return m_buildingMesh; }
+    wb::MeshPtr builderSelectionMesh() const { return m_builderSelectionMesh; }
+    QMatrix4x4 builderSelectionMatrix() const { return m_builderSelectionMatrix; }
+    bool builderSelectionBusy() const {
+        return m_builderSelectionWatcher.isRunning() || m_builderSelectionPending;
+    }
     QMatrix4x4 buildingMatrix() const { return m_buildingMatrix; }
     bool buildingPreviewBusy() const { return m_buildingWatcher.isRunning() || m_buildingPending; }
     Q_INVOKABLE void clearBuilderSelection();
@@ -175,6 +180,13 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
         uint64_t request = 0, session = 0;
         QString error;
     };
+    QFutureWatcher<BuildingPreviewResult> m_builderSelectionWatcher;
+    wb::MeshPtr m_builderSelectionMesh;
+    QMatrix4x4 m_builderSelectionMatrix;
+    uint64_t m_builderSelectionRequest = 0, m_builderSelectionRevision = ~uint64_t(0);
+    bool m_builderSelectionPending = false;
+    void requestBuilderSelection();
+    void launchBuilderSelection();
     QFutureWatcher<BuildingPreviewResult> m_buildingWatcher;
     QTimer m_buildingTimer;
     wb::MeshPtr m_buildingMesh;

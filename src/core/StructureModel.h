@@ -10,7 +10,7 @@ bool evaluateModifiers(const StructurePart &source, StructurePart &result, QStri
 QMatrix4x4 partMatrix(const StructurePart &part);
 void initializeParts(StructureAsset &asset);
 // Atomic: no observable change to asset on invalid geometry or resource limits.
-bool composeParts(StructureAsset &asset, QString &error);
+bool composeParts(StructureAsset &asset, QString &error, const QStringList *selectedParts = nullptr);
 bool shapePart(const QString &shape, QVector3D size, const QString &state, bool hollow, int thickness,
                StructurePart &out, QString &error, int sides = 6);
 std::pair<QVector3D, QVector3D> partBounds(const StructurePart &part);

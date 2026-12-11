@@ -325,6 +325,46 @@ int main(int argc, char **argv) {
         mods[0] = badmod;
         malformed["modifiers"] = mods;
         check(!wb::StructurePart::fromJson(malformed, restored, error), "invalid modifier rejected on load");
+        wb::StructurePart outlineBase, outlineCover, outlineCut;
+        check(wb::shapePart("cuboid", {4, 2, 2}, "minecraft:stone", false, 1, outlineBase, error),
+              "outline base");
+        outlineBase.id = "outline-base";
+        check(wb::shapePart("cuboid", {2, 2, 2}, "minecraft:dirt", false, 1, outlineCover, error),
+              "outline cover");
+        outlineCover.id = "outline-cover";
+        outlineCover.position = {2, 0, 0};
+        outlineCut = outlineCover;
+        outlineCut.id = "outline-cut";
+        outlineCut.position = {0, 0, 0};
+        outlineCut.shapeSize = {1, 2, 2};
+        outlineCut.subtract = true;
+        check(wb::regenerateShape(outlineCut, error), "outline subtraction");
+        wb::StructureAsset outlineAsset;
+        outlineAsset.parts = {outlineBase, outlineCover, outlineCut};
+        auto outlineFull = outlineAsset;
+        check(wb::composeParts(outlineFull, error) && outlineFull.blocks.size() == 12,
+              "outline full composition");
+        QStringList outlineIds{"outline-base"};
+        check(wb::composeParts(outlineAsset, error, &outlineIds) && outlineAsset.blocks.size() == 4,
+              "selection ownership excludes later overwrite and subtraction");
+        outlineIds << "outline-cover";
+        check(wb::composeParts(outlineAsset, error, &outlineIds) && outlineAsset.blocks == outlineFull.blocks,
+              "multiselection is the final composed union");
+        outlineAsset.parts[1].visible = false;
+        outlineIds = {"outline-cover"};
+        check(wb::composeParts(outlineAsset, error, &outlineIds) && outlineAsset.blocks.empty(),
+              "hidden selection has no silhouette");
+        arraySource.id = "outline-array";
+        arraySource.position = {7, -3, 5};
+        arraySource.rotation = {0, 90, 0};
+        outlineAsset.parts = {arraySource};
+        outlineIds = {arraySource.id};
+        auto outlineArrayFull = outlineAsset;
+        check(wb::composeParts(outlineArrayFull, error) &&
+                  wb::composeParts(outlineAsset, error, &outlineIds) &&
+                  outlineAsset.blocks == outlineArrayFull.blocks &&
+                  outlineAsset.modelOrigin == outlineArrayFull.modelOrigin,
+              "selection retains array and pivot transform geometry");
         std::cout << "PASS " << checks << " structure model checks\n";
         return 0;
     } catch (const std::exception &e) {

@@ -1135,6 +1135,7 @@ void Viewport::tick() {
 
 Viewport::~Viewport() {
     m_buildingWatcher.waitForFinished();
+    m_builderSelectionWatcher.waitForFinished();
     m_ghostWatcher.waitForFinished();
     endRawInput();
     QCoreApplication::instance()->removeNativeEventFilter(this);

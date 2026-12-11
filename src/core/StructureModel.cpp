@@ -496,11 +496,12 @@ bool validModel(const StructureAsset &a, QString &error) {
     }
     return true;
 }
-bool composeParts(StructureAsset &a, QString &error) try {
+bool composeParts(StructureAsset &a, QString &error, const QStringList *selectedParts) try {
     if (!validModel(a, error))
         return false;
     using Key = std::tuple<int, int, int>;
     std::map<Key, StructureBlock> cells;
+    std::set<Key> selectedCells;
     SharedValues<StructureEntity> entities;
     size_t visits = 0;
     QVector3D low(1e9, 1e9, 1e9), high(-1e9, -1e9, -1e9);
@@ -510,6 +511,7 @@ bool composeParts(StructureAsset &a, QString &error) try {
             return false;
         if (!p.visible || (p.blocks.empty() && p.entities.empty()))
             continue;
+        const bool selected = selectedParts && selectedParts->contains(p.id);
         auto matrix = partMatrix(p);
         int sx = int(std::abs(p.scale.x())), sy = int(p.scale.y()), sz = int(std::abs(p.scale.z()));
         if (p.blocks.size() * size_t(sx) * sy * sz > ModelBlockLimit ||
@@ -560,10 +562,16 @@ bool composeParts(StructureAsset &a, QString &error) try {
                         int xx = int(std::floor(v.x() + .0001f)), yy = int(std::floor(v.y() + .0001f)),
                             zz = int(std::floor(v.z() + .0001f));
                         Key key{xx, yy, zz};
-                        if (p.subtract)
+                        if (p.subtract) {
                             cells.erase(key);
-                        else if (!voxelAir(b.state))
+                            selectedCells.erase(key);
+                        } else if (!voxelAir(b.state)) {
                             cells[key] = {xx, yy, zz, transformed, b.nbt};
+                            if (selected)
+                                selectedCells.insert(key);
+                            else if (selectedParts)
+                                selectedCells.erase(key);
+                        }
                     }
         }
         if (!p.entities.empty() &&
@@ -616,6 +624,8 @@ bool composeParts(StructureAsset &a, QString &error) try {
     SharedValues<StructureBlock> blocks;
     blocks.reserve(cells.size());
     for (auto &[key, b] : cells) {
+        if (selectedParts && !selectedCells.contains(key))
+            continue;
         b.x -= int(low.x());
         b.y -= int(low.y());
         b.z -= int(low.z());

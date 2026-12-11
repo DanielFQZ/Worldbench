@@ -132,6 +132,10 @@ void Viewport::setBuilder(StructureEditor *builder) {
     m_builderRightPending = false;
     m_builderRightTimer.stop();
     m_builder = builder;
+    ++m_builderSelectionRequest;
+    m_builderSelectionMesh.reset();
+    m_builderSelectionPending = false;
+    m_builderSelectionRevision = ~uint64_t(0);
     m_builderControlKey.clear();
     m_builderLastOffset = builder ? builder->worldOffset() : QVector3D();
     m_builderOffsetAssetId = builder ? builder->assetId() : QString();
@@ -570,11 +574,6 @@ QVariantList Viewport::builderOverlay() const {
 
     for (auto handle : builderHandles())
         result.append(handle);
-    for (auto &p : a->parts)
-        if (p.visible && m_builder->selected().contains(p.id)) {
-            auto bounds = m_builderBounds.value(p.id);
-            box(bounds.first, bounds.second, {}, "#7bd9ec", false, p.id);
-        }
     if (!m_builder->selectedCells().empty() && m_builder->selectionBoxes().empty()) {
         QVector3D lo(1e9, 1e9, 1e9), hi(-1e9, -1e9, -1e9);
         for (auto &b : m_builder->selectedCells()) {
@@ -997,6 +996,17 @@ void Viewport::initializeBuildingPreview() {
     m_builderRightTimer.setInterval(250);
     connect(&m_builderRightTimer, &QTimer::timeout, this, &Viewport::beginBuilderNavigation);
     m_buildingTimer.setSingleShot(true);
+    connect(&m_builderSelectionWatcher, &QFutureWatcher<BuildingPreviewResult>::finished, this, [this] {
+        auto result = m_builderSelectionWatcher.result();
+        if (result.request == m_builderSelectionRequest) {
+            m_builderSelectionMesh = result.mesh;
+            m_builderSelectionMatrix = result.matrix;
+        }
+        if (m_builderSelectionPending)
+            launchBuilderSelection();
+        emit cameraChanged();
+        update();
+    });
     m_buildingTimer.setInterval(35);
     connect(&m_buildingTimer, &QTimer::timeout, this, &Viewport::launchBuildingPreview);
     connect(&m_buildingWatcher, &QFutureWatcher<BuildingPreviewResult>::finished, this, [this] {
@@ -1012,6 +1022,7 @@ void Viewport::initializeBuildingPreview() {
     });
 }
 void Viewport::requestBuildingPreview() {
+    requestBuilderSelection();
     std::optional<wb::StructurePart> recipe;
     if (m_builder && m_builder->asset()) {
         if (m_builderHandleDrag && m_builderHandlePart)
@@ -1202,4 +1213,61 @@ QVariantMap Viewport::builderControlGizmo() const {
         break;
     }
     return result;
+}
+
+void Viewport::requestBuilderSelection() {
+    const auto revision = m_builder ? m_builder->revision() : ~uint64_t(0);
+    if (revision == m_builderSelectionRevision)
+        return;
+    m_builderSelectionRevision = revision;
+    ++m_builderSelectionRequest;
+    m_builderSelectionMesh.reset(); // Never display another selection while a worker finishes.
+    m_builderSelectionPending = m_builder && m_builder->asset() && !m_builder->selected().empty();
+    if (m_builderSelectionPending && !m_builderSelectionWatcher.isRunning())
+        launchBuilderSelection();
+}
+void Viewport::launchBuilderSelection() {
+    if (!m_builderSelectionPending || !m_builder || !m_builder->asset() || !m_editor)
+        return;
+    m_builderSelectionPending = false;
+    auto asset = *m_builder->asset();
+    auto selected = m_builder->selected();
+    auto world = m_editor->world();
+    auto offset = m_builder->worldOffset();
+    const int clip = m_builder->options()["clipHeight"].toInt();
+    const auto request = m_builderSelectionRequest;
+    m_builderSelectionWatcher.setFuture(QtConcurrent::run(
+        [asset = std::move(asset), selected, world = std::move(world), offset, clip, request]() mutable {
+            BuildingPreviewResult result;
+            result.request = request;
+            try {
+                if (!wb::composeParts(asset, result.error, &selected))
+                    return result;
+                wb::SharedValues<wb::StructureBlock> blocks;
+                for (const auto &block : asset.blocks)
+                    if (block.y + asset.modelOrigin.y() < clip)
+                        blocks.push_back(block);
+                asset.blocks = std::move(blocks);
+                if (!asset.blocks.empty()) {
+                    // Match the inspector's world-space vertex arithmetic exactly.
+                    // Multiplying a separate translated MVP causes coplanar depth noise.
+                    auto mesh =
+                        std::make_shared<wb::ChunkMesh>(*wb::buildAssetGhost(std::move(world), asset));
+                    auto translation = asset.modelOrigin + offset;
+                    for (auto *vertices : {&mesh->opaque, &mesh->transparent, &mesh->water})
+                        for (auto &vertex : *vertices) {
+                            vertex.x += translation.x();
+                            vertex.y += translation.y();
+                            vertex.z += translation.z();
+                        }
+                    mesh->lower += translation;
+                    mesh->upper += translation;
+                    mesh->center += translation;
+                    result.mesh = std::move(mesh);
+                }
+            } catch (const std::exception &e) {
+                result.error = QString::fromUtf8(e.what());
+            }
+            return result;
+        }));
 }

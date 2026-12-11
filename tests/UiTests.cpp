@@ -17,6 +17,7 @@
 #include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQuickItemGrabResult>
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QSettings>
@@ -48,37 +49,55 @@ static void check(bool b, const char *what) {
 #include "TerrainPerformance.h"
 // clang-format on
 class UpdateServiceTests {
-public:
+  public:
     static void run(QQuickWindow *win, UpdateService &updater) {
         QFile script(":/WorldbenchUpdate.ps1");
-        check(script.open(QIODevice::ReadOnly) && script.readAll().contains("Expand-Archive"), "packaged updater resource loads");
-        check(UpdateService::compareVersions("v0.26.2-pre.3-updatetest", "0.26.2-pre.2-updatetest") > 0, "pre2 upgrades to pre3");
-        check(UpdateService::compareVersions("1.0.0-pre.10", "1.0.0-pre.9") > 0, "numeric prerelease ordering");
+        check(script.open(QIODevice::ReadOnly) && script.readAll().contains("Expand-Archive"),
+              "packaged updater resource loads");
+        check(UpdateService::compareVersions("v0.26.2-pre.3-updatetest", "0.26.2-pre.2-updatetest") > 0,
+              "pre2 upgrades to pre3");
+        check(UpdateService::compareVersions("1.0.0-pre.10", "1.0.0-pre.9") > 0,
+              "numeric prerelease ordering");
         check(UpdateService::compareVersions("1.0.0", "1.0.0-pre.3") > 0, "stable follows prerelease");
         auto *dialog = win->findChild<QObject *>("updateDialog");
         updater.m_checkEndpoints = {QUrl("http://127.0.0.1:1/manifest"), QUrl("http://127.0.0.1:1/api")};
-        check(dialog && QMetaObject::invokeMethod(win, "checkUpdates"), "manual update action invokes dialog");
+        check(dialog && QMetaObject::invokeMethod(win, "checkUpdates"),
+              "manual update action invokes dialog");
         check(dialog->property("visible").toBool(), "checking dialog opens immediately");
         // Cancel the actual network request deterministically, as a failed request.
-        if (updater.m_reply) updater.m_reply->abort();
+        if (updater.m_reply)
+            updater.m_reply->abort();
         check(QTest::qWaitFor([&] { return !updater.checking(); }, 5000), "failed check completes");
-        check(dialog->property("visible").toBool() && updater.status().contains(QString::fromUtf8("无法检查")), "network failure remains visible");
+        check(dialog->property("visible").toBool() &&
+                  updater.status().contains(QString::fromUtf8("无法检查")),
+              "network failure remains visible");
         auto *releasePage = win->findChild<QObject *>("updateReleasePage");
         auto *retry = win->findChild<QObject *>("updateRetry");
-        check(releasePage && releasePage->property("enabled").toBool() && retry && retry->property("enabled").toBool(), "failed check retains release page and retry actions");
-        const auto payload = QByteArrayLiteral(R"([{"tag_name":"v0.26.2-pre.2-updatetest","assets":[]},{"tag_name":"v0.26.2-pre.3-updatetest","assets":[{"name":"Worldbench-0.26.2-pre.3-updatetest-win-x64.zip","size":123,"digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","browser_download_url":"https://github.com/DanielFQZ/Worldbench/releases/download/v0.26.2-pre.3-updatetest/Worldbench-0.26.2-pre.3-updatetest-win-x64.zip"}]}])");
+        check(releasePage && releasePage->property("enabled").toBool() && retry &&
+                  retry->property("enabled").toBool(),
+              "failed check retains release page and retry actions");
+        const auto payload = QByteArrayLiteral(
+            R"([{"tag_name":"v0.26.2-pre.2-updatetest","assets":[]},{"tag_name":"v0.26.2-pre.3-updatetest","assets":[{"name":"Worldbench-0.26.2-pre.3-updatetest-win-x64.zip","size":123,"digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","browser_download_url":"https://github.com/DanielFQZ/Worldbench/releases/download/v0.26.2-pre.3-updatetest/Worldbench-0.26.2-pre.3-updatetest-win-x64.zip"}]}])");
         updater.m_currentVersion = "0.26.2-pre.3-updatetest";
         updater.parseRelease(payload);
-        check(!updater.updateAvailable() && updater.status().contains(QString::fromUtf8("当前已是最新版本")) && updater.status().contains("pre.3"), "latest status shows full version");
+        check(!updater.updateAvailable() &&
+                  updater.status().contains(QString::fromUtf8("当前已是最新版本")) &&
+                  updater.status().contains("pre.3"),
+              "latest status shows full version");
         check(dialog->property("visible").toBool(), "latest version result stays visible");
         updater.m_currentVersion = "0.26.2-pre.2-updatetest";
         updater.parseRelease(payload);
-        check(updater.updateAvailable() && updater.latestVersion().contains("pre.3") && updater.m_archiveAsset.archive, "unsorted releases select newer pre3 ZIP");
-        check(!updater.parseRelease("invalid json") && updater.m_parseError.contains(QString::fromUtf8("格式无效")), "invalid response reports failure");
+        check(updater.updateAvailable() && updater.latestVersion().contains("pre.3") &&
+                  updater.m_archiveAsset.archive,
+              "unsorted releases select newer pre3 ZIP");
+        check(!updater.parseRelease("invalid json") &&
+                  updater.m_parseError.contains(QString::fromUtf8("格式无效")),
+              "invalid response reports failure");
         check(QMetaObject::invokeMethod(dialog, "close"), "update dialog closes");
         check(!win->property("allowClose").toBool(), "normal close retains save guard");
         emit updater.exitingForUpdate();
-        check(win->property("allowClose").toBool(), "successful updater launch releases application quit guard");
+        check(win->property("allowClose").toBool(),
+              "successful updater launch releases application quit guard");
         win->setProperty("allowClose", false);
     }
 };
@@ -96,18 +115,24 @@ int main(int argc, char **argv) {
     qmlRegisterUncreatableType<Editor>("Worldbench", 1, 0, "WorldEditor", "Application instance only");
     if (app.arguments().contains("--terrain-library-only")) {
         const auto blocked = settingsRoot.filePath("blocked-library");
-        QFile file(blocked); file.open(QIODevice::WriteOnly); file.write("protected"); file.close();
+        QFile file(blocked);
+        file.open(QIODevice::WriteOnly);
+        file.write("protected");
+        file.close();
         QSettings().setValue("library/path", blocked);
     }
     Editor editor;
-    QObject::connect(&editor, &Editor::failure, [](const QString &error) {std::cerr << "Editor failure: " << error.toStdString() << std::endl;});
+    QObject::connect(&editor, &Editor::failure, [](const QString &error) {
+        std::cerr << "Editor failure: " << error.toStdString() << std::endl;
+    });
     UpdateService updater;
     QQmlApplicationEngine engine;
     KDDockWidgets::QtQuick::Platform::instance()->setQmlEngine(&engine);
     engine.rootContext()->setContextProperty("editor", &editor);
     engine.rootContext()->setContextProperty("updater", &updater);
     QObject::connect(&engine, &QQmlEngine::warnings, [](const QList<QQmlError> &errors) {
-        for (const auto &error : errors) std::cerr << error.toString().toStdString() << std::endl;
+        for (const auto &error : errors)
+            std::cerr << error.toString().toStdString() << std::endl;
     });
     engine.load(QUrl("qrc:/main.qml"));
     try {
@@ -129,8 +154,8 @@ int main(int argc, char **argv) {
         win->requestActivate();
         check(QTest::qWaitForWindowExposed(win), "window exposed");
         if (app.arguments().contains("--terrain-performance")) {
-            const int at=app.arguments().indexOf("--terrain-performance");
-            terrainPerformance(editor,win,app.arguments().value(at+1),app.arguments().value(at+2));
+            const int at = app.arguments().indexOf("--terrain-performance");
+            terrainPerformance(editor, win, app.arguments().value(at + 1), app.arguments().value(at + 2));
             return 0;
         }
         if (app.arguments().contains("--terrain-editing-only")) {
@@ -151,18 +176,23 @@ int main(int argc, char **argv) {
         if (app.arguments().contains("--terrain-library-only")) {
             auto *setup = win->findChild<QObject *>("librarySetupDialog");
             auto *folder = win->findChild<QObject *>("librarySetupFolder");
-            check(setup && folder && QTest::qWaitFor([&] {return setup->property("visible").toBool();}),
+            check(setup && folder && QTest::qWaitFor([&] { return setup->property("visible").toBool(); }),
                   "unwritable startup library immediately opens location setup");
-            check(!editor.setLibraryPath(QUrl::fromLocalFile(editor.libraryPath())) && setup->property("visible").toBool(),
+            check(!editor.setLibraryPath(QUrl::fromLocalFile(editor.libraryPath())) &&
+                      setup->property("visible").toBool(),
                   "unwritable selection keeps setup available");
-            check(QTest::qWaitFor([&] {return !editor.meshBusy();}, 30000), "startup setup fixture settles");
+            check(QTest::qWaitFor([&] { return !editor.meshBusy(); }, 30000),
+                  "startup setup fixture settles");
             const auto capture = settingsRoot.filePath("library-setup.png");
             win->grabWindow().save(capture);
             if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE"))
                 QFile::copy(capture, qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE") + "/library-setup.png");
             check(QDir().mkpath(settingsRoot.filePath("chosen-library")), "directory picker fixture exists");
-            check(QMetaObject::invokeMethod(win, "useLibraryFolder", Q_ARG(QVariant, QUrl::fromLocalFile(settingsRoot.filePath("chosen-library")))) &&
-                      !editor.libraryNeedsSetup() && QTest::qWaitFor([&] {return !setup->property("visible").toBool();}),
+            check(QMetaObject::invokeMethod(
+                      win, "useLibraryFolder",
+                      Q_ARG(QVariant, QUrl::fromLocalFile(settingsRoot.filePath("chosen-library")))) &&
+                      !editor.libraryNeedsSetup() &&
+                      QTest::qWaitFor([&] { return !setup->property("visible").toBool(); }),
                   "directory picker acceptance handler saves location and closes startup setup");
             runTerrainLibraryChecks(editor, win);
             std::cout << "PASS " << checks << " terrain library checks\n";
@@ -178,7 +208,11 @@ int main(int argc, char **argv) {
             std::cout << "PASS " << checks << " instance gesture checks\n";
             return 0;
         }
-        if(app.arguments().contains("--builder-only")){runStructureEditorChecks(editor,engine,win);std::cout<<"PASS "<<checks<<" builder GUI/stdio checks\n";return 0;}
+        if (app.arguments().contains("--builder-only")) {
+            runStructureEditorChecks(editor, engine, win);
+            std::cout << "PASS " << checks << " builder GUI/stdio checks\n";
+            return 0;
+        }
         if (app.arguments().contains("--stability-only")) {
             runStabilityChecks(editor, engine, win);
             std::cout << "PASS " << checks << " stability GUI/stdio checks\n";
@@ -220,7 +254,8 @@ int main(int argc, char **argv) {
             const auto project = QUrl::fromLocalFile(files.filePath("中文 project.wbench"));
             check(editor.save(project), "save drop fixture");
             auto drop = [&](const QList<QUrl> &urls, QPoint point) {
-                QMimeData mime; mime.setUrls(urls);
+                QMimeData mime;
+                mime.setUrls(urls);
                 QDragEnterEvent enter(point, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
                 QCoreApplication::sendEvent(win, &enter);
                 check(enter.isAccepted(), "native drag accepted");
@@ -228,23 +263,30 @@ int main(int argc, char **argv) {
                 QCoreApplication::sendEvent(win, &event);
                 check(event.isAccepted(), "native drop accepted");
             };
-            drop({project}, v->mapToScene({v->width()*.5,v->height()*.5}).toPoint());
+            drop({project}, v->mapToScene({v->width() * .5, v->height() * .5}).toPoint());
             check(editor.projectPath() == project.toLocalFile(), "project drop opens native project");
-            check(QTest::qWaitFor([&]{return !editor.meshBusy();},15000), "project settles");
-            auto *shelf=win->findChild<QQuickItem *>("assetShelf");
-            check(shelf, "asset library exists"); shelf->setProperty("expanded",true); QTest::qWait(250);
-            const auto folder=files.filePath("地貌 folder"); check(QDir().mkpath(folder), "create dropped directory");
-            QImage gray(8,8,QImage::Format_Grayscale8); gray.fill(Qt::black);
-            check(gray.save(folder+"/A.png") && gray.save(files.filePath("B.png")), "create file and folder assets");
-            drop({QUrl::fromLocalFile(folder),QUrl::fromLocalFile(files.filePath("B.png"))},
-                 shelf->mapToScene({shelf->width()*.5,shelf->height()*.5}).toPoint());
-            check(editor.world().heights.instances.size()==2, "mixed file and folder drop imports both assets");
+            check(QTest::qWaitFor([&] { return !editor.meshBusy(); }, 15000), "project settles");
+            auto *shelf = win->findChild<QQuickItem *>("assetShelf");
+            check(shelf, "asset library exists");
+            shelf->setProperty("expanded", true);
+            QTest::qWait(250);
+            const auto folder = files.filePath("地貌 folder");
+            check(QDir().mkpath(folder), "create dropped directory");
+            QImage gray(8, 8, QImage::Format_Grayscale8);
+            gray.fill(Qt::black);
+            check(gray.save(folder + "/A.png") && gray.save(files.filePath("B.png")),
+                  "create file and folder assets");
+            drop({QUrl::fromLocalFile(folder), QUrl::fromLocalFile(files.filePath("B.png"))},
+                 shelf->mapToScene({shelf->width() * .5, shelf->height() * .5}).toPoint());
+            check(editor.world().heights.instances.size() == 2,
+                  "mixed file and folder drop imports both assets");
             std::cout << checks << " drop checks passed\n";
             return 0;
         }
         if (app.arguments().contains("--preferences-only")) {
             editor.setShortcut("focus", "Ctrl+Space");
-            check(editor.shortcut("assetLibrary") == "Shift+Space", "upgrade preserves custom Ctrl Space owner");
+            check(editor.shortcut("assetLibrary") == "Shift+Space",
+                  "upgrade preserves custom Ctrl Space owner");
             editor.setShortcut("assetLibrary", "Alt+B");
             check(editor.shortcut("assetLibrary") == "Alt+B", "upgrade preserves custom asset shortcut");
             editor.setShortcut("assetLibrary", "");
@@ -267,72 +309,108 @@ int main(int argc, char **argv) {
                       std::abs(editor.terrainMemoryGiB() * 2 - editor.physicalMemoryGiB()) < .00001,
                   "default budget uses half the detected physical memory");
             settings->setProperty("page", "performance");
-            QMetaObject::invokeMethod(dialog, "open"); QTest::qWait(100);
+            QMetaObject::invokeMethod(dialog, "open");
+            QTest::qWait(100);
             auto *budgetInput = win->findChild<QObject *>("terrainMemoryPercent");
-            check(budgetInput && budgetInput->setProperty("value", 35) && QMetaObject::invokeMethod(budgetInput, "valueModified") &&
-                      editor.terrainMemoryPercent() == 35, "performance control changes work budget");
-            { Editor other; check(other.terrainMemoryPercent() == 35 && other.terrainMemoryBytes() == editor.terrainMemoryBytes(), "budget preference persists across editor restart"); }
-            editor.setTerrainMemoryPercent(5); editor.setTerrainMemoryPercent(50);
-            check(QTest::qWaitFor([&] {return !editor.meshBusy();}, 30000), "changing budget during build settles with current allowance");
+            check(budgetInput && budgetInput->setProperty("value", 35) &&
+                      QMetaObject::invokeMethod(budgetInput, "valueModified") &&
+                      editor.terrainMemoryPercent() == 35,
+                  "performance control changes work budget");
+            {
+                Editor other;
+                check(other.terrainMemoryPercent() == 35 &&
+                          other.terrainMemoryBytes() == editor.terrainMemoryBytes(),
+                      "budget preference persists across editor restart");
+            }
+            editor.setTerrainMemoryPercent(5);
+            editor.setTerrainMemoryPercent(50);
+            check(QTest::qWaitFor([&] { return !editor.meshBusy(); }, 30000),
+                  "changing budget during build settles with current allowance");
             auto *resetBudget = win->findChild<QObject *>("resetTerrainMemory");
             editor.setTerrainMemoryPercent(35);
-            check(resetBudget && QMetaObject::invokeMethod(resetBudget, "clicked") && editor.terrainMemoryPercent() == 50,
+            check(resetBudget && QMetaObject::invokeMethod(resetBudget, "clicked") &&
+                      editor.terrainMemoryPercent() == 50,
                   "budget reset restores half-memory default");
             settings->setProperty("page", "shortcuts");
             QMetaObject::invokeMethod(dialog, "open");
             QTest::qWait(120);
             auto capture = [&](const QString &action, const QString &label) {
-                check(QMetaObject::invokeMethod(settings, "recordShortcut", Q_ARG(QVariant, action), Q_ARG(QVariant, label)), "open key recorder");
+                check(QMetaObject::invokeMethod(settings, "recordShortcut", Q_ARG(QVariant, action),
+                                                Q_ARG(QVariant, label)),
+                      "open key recorder");
                 QTest::qWait(150);
                 check(editor.shortcutRecording(), "recording intercepts keys before shortcuts");
             };
             auto click = [&](const QString &name) {
-                auto *button=visualItem(win->contentItem(),name);
+                auto *button = visualItem(win->contentItem(), name);
                 check(button, "shortcut dialog button exists");
-                QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,button->mapToScene({button->width()/2,button->height()/2}).toPoint());
+                QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier,
+                                  button->mapToScene({button->width() / 2, button->height() / 2}).toPoint());
                 QTest::qWait(150);
             };
             capture("assetLibrary", "资产库");
             QTest::keyClick(win, Qt::Key_S, Qt::ControlModifier);
             check(editor.projectPath().isEmpty(), "recording Ctrl S does not save");
             click("shortcutSave");
-            check(editor.shortcut("assetLibrary")=="Ctrl+Space" && editor.shortcut("save")=="Ctrl+S", "conflict changes nothing before confirm");
+            check(editor.shortcut("assetLibrary") == "Ctrl+Space" && editor.shortcut("save") == "Ctrl+S",
+                  "conflict changes nothing before confirm");
             click("shortcutCancel");
-            check(!editor.shortcutRecording() && editor.shortcut("save")=="Ctrl+S", "cancel conflict preserves original binding");
+            check(!editor.shortcutRecording() && editor.shortcut("save") == "Ctrl+S",
+                  "cancel conflict preserves original binding");
             capture("assetLibrary", "资产库");
             QTest::keyClick(win, Qt::Key_S, Qt::ControlModifier);
-            click("shortcutSave");click("shortcutSave");
-            check(editor.shortcut("assetLibrary")=="Ctrl+S" && editor.shortcut("save").isEmpty(), "confirm conflict unbinds old owner");
-            { Editor other; check(other.shortcut("save").isEmpty(), "empty binding persists across editor lifetime"); }
+            click("shortcutSave");
+            click("shortcutSave");
+            check(editor.shortcut("assetLibrary") == "Ctrl+S" && editor.shortcut("save").isEmpty(),
+                  "confirm conflict unbinds old owner");
+            {
+                Editor other;
+                check(other.shortcut("save").isEmpty(), "empty binding persists across editor lifetime");
+            }
             capture("assetLibrary", "资产库");
             QTest::keyClick(win, Qt::Key_Escape);
             QTest::qWait(50);
             check(editor.shortcutRecording(), "Escape is recordable, not implicit cancellation");
-            click("shortcutClear");click("shortcutSave");
+            click("shortcutClear");
+            click("shortcutSave");
             check(editor.shortcut("assetLibrary").isEmpty(), "clear leaves shortcut unbound");
-            QMetaObject::invokeMethod(dialog, "close");QTest::qWait(150);
+            QMetaObject::invokeMethod(dialog, "close");
+            QTest::qWait(150);
             v->forceActiveFocus();
             QTest::keyClick(win, Qt::Key_S, Qt::ControlModifier);
-            check(!shelf->property("expanded").toBool() && editor.projectPath().isEmpty(), "cleared shortcut executes neither former action");
+            check(!shelf->property("expanded").toBool() && editor.projectPath().isEmpty(),
+                  "cleared shortcut executes neither former action");
             editor.resetShortcuts();
-            QTest::keyClick(win, Qt::Key_Space, Qt::ControlModifier);QTest::qWait(80);
+            QTest::keyClick(win, Qt::Key_Space, Qt::ControlModifier);
+            QTest::qWait(80);
             check(shelf->property("expanded").toBool(), "reset restores shelf shortcut");
             check(!v->blockGrid(), "block grid defaults off");
             v->setBlockGrid(true);
-            { Viewport other; check(other.blockGrid(), "grid preference persists"); }
+            {
+                Viewport other;
+                check(other.blockGrid(), "grid preference persists");
+            }
             v->setBlockGrid(false);
             QTemporaryDir cameraDir;
-            v->applyCamera({{"position",QJsonArray{12.25,78.5,-25.75}},{"yaw",37.5},{"pitch",-22.25}});
-            const auto saved=v->cameraState();
-            const auto url=QUrl::fromLocalFile(cameraDir.filePath("camera.wbench"));
+            v->applyCamera({{"position", QJsonArray{12.25, 78.5, -25.75}}, {"yaw", 37.5}, {"pitch", -22.25}});
+            const auto saved = v->cameraState();
+            const auto url = QUrl::fromLocalFile(cameraDir.filePath("camera.wbench"));
             check(editor.save(url), "save camera with project");
-            v->resetCamera();check(v->cameraState()!=saved, "reset changes camera");
-            check(editor.open(url) && v->cameraState()==saved, "open restores exact camera position and orientation");
-            check(QTest::qWaitFor([&]{return !editor.meshBusy()&&!editor.assetBusy();},15000) && v->cameraState()==saved, "background rebuild preserves restored camera");
-            wb::World old=wb::World::create();QString cameraError;
-            check(wb::saveProject(cameraDir.filePath("old.wbench"),old,cameraError), "legacy camera-less fixture");
-            check(editor.open(QUrl::fromLocalFile(cameraDir.filePath("old.wbench"))) && v->cameraState()!=saved, "camera-less project uses default framing");
-            std::cout<<checks<<" preference checks passed\n";
+            v->resetCamera();
+            check(v->cameraState() != saved, "reset changes camera");
+            check(editor.open(url) && v->cameraState() == saved,
+                  "open restores exact camera position and orientation");
+            check(QTest::qWaitFor([&] { return !editor.meshBusy() && !editor.assetBusy(); }, 15000) &&
+                      v->cameraState() == saved,
+                  "background rebuild preserves restored camera");
+            wb::World old = wb::World::create();
+            QString cameraError;
+            check(wb::saveProject(cameraDir.filePath("old.wbench"), old, cameraError),
+                  "legacy camera-less fixture");
+            check(editor.open(QUrl::fromLocalFile(cameraDir.filePath("old.wbench"))) &&
+                      v->cameraState() != saved,
+                  "camera-less project uses default framing");
+            std::cout << checks << " preference checks passed\n";
             return 0;
         }
         check(win->findChild<QQuickItem *>("sceneOutliner"), "actual outliner QML loaded");
@@ -1827,10 +1905,12 @@ int main(int argc, char **argv) {
             QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, projectFar(6000, 4000));
             check(editor.revision() > rev && !editor.commandBusy(),
                   "remote material clicks write one completed stroke");
-            check(QTest::qWaitFor([&] { return !editor.meshBusy(); }, 20000) && editor.scene()->exactArea == exact,
+            check(QTest::qWaitFor([&] { return !editor.meshBusy(); }, 20000) &&
+                      editor.scene()->exactArea == exact,
                   "remote material results preserve precision residency");
             editor.undo();
-            check(editor.world().heights.foundation == payload, "remote material single undo restores payload");
+            check(editor.world().heights.foundation == payload,
+                  "remote material single undo restores payload");
         }
         editor.setTool(6);
         editor.setSelection(5000, 3000, 6023, 4023);

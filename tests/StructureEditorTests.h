@@ -1284,6 +1284,91 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     b->discard(downwardAsset);
     check(b->open(downwardAsset) && b->asset()->toJson() == downwardSaved,
           "downward building survives save and reopen");
+    const auto outlineAsset = b->create("Outline occlusion", "open");
+    check(QMetaObject::invokeMethod(window, "openAsset", Q_ARG(QVariant, outlineAsset)),
+          "open outline fixture");
+    QTest::qWait(80);
+    write("shape", {{"shape", "stairs"}, {"size", QJsonArray{8, 8, 8}}, {"position", QJsonArray{0, 0, 0}}});
+    const auto outlinePart = b->asset()->parts.back().id;
+    auto outlineViewport = qobject_cast<Viewport *>(findTool(window->contentItem(), "assetPreviewViewport"));
+    check(outlineViewport, "outline viewport");
+    b->setTool("select");
+    auto outlineCamera = [&] {
+        auto pos = b->worldOffset() + QVector3D(17, 14, 26);
+        outlineViewport->applyCamera(
+            {{"position", QJsonArray{pos.x(), pos.y(), pos.z()}}, {"yaw", -28}, {"pitch", -22}});
+    };
+    auto outlineWait = [&] {
+        check(QTest::qWaitFor(
+                  [&] {
+                      return !outlineViewport->builderSelectionBusy() &&
+                             !editor.assetInspector()->meshBusy() &&
+                             outlineViewport->renderMetrics()->renderedMeshRevision.load() ==
+                                 editor.assetInspector()->scene()->revision;
+                  },
+                  15000),
+              "outline and composed mesh settled");
+        QTest::qWait(100);
+    };
+    auto outlinePixels = [&](const QString &name) {
+        outlineViewport->update();
+        QTest::qWait(60);
+        auto image = window->grabWindow();
+        check(image.save(QCoreApplication::applicationDirPath() + "/builder-evidence/" + name + ".png"),
+              "outline evidence");
+        auto capture = outlineViewport->grabToImage();
+        check(bool(capture) && QTest::qWaitFor([&] { return !capture->image().isNull(); }, 5000),
+              "capture viewport without sibling control overlays");
+        image = capture->image();
+        const QRect area = image.rect();
+        int count = 0;
+        for (int y = area.top(); y <= area.bottom() && y < image.height(); ++y)
+            for (int x = area.left(); x <= area.right() && x < image.width(); ++x) {
+                auto c = image.pixelColor(x, y);
+                count += c.red() >= 60 && c.red() <= 160 && c.green() > 140 && c.blue() > 155 &&
+                         c.green() - c.red() > 40 && c.blue() - c.green() < 45;
+            }
+        std::cout << name.toStdString() << " cyan_pixels=" << count << "\n";
+        return count;
+    };
+    outlineCamera();
+    outlineWait();
+    for (const auto &item : outlineViewport->builderOverlay())
+        check(item.toMap()["id"].toString() != outlinePart || item.toMap()["handle"].toBool() ||
+                  item.toMap()["points"].toList().size() != 8,
+              "selected component has no screen-space bounds box");
+    check(bool(outlineViewport->builderSelectionMesh()), "selected stairs have actual mesh silhouette");
+    auto stairsPixels = outlinePixels("outline-stairs");
+    check(stairsPixels > 60 && stairsPixels < 2500,
+          "visible stairs have a thin rendered silhouette without coplanar noise");
+    auto outlineCached = outlineViewport->builderSelectionMesh();
+    outlineViewport->builderView("front");
+    QTest::qWait(80);
+    check(outlineViewport->builderSelectionMesh() == outlineCached,
+          "camera movement reuses selection geometry");
+    write("shape",
+          {{"shape", "cuboid"}, {"size", QJsonArray{32, 32, 2}}, {"position", QJsonArray{-12, -8, 14}}});
+    const auto outlineWall = b->asset()->parts.back().id;
+    b->select(outlinePart);
+    auto frontPos = b->worldOffset() + QVector3D(4, 4, 48);
+    outlineViewport->applyCamera(
+        {{"position", QJsonArray{frontPos.x(), frontPos.y(), frontPos.z()}}, {"yaw", 0}, {"pitch", 0}});
+    outlineWait();
+    check(outlinePixels("outline-occluded") == 0, "opaque foreground completely hides selected outline");
+    b->select(outlineWall);
+    write("transform", {{"position", QJsonArray{4, -8, 14}}});
+    b->select(outlinePart);
+    outlineWait();
+    check(outlinePixels("outline-partly-visible") > 20, "partly occluded selection keeps visible contour");
+    b->select({});
+    outlineWait();
+    check(!outlineViewport->builderSelectionMesh() && outlinePixels("outline-cleared") == 0,
+          "clearing selection removes silhouette");
+    b->select(outlinePart);
+    b->select(outlineWall);
+    b->select({});
+    outlineWait();
+    check(!outlineViewport->builderSelectionMesh(), "stale worker cannot restore previous selection");
     b->discardAll();
     bridge.kill();
     check(scriptErrors.empty(), "building interactions produce no QML reference/type errors");

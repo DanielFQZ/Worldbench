@@ -76,9 +76,12 @@ class Renderer final : public QQuickRhiItemRenderer {
     bool m_boundsDirty = true;
     std::array<Target, 2> m_shadows;
     Target m_reflection, m_selectionMask;
-    std::unique_ptr<QRhiBuffer> m_maskUniform;
-    std::unique_ptr<QRhiShaderResourceBindings> m_maskBindings, m_outlineBindings;
-    std::unique_ptr<QRhiGraphicsPipeline> m_maskPipe, m_outlinePipe;
+    std::unique_ptr<QRhiBuffer> m_maskUniform, m_occlusionUniform;
+    std::unique_ptr<QRhiShaderResourceBindings> m_maskBindings, m_outlineBindings, m_occlusionBindings;
+    std::unique_ptr<QRhiGraphicsPipeline> m_maskPipe, m_outlinePipe, m_occlusionPipe;
+    wb::MeshPtr m_builderSelection;
+    QMatrix4x4 m_builderSelectionMatrix;
+    bool m_builderActive = false;
     QString m_selectedId;
     wb::MeshPtr m_proxy, m_seaPreview;
     float m_desiredSea = 0;
@@ -194,8 +197,10 @@ class Renderer final : public QQuickRhiItemRenderer {
         m_reflectOpaque.reset();
         m_reflectSky.reset();
         m_maskPipe.reset();
+        m_occlusionPipe.reset();
         m_outlinePipe.reset();
         m_maskBindings = bindings(m_maskUniform.get(), m_atlas.get(), m_atlasSampler.get(), false);
+        m_occlusionBindings = bindings(m_occlusionUniform.get(), m_atlas.get(), m_atlasSampler.get(), false);
         m_mainBindings = bindings(m_uniform.get(), m_atlas.get(), m_atlasSampler.get());
         m_reflectionBindings = bindings(m_reflectionUniform.get(), m_atlas.get(), m_atlasSampler.get());
         for (int i = 0; i < 2; ++i)
@@ -282,6 +287,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                 return b;
             };
             m_maskUniform = uniform(64);
+            m_occlusionUniform = uniform(64);
             m_uniform = uniform(UniformFloats * 4);
             m_reflectionUniform = uniform(UniformFloats * 4);
             for (int i = 0; i < 2; ++i) {
@@ -384,6 +390,11 @@ class Renderer final : public QQuickRhiItemRenderer {
     bool m_inspection = false;
     void synchronize(QQuickRhiItem *item) override {
         auto *v = static_cast<Viewport *>(item);
+        if (m_builderActive != bool(v->builder()))
+            m_outlinePipe.reset();
+        m_builderActive = bool(v->builder());
+        m_builderSelection = v->builderSelectionMesh();
+        m_builderSelectionMatrix = v->builderSelectionMatrix();
         m_buildingMesh = v->buildingMesh();
         m_buildingMatrix = v->buildingMatrix();
         m_matrix = v->viewProjection();
@@ -893,6 +904,10 @@ class Renderer final : public QQuickRhiItemRenderer {
             m_objectTransforms[m_buildingMesh] = m_buildingMatrix;
             selected.reset();
         }
+        if (m_builderActive) {
+            selected = m_buildingMesh ? wb::MeshPtr{} : m_builderSelection;
+            selectedTransform = m_builderSelectionMatrix;
+        }
         if (m_ghost)
             m_objectTransforms[m_ghost] = m_ghostMatrix;
         const bool movedObjects = m_objectTransforms != m_lastObjectTransforms;
@@ -1016,17 +1031,28 @@ class Renderer final : public QQuickRhiItemRenderer {
                 m_outlinePipe.reset();
                 m_outlineBindings.reset();
                 m_maskPipe.reset();
+                m_occlusionPipe.reset();
                 m_selectionMask.create(rhi(), renderTarget()->pixelSize(), QRhiTexture::RGBA8);
                 m_outlineBindings =
                     bindings(m_uniform.get(), m_selectionMask.color.get(), m_nearest.get(), false);
+            }
+            if (!m_maskPipe)
                 m_maskPipe = pipeline(":/shaders/shadow.vert.qsb", ":/shaders/selection.frag.qsb",
                                       m_maskBindings.get(), m_selectionMask.target.get());
-            }
+            if (m_builderActive && !m_occlusionPipe)
+                m_occlusionPipe = pipeline(":/shaders/shadow.vert.qsb", ":/shaders/occlusion.frag.qsb",
+                                           m_occlusionBindings.get(), m_selectionMask.target.get());
             if (!m_outlinePipe)
-                m_outlinePipe = pipeline(":/shaders/outline.vert.qsb", ":/shaders/outline.frag.qsb",
+                m_outlinePipe = pipeline(":/shaders/outline.vert.qsb",
+                                         m_builderActive ? ":/shaders/building-outline.frag.qsb"
+                                                         : ":/shaders/outline.frag.qsb",
                                          m_outlineBindings.get(), renderTarget(), false, true);
             const auto mvp = rhi()->clipSpaceCorrMatrix() * m_matrix * selectedTransform;
             updates->updateDynamicBuffer(m_maskUniform.get(), 0, 64, mvp.constData());
+            if (m_builderActive) {
+                const auto occlusionMvp = rhi()->clipSpaceCorrMatrix() * m_matrix;
+                updates->updateDynamicBuffer(m_occlusionUniform.get(), 0, 64, occlusionMvp.constData());
+            }
         }
         retained.insert(m_stageMeshes.begin(), m_stageMeshes.end());
         retained.insert(m_uploadedThisFrame.begin(), m_uploadedThisFrame.end());
@@ -1162,6 +1188,15 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (selected) {
             cb->beginPass(m_selectionMask.target.get(), Qt::black, {1, 0});
             viewport(cb, m_selectionMask.target.get());
+            if (m_builderActive) {
+                cb->setGraphicsPipeline(m_occlusionPipe.get());
+                cb->setShaderResources(m_occlusionBindings.get());
+                for (const auto &mesh : visible) {
+                    const auto &occluder = m_chunks.at(mesh);
+                    draw(cb, occluder.opaque.get(), occluder.opaqueCount, occluder.indices.get(),
+                         occluder.indexCount);
+                }
+            }
             cb->setGraphicsPipeline(m_maskPipe.get());
             cb->setShaderResources(m_maskBindings.get());
             const auto &c = m_chunks.at(selected);
