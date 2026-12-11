@@ -1,0 +1,44 @@
+{
+  "date": "2026-12-11",
+  "baseline_commit": "b48d58f",
+  "release": "1.1.0-pre.11",
+  "source_commit": "fcb6f369260885a9607b46a3f81edfa89db2222f",
+  "static_analysis": {
+    "translation_units": 53,
+    "incomplete": 0,
+    "method": "clang-analyzer plus selected lifetime checks; findings manually reviewed"
+  },
+  "regression": {
+    "passed": 39,
+    "total": 39,
+    "seconds": 441.23,
+    "first_candidate_passed": 37,
+    "first_candidate_total": 39
+  },
+  "targeted": {
+    "structure_model_checks": 371,
+    "update_install_checks": 45,
+    "installed_mcp_checks": 537,
+    "mcp_tools": 18
+  },
+  "isolated_update": {
+    "from": "1.1.0-pre.10",
+    "verified_files": 1381,
+    "preserved_sentinels": 3,
+    "old_client_script": true
+  },
+  "findings": {
+    "AU-01": "fixed: updater framework extraction avoids incompatible inherited archive module",
+    "AU-02": "fixed: malformed building/array switches rejected atomically",
+    "AU-03": "fixed: MCP independent part pivot description",
+    "AU-04": "fixed: current documentation and implemented building scope"
+  },
+  "limits": [
+    "no device-loss/low-memory certification",
+    "no autosave or crash recovery",
+    "no complete 16K hardware matrix",
+    "no full Minecraft client gameplay verification"
+  ],
+  "public_download_verified": false,
+  "user_acceptance": "pending"
+}

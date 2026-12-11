@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.10",
+      "tag_name": "v1.1.0-pre.11",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.10",
-      "body": "部件选中效果改为沿实际方块外形的细描边。\n\n- 楼梯、圆锥、圆柱等均显示真实轮廓，移除矩形包围框。\n- 描边遵循不透明方块遮挡，完全被挡住时不显示；不显示内部网格线。\n- 支持多选、减去、覆盖、变换、阵列和裁切；相机移动复用轮廓网格。\n- 立体选框、开口定位与操作控制柄保留原有用途。\n\n完整39/39套件通过（434.30秒），包含451项建筑GUI/stdio、360项结构模型及真实MCP验证。独立pre.9安装副本升级通过，1381个程序文件摘要匹配；安装后GUI、MCP、遮挡像素检查和音效验证通过。稳定版保持1.0.0。\n\n",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.11",
+      "body": "全仓库审计与维护修复。\n\n- 修复特定PowerShell环境下ZIP更新解压失败。\n- 拒绝建筑/阵列开关的错误输入类型，保留旧资产兼容和失败时数据不变。\n- 校准MCP枢轴说明和开发文档，完整审计报告见DEVELOPMENT.md §12.23。\n- 保持现有界面与建筑操作；下一阶段交互设计尚未开始。\n\n完整39套回归通过，隔离pre.10升级和安装后真实stdio MCP验证通过。\n已知限制：自动保存、显卡故障恢复和16K全负载认证仍未交付。老客户端若已遇到解压失败，请用此安装器覆盖原安装目录。",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.10-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.10/Worldbench-1.1.0-pre.10-setup.exe",
-          "size": 48223672,
-          "digest": "sha256:1bdbcb6092a1c196701a248ebeedb8bd50d771676ba93146981d4d4ddd4d104a"
+          "name": "Worldbench-1.1.0-pre.11-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.11/Worldbench-1.1.0-pre.11-setup.exe",
+          "size": 48229456,
+          "digest": "sha256:5b12896568748f32225814555edd3b7fe3dfb2486b7a673f0f15d4fc6e2b204a"
         },
         {
-          "name": "Worldbench-1.1.0-pre.10-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.10/Worldbench-1.1.0-pre.10-win-x64.zip",
-          "size": 61082756,
-          "digest": "sha256:2c9fe58db0f31f83b71a710a658c4a126e33f6b977964d485de8e074c2e70f07"
+          "name": "Worldbench-1.1.0-pre.11-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.11/Worldbench-1.1.0-pre.11-win-x64.zip",
+          "size": 61083584,
+          "digest": "sha256:8e97eb2d5acf3fd60de4eec4a60512446b870d459ac35c1e2d82e00647253f1d"
         }
       ]
     }
