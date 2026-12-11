@@ -271,6 +271,33 @@ int main(int argc, char **argv) {
         equalStairs.shapeStepDepth = 3;
         check(wb::regenerateShape(equalStairs, error), "stairs snap dimensions");
         check(equalStairs.shapeSize == QVector3D(4, 8, 12), "stairs have four equal treads and equal risers");
+        for (const auto &shape : {"cuboid", "cylinder", "ellipsoid", "cone", "pyramid", "polygon", "slope",
+                                  "verticalSlope", "stairs", "dome", "wall", "floor"}) {
+            for (int mode = 0; mode < 3; ++mode) {
+                wb::StructurePart up;
+                check(wb::shapePart(shape, {9, 7, 9}, "minecraft:stone", mode == 1, 1, up, error),
+                      "downward fixture primitive generated");
+                up.shapeFrame = mode == 2;
+                up.shapeStepDepth = 3;
+                check(wb::regenerateShape(up, error), "upright primitive mode generated");
+                auto down = up;
+                down.shapeVertices = wb::shapeSurface(up).vertices;
+                for (auto &v : down.shapeVertices)
+                    v.setY(down.shapeSize.y() - v.y());
+                check(wb::regenerateShape(down, error), "downward primitive mode generated");
+                wb::SharedValues<wb::StructureBlock> expected;
+                for (auto block : up.blocks) {
+                    block.y = int(up.shapeSize.y()) - 1 - block.y;
+                    expected.push_back(block);
+                }
+                check(down.blocks == expected,
+                      "downward shape preserves exact reflected voxels for all modes");
+                wb::StructurePart roundtrip;
+                check(wb::StructurePart::fromJson(down.toJson(), roundtrip, error) && roundtrip == down &&
+                          wb::regenerateShape(roundtrip, error) && roundtrip.blocks == down.blocks,
+                      "downward recipe persists and regenerates identically");
+            }
+        }
         wb::StructurePart arraySource;
         check(wb::shapePart("cuboid", {2, 2, 2}, "minecraft:stone", false, 1, arraySource, error),
               "array source");

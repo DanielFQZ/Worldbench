@@ -960,7 +960,8 @@ void Viewport::updateBuilderHeight(QPointF point) {
     auto length = QPointF::dotProduct(axis, axis);
     double amount = length > 1 ? QPointF::dotProduct(point - m_builderHeightAnchor, axis) / length
                                : (m_builderHeightAnchor.y() - point.y()) / 8.;
-    m_builder->setDrawHeight(1 + qRound(amount));
+    const int steps = qRound(std::clamp(amount, -383., 383.));
+    m_builder->setDrawHeight(steps < 0 ? steps - 1 : steps + 1);
 }
 
 std::vector<wb::Vertex> Viewport::builderGroundVertices() const {

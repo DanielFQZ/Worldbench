@@ -126,6 +126,26 @@ bool regenerateShape(StructurePart &part, QString &error) {
         error = "形状模式或台阶参数无效";
         return false;
     }
+    if (!part.shapeVertices.empty()) {
+        auto upright = part;
+        upright.shapeVertices.clear();
+        auto reflected = shapeSurface(upright).vertices;
+        for (auto &v : reflected)
+            v.setY(part.shapeSize.y() - v.y());
+        if (part.shapeVertices == reflected) {
+            // A downward primitive is an exact voxel reflection, not a slower
+            // polyhedral approximation of cylinders, domes or stair treads.
+            if (!regenerateShape(upright, error))
+                return false;
+            SharedValues<StructureBlock> blocks;
+            for (auto b : upright.blocks) {
+                b.y = int(part.shapeSize.y()) - 1 - b.y;
+                blocks.push_back(b);
+            }
+            part.blocks = std::move(blocks);
+            return true;
+        }
+    }
     StructurePart generated;
     if (!shapePart(part.shape, part.shapeSize, part.blocks.empty() ? "minecraft:stone" : part.blocks[0].state,
                    part.shapeHollow, part.shapeThickness, generated, error, part.shapeSides))

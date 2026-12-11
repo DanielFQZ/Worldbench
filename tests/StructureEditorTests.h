@@ -187,6 +187,37 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     QTest::keyClick(window, Qt::Key_Escape);
     check(!b->drawing() && b->asset()->blocks.size() == 48,
           "Escape cancels both shape phases without geometry");
+    // Height selection crosses the starting plane in either direction without a held button.
+    auto beforeDownward = b->asset()->toJson();
+    b->setTool("shape");
+    b->select({});
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, first);
+    QTest::mouseMove(window, last, 40);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, last);
+    const auto baseY = b->drawStart().y();
+    QTest::mouseMove(window, last + QPoint(0, 70), 40);
+    check(b->drawing() && b->drawHeight() < 0 && b->drawingPart().position.y() < baseY &&
+              b->drawingPart().position.y() + b->drawingPart().shapeSize.y() == baseY + 1,
+          "native shape height extends below a fixed starting voxel layer");
+    check(
+        QTest::qWaitFor([&] { return viewport->buildingMesh() && !viewport->buildingPreviewBusy(); }, 10000),
+        "downward shape has actual voxel preview");
+    QTest::mouseMove(window, last + QPoint(0, -70), 40);
+    check(b->drawHeight() > 0 && b->drawingPart().position.y() == baseY,
+          "height crosses back upward without moving its starting plane");
+    QTest::mouseMove(window, last + QPoint(0, 70), 40);
+    auto downwardRecipe = b->drawingPart();
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, last + QPoint(0, 70));
+    check(!b->drawing() && b->asset()->parts.size() == count + 1 &&
+              b->asset()->parts.back().position == downwardRecipe.position &&
+              b->asset()->parts.back().shapeSize == downwardRecipe.shapeSize &&
+              b->asset()->parts.back().shapeVertices == downwardRecipe.shapeVertices,
+          "confirmed downward shape matches its preview recipe");
+    b->undo();
+    check(b->asset()->toJson() == beforeDownward, "one undo restores entire downward shape");
+    b->redo();
+    check(b->asset()->parts.back().position == downwardRecipe.position, "redo keeps downward direction");
+    b->undo();
     // Native single-block editing: wireframes precede mutation, holding either button never paints.
     b->clearSelectionBoxes();
     b->setTool("block");
@@ -317,6 +348,36 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     QTest::keyClick(window, Qt::Key_Escape);
     check(!b->drawing() && !viewport->buildingMesh() && b->asset()->toJson() == blockBaseline,
           "Esc discards incomplete block shape and tint");
+    // Left removal and right replacement extend down into the existing building.
+    for (auto button : {Qt::LeftButton, Qt::RightButton}) {
+        QTest::mouseClick(window, button, Qt::NoModifier, blockPoint);
+        QTest::mouseMove(window, dragPoint, 40);
+        QTest::mouseClick(window, button, Qt::NoModifier, dragPoint);
+        auto anchorY = b->drawStart().y();
+        QTest::mouseMove(window, dragPoint + QPoint(0, 32), 40);
+        check(b->drawing() && b->drawHeight() < 0 && b->drawingPart().position.y() < anchorY,
+              "native block remove and replace can extend downward");
+        check(waitTint(button == Qt::LeftButton ? QVector3D(1, .12f, .12f) : QVector3D(1, .75f, .08f)),
+              "downward remove and replace retain translucent affected-cell preview");
+        QTest::mouseClick(window, button, Qt::NoModifier, dragPoint + QPoint(0, 32));
+        check(
+            !b->drawing() && b->asset()->toJson() != blockBaseline &&
+                b->asset()->parts.size() == partCountBeforeBlock &&
+                (button == Qt::LeftButton ? b->asset()->blocks.size() < 48 : b->asset()->blocks.size() == 48),
+            "downward block edit commits without extra outliner entries or replacement air");
+        b->undo();
+        check(b->asset()->toJson() == blockBaseline, "downward block edit undoes atomically");
+    }
+    b->setOption("replace", false);
+    QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, blockPoint);
+    QTest::mouseMove(window, dragPoint, 40);
+    QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, dragPoint);
+    QTest::mouseMove(window, dragPoint + QPoint(0, 64), 40);
+    check(b->drawing() && b->drawHeight() < 0 && waitTint({.12f, .45f, 1}),
+          "native right addition previews downward voxels");
+    QTest::keyClick(window, Qt::Key_Escape);
+    check(!b->drawing() && b->asset()->toJson() == blockBaseline,
+          "Escape cancels downward addition without a residual preview");
     b->setOption("replace", false);
     b->setOption("state", "minecraft:stone");
     b->setOption("blockShape", "block");
@@ -810,10 +871,17 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     from = advancedProject({-3, 0, -3});
     to = advancedProject({-1, 0, -1});
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, from);
+    check(b->drawing(), "diagonal wall first click begins footprint");
     QTest::mouseMove(window, to, 40);
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, to);
+    check(b->drawing(), "diagonal wall second click begins height");
     QTest::mouseMove(window, to + QPoint(0, -32), 30);
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, to + QPoint(0, -32));
+    if (b->asset()->parts.size() != partCount + 1) {
+        qWarning() << "WALL DIAGNOSTIC" << from << to << b->drawing() << b->drawHeight() << b->state();
+        window->grabWindow().save(QCoreApplication::applicationDirPath() +
+                                  "/builder-evidence/failed-wall.png");
+    }
     check(b->asset()->parts.size() == partCount + 1, "native diagonal wall created");
     const auto &wall = b->asset()->parts.back();
     auto wallBounds = wb::partBounds(wall);
@@ -1165,6 +1233,57 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     std::cout << "building_overlay_100_ms=" << overlayMs << " controls=" << controlCount << "\n";
     check(controlCount == 3 && overlayMs < 2000,
           "large ellipsoid overlays remain bounded to three semantic controls");
+    auto downwardAsset = b->create("Downward height", "open");
+    check(QMetaObject::invokeMethod(window, "openAsset", Q_ARG(QVariant, downwardAsset)),
+          "open downward height actual tab");
+    QTest::qWait(100);
+    write("shape", {{"shape", "cuboid"}, {"size", QJsonArray{8, 1, 8}}, {"position", QJsonArray{0, 6, 0}}});
+    b->select({});
+    b->setTool("shape");
+    b->setOption("shape", "cone");
+    auto downViewport = qobject_cast<Viewport *>(findTool(window->contentItem(), "assetPreviewViewport"));
+    check(downViewport, "downward height actual viewport exists");
+    downViewport->applyCamera({{"position", QJsonArray{20, -44, 24}}, {"yaw", -38}, {"pitch", -32}});
+    QTest::qWait(80);
+    auto downScreen = [&](QVector3D p) {
+        auto q = downViewport->viewProjection() * QVector4D(p + b->worldOffset(), 1);
+        return downViewport
+            ->mapToScene({(q.x() / q.w() + 1) * downViewport->width() / 2,
+                          (1 - q.y() / q.w()) * downViewport->height() / 2})
+            .toPoint();
+    };
+    auto downFrom = downScreen({1.5f, 7, 1.5f}), downTo = downScreen({5.5f, 7, 5.5f});
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, downFrom);
+    QTest::mouseMove(window, downTo, 40);
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, downTo);
+    QTest::mouseMove(window, downTo + QPoint(0, 100), 40);
+    check(b->drawing() && b->drawHeight() < 0, "native cone previews down from its selected base");
+    check(QTest::qWaitFor(
+              [&] { return downViewport->buildingMesh() && !downViewport->buildingPreviewBusy(); }, 10000),
+          "downward cone voxel preview ready");
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, downTo + QPoint(0, 100));
+    check(!b->drawing() && b->asset()->parts.size() == 3, "native downward cone commits one component");
+    const auto downwardCone = b->asset()->parts.back();
+    check(!downwardCone.shapeVertices.empty() && downwardCone.shapeVertices.back().y() == 0,
+          "downward cone apex points down rather than translating an upright cone");
+    downViewport->builderView("perspective");
+    check(QTest::qWaitFor(
+              [&] {
+                  return !editor.assetInspector()->meshBusy() &&
+                         downViewport->renderMetrics()->renderedMeshRevision.load() ==
+                             editor.assetInspector()->scene()->revision;
+              },
+              10000),
+          "downward cone reached renderer");
+    QTest::qWait(80);
+    check(window->grabWindow().save(QCoreApplication::applicationDirPath() +
+                                    "/builder-evidence/downward-cone.png"),
+          "capture downward cone actual tab");
+    auto downwardSaved = b->asset()->toJson();
+    check(b->save(), "save downward building");
+    b->discard(downwardAsset);
+    check(b->open(downwardAsset) && b->asset()->toJson() == downwardSaved,
+          "downward building survives save and reopen");
     b->discardAll();
     bridge.kill();
     check(scriptErrors.empty(), "building interactions produce no QML reference/type errors");

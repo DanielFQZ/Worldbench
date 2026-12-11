@@ -1461,7 +1461,7 @@ void StructureEditor::drawMove(QVector3D point) {
     emit previewChanged();
 }
 void StructureEditor::setDrawHeight(int height) {
-    m_drawHeight = std::clamp(height, 1, 384);
+    m_drawHeight = height == 0 ? 1 : std::clamp(height, -384, 384);
     emit changed();
     emit previewChanged();
 }
@@ -1499,7 +1499,7 @@ wb::StructurePart StructureEditor::drawingPart() const {
         p.position[k] = std::min(m_drawStart[k], m_drawCurrent[k]);
         p.shapeSize[k] = std::abs(m_drawCurrent[k] - m_drawStart[k]) + 1;
     }
-    p.shapeSize.setY(p.shape == "floor" ? 1 : m_drawHeight);
+    p.shapeSize.setY(p.shape == "floor" ? 1 : std::abs(m_drawHeight));
     if (p.shape == "wall") {
         auto mesh = wb::shapeSurface(p);
         auto delta = m_drawCurrent - m_drawStart;
@@ -1515,6 +1515,15 @@ wb::StructurePart StructureEditor::drawingPart() const {
         }
     }
     wb::snapShapeDimensions(p);
+    if (m_drawHeight < 0 && p.shape != "floor") {
+        // Keep the starting voxel layer fixed and extend the same recipe below it.
+        // Store existing control vertices so save/reopen and subsequent edits retain direction.
+        auto surface = wb::shapeSurface(p);
+        for (auto &v : surface.vertices)
+            v.setY(p.shapeSize.y() - v.y());
+        p.shapeVertices = std::move(surface.vertices);
+        p.position.setY(p.position.y() - p.shapeSize.y() + 1);
+    }
     return p;
 }
 void StructureEditor::checkClosure() {

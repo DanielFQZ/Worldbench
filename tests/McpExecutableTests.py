@@ -203,6 +203,17 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             model("blockShape", {"shape": "cuboid", "size": [2, 5, 5], "position": [0, 0, 0], "subtract": True, "replace": False})
             check(bridge.call("creation", {"action": "model_inspect"})["blocks"] < baseline["blocks"], "MCP block shape subtracts existing geometry")
             model("undo")
+            down_vertices = [[0,4,0],[0,4,2],[0,0,2],[0,0,0],[2,4,0],[2,4,2],[2,0,2],[2,0,0]]
+            for operation in ("shape", "blockShape"):
+                model(operation, {"shape": "cuboid", "size": [2,4,2], "position": [8,-3,8],
+                    "vertices": down_vertices, "subtract": False, "replace": False, "hollow": False})
+                down_draft = bridge.call("creation", {"action": "model_inspect"})
+                check(down_draft["blocks"] == baseline["blocks"] + 16 and
+                    len(down_draft["parts"]) == len(baseline["parts"]) + (operation == "shape"),
+                    "executable MCP accepts the downward GUI recipe with correct part ownership")
+                model("undo")
+                check(bridge.call("creation", {"action": "model_inspect"})["blocks"] == baseline["blocks"],
+                    "downward executable MCP edit undoes as one transaction")
             model("save")
             check(not bridge.call("creation", {"action": "model_inspect"})["modified"], "building saved to native asset")
             mutate("creation", {"action": "place_asset", "asset_id": building_id, "x": 12, "y": 90, "z": 12})
