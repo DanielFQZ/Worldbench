@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.1.0-pre.9",
+      "tag_name": "v1.1.0-pre.10",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.9",
-      "body": "修复方块编辑和形状工具只能向上拉高度的问题。\n\n- 确定底面后可以向上或向下延伸，跨过底面可反向调整，起始方块层保持固定。\n- 向下的圆锥、棱锥、斜坡、楼梯和穹顶按方向翻转；规则形状保持原有体素细节，楼梯继续等高等深吸附。\n- 三次点击、左减右加、替换、半透明预览、撤销重做和资产格式沿用原有规则。平面仍是一格厚。\n\n完整39/39套件通过（491.30秒），包括416项建筑GUI/stdio检查、352项结构模型检查和真实可执行程序MCP验证。独立pre.8安装副本实际升级通过，1381个程序文件摘要匹配，资产与工程保留检查通过；安装后GUI、MCP和音效验证通过。稳定版保持1.0.0。\n\n",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0-pre.10",
+      "body": "部件选中效果改为沿实际方块外形的细描边。\n\n- 楼梯、圆锥、圆柱等均显示真实轮廓，移除矩形包围框。\n- 描边遵循不透明方块遮挡，完全被挡住时不显示；不显示内部网格线。\n- 支持多选、减去、覆盖、变换、阵列和裁切；相机移动复用轮廓网格。\n- 立体选框、开口定位与操作控制柄保留原有用途。\n\n完整39/39套件通过（434.30秒），包含451项建筑GUI/stdio、360项结构模型及真实MCP验证。独立pre.9安装副本升级通过，1381个程序文件摘要匹配；安装后GUI、MCP、遮挡像素检查和音效验证通过。稳定版保持1.0.0。\n\n",
       "assets": [
         {
-          "name": "Worldbench-1.1.0-pre.9-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.9/Worldbench-1.1.0-pre.9-setup.exe",
-          "size": 48220424,
-          "digest": "sha256:69e0c54068655003105b86c78f639a7dd069adbd87a87579834bf7eeeddcd3e3"
+          "name": "Worldbench-1.1.0-pre.10-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.10/Worldbench-1.1.0-pre.10-setup.exe",
+          "size": 48223672,
+          "digest": "sha256:1bdbcb6092a1c196701a248ebeedb8bd50d771676ba93146981d4d4ddd4d104a"
         },
         {
-          "name": "Worldbench-1.1.0-pre.9-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.9/Worldbench-1.1.0-pre.9-win-x64.zip",
-          "size": 61074928,
-          "digest": "sha256:de9d3ee41cb6c01202855a95be98422a561a2ebeafcbc19cbb7943c4520b007f"
+          "name": "Worldbench-1.1.0-pre.10-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.1.0-pre.10/Worldbench-1.1.0-pre.10-win-x64.zip",
+          "size": 61082756,
+          "digest": "sha256:2c9fe58db0f31f83b71a710a658c4a126e33f6b977964d485de8e074c2e70f07"
         }
       ]
     }
