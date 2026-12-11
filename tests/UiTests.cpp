@@ -1884,6 +1884,9 @@ int main(int argc, char **argv) {
         // queue. The undo shortcut is disabled until that transaction commits.
         check(QTest::qWaitFor([&] { return !editor.commandBusy(); }, 20000),
               "remote stroke transaction committed before keyboard undo");
+        win->requestActivate();
+        check(QTest::qWaitForWindowActive(win), "remote undo window active after resource dialogs");
+        v->forceActiveFocus();
         QTest::keyClick(win, Qt::Key_Z, Qt::ControlModifier);
         if (editor.world().heights != remoteBefore)
             std::cerr << "Remote undo diagnostic active=" << win->isActive()

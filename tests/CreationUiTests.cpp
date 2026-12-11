@@ -964,7 +964,12 @@ int main(int argc, char **argv) {
             const bool pointerEnabled = pointer->isEnabled(), pointerVisible = pointer->isVisible();
             auto pointerPos = pointer->mapToScene({0, 0});
             auto grabBeforeClick = window->mouseGrabberItem();
+            // A preceding click clears the hint. Reusing the same native cursor
+            // coordinates need not emit a move/enter event on Windows.
+            QTest::mouseMove(window, QPoint(1, 1), 10);
             QTest::mouseMove(window, point, 10);
+            check(QTest::qWaitFor([&] { return pointer && pointer->property("containsMouse").toBool(); }, 1500),
+                  "asset pointer receives hover before testing delayed hint");
             auto tip = shelf->findChild<QQuickItem *>("assetShelfTooltip");
             check(tip && QTest::qWaitFor([&] { return tip->isVisible(); }, 1500),
                   "asset hover hint is visible before double clicking through it");

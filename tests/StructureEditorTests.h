@@ -974,12 +974,21 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     }
     check(!axisStart.isNull(), "apex selection exposes X axis");
     auto axisEnd = axisStart + QPoint(70, 0);
+    window->requestActivate();
+    check(QTest::qWaitForWindowActive(window), "deformation window active for native pointer movement");
+    av->forceActiveFocus();
+    QTest::mouseMove(window, axisStart, 20);
     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, axisStart);
     QTest::mouseMove(window, axisEnd, 40);
     check(b->gestureActive() && b->asset()->toJson() == coneBefore,
           "apex drag previews without rebuilding committed geometry");
-    check(QTest::qWaitFor([&] { return av->buildingMesh() && !av->buildingPreviewBusy(); }, 10000),
-          "deformation produces actual voxel preview before release");
+    const bool deformationReady = QTest::qWaitFor(
+        [&] { return av->buildingMesh() && !av->buildingPreviewBusy(); }, 10000);
+    if (!deformationReady)
+        qWarning() << "DEFORMATION DIAGNOSTIC" << window->isActive() << av->hasActiveFocus()
+                   << b->gestureActive() << av->buildingPreviewBusy() << bool(av->buildingMesh())
+                   << axisStart << axisEnd;
+    check(deformationReady, "deformation produces actual voxel preview before release");
     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, axisEnd);
     check(!b->asset()->parts.back().shapeVertices.empty() && b->asset()->toJson() != coneBefore,
           "axis drag commits eccentric cone geometry");
