@@ -39,6 +39,16 @@
     "no complete 16K hardware matrix",
     "no full Minecraft client gameplay verification"
   ],
-  "public_download_verified": false,
-  "user_acceptance": "pending"
+  "public_download_verified": true,
+  "user_acceptance": "pending",
+  "public_verification": {
+    "version": "1.1.0-pre.11",
+    "bytes": 61083584,
+    "sha256": "8e97eb2d5acf3fd60de4eec4a60512446b870d459ac35c1e2d82e00647253f1d",
+    "source_commit": "fcb6f369260885a9607b46a3f81edfa89db2222f",
+    "public_static_feed": true,
+    "real_qt_updater": true,
+    "stable_latest": "v1.0.0",
+    "tag_matches_source": true
+  }
 }
