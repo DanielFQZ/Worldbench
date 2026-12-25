@@ -1795,6 +1795,13 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (app.arguments().contains("--preferences-only")) {
+            win->requestActivate();
+            check(QTest::qWaitForWindowActive(win), "active scene for mouse navigation");
+            v->forceActiveFocus();
+            check(QTest::qWaitFor([&] {
+                return v->hasActiveFocus() && !editor.commandBusy() && !editor.meshBusy() &&
+                       v->renderMetrics()->renderedMeshRevision.load()==editor.scene()->revision;
+            },15000), "navigation viewport has presented the initial terrain");
             checkNavigation(v,v);
             editor.setShortcut("focus", "Ctrl+Space");
             check(editor.shortcut("assetLibrary") == "Shift+Space",
@@ -1846,9 +1853,25 @@ int main(int argc, char **argv) {
                 const auto presets=editor.shortcutPresets();
                 const auto blender = QUrl::fromLocalFile(QCoreApplication::applicationDirPath()+"/keymaps/blender.json");
                 check(presets.size()>=3 && editor.importShortcuts(blender),"discover and load Blender");
-                v->forceActiveFocus();
                 auto toolKey = [&](Qt::Key key, int tool) {
+                    // An intervening tool panel can take focus. Send each shortcut
+                    // once, to the same active viewport used for manual editing.
+                    if (!win->isActive()) win->requestActivate();
+                    check(QTest::qWaitForWindowActive(win), "active scene before Blender shortcut");
+                    v->forceActiveFocus();
+                    check(QTest::qWaitFor([&] {
+                        return win->isActive() && v->hasActiveFocus() && !editor.commandBusy();
+                    }), "viewport ready for tool shortcut");
+                    const auto previous = editor.tool();
+                    const auto active = win->isActive();
+                    const auto focused = v->hasActiveFocus();
                     QTest::keyClick(win, key);
+                    if (editor.tool() != tool)
+                        std::cerr << "Blender key " << int(key) << " expected " << tool
+                                  << " from " << previous << " got " << editor.tool()
+                                  << " active=" << active << " focused=" << focused
+                                  << " busy=" << editor.commandBusy() << " gizmo=" << v->gizmoMode()
+                                  << " sceneInput=" << win->property("sceneInput").toBool() << std::endl;
                     check(editor.tool() == tool, "Blender tool shortcut");
                 };
                 toolKey(Qt::Key_E, 0);
