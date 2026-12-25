@@ -421,6 +421,7 @@ void Viewport::setEditor(Editor *e) {
         disconnect(m_editor, nullptr, this, nullptr);
     m_hit = {};
     m_editor = e;
+    m_mapMarkerHeights.clear();
     refreshNavigationBindings();
     m_iconHeights.clear();
     m_centerRevision=~uint64_t(0);
@@ -452,9 +453,10 @@ void Viewport::setEditor(Editor *e) {
             update();
         });
         connect(e, &Editor::worldReset, this, [this] {
-            m_planeAnchor.reset();
+            m_planeBoundary = {};
             m_hit = {};
             m_iconHeights.clear();
+            m_mapMarkerHeights.clear();
             m_anchorsDirty=m_iconsDirty=true;
             m_centerRevision=~uint64_t(0);
             m_detailRevision = ~uint64_t(0);
@@ -916,8 +918,76 @@ double Viewport::mapMarkerHeight(int x, int z, bool spawn) const {
         while (y>wb::World::MinY && w.isAir(w.block(x,y-1,z))) --y;
         return y;
     }
-    const int top=w.columnTop(x,z,w.height(x,z));
-    return top<w.seaLevel && !w.seaExcluded(x,z) ? w.seaLevel+.875 : top+1.;
+    // Camera movement only changes projection. A new terrain revision or
+    // procedural layer can change both bed and water surface heights.
+    if (m_mapMarkerRevision!=m_editor->revision() || m_mapMarkerGeneration.lock()!=w.generated) {
+        m_mapMarkerHeights.clear();
+        m_mapMarkerRevision=m_editor->revision();
+        m_mapMarkerGeneration=w.generated;
+    }
+    const int column=w.column(x,z);
+    const auto found=m_mapMarkerHeights.constFind(column);
+    if (found!=m_mapMarkerHeights.cend()) return *found;
+    const int ground=w.height(x,z);
+    const int top=w.columnTop(x,z,ground);
+    double level=top+1.;
+    if (const auto *c=w.channel(column); c && c->curtain>ground && c->curtain>=top)
+        level=c->curtain+.875;
+    if (top<w.seaLevel && !w.seaExcluded(x,z)) level=std::max(level,w.seaLevel+.875);
+    if (m_mapMarkerHeights.size()>=65536) m_mapMarkerHeights.clear();
+    m_mapMarkerHeights.insert(column,level);
+    return level;
+}
+
+QVariantList Viewport::mapMarkerPath(const QVariantList &corners, bool closed, int budget) const {
+    if (!m_editor || m_builder || width()<1 || height()<1 || corners.size()<2 || corners.size()>257) return {};
+    // Sample the surface for display without altering the user's XZ polygon.
+    std::vector<QPointF> points;
+    points.reserve(corners.size()+1);
+    for (const auto &corner:corners) {
+        const auto pair=corner.toList();
+        if (pair.size()!=2) return {};
+        const QPointF p(pair[0].toDouble(),pair[1].toDouble());
+        if (!(std::abs(p.x())<=29999984 && std::abs(p.y())<=29999984)) return {};
+        points.push_back(p);
+    }
+    if (closed) points.push_back(points.front());
+    double length=0;
+    for (size_t i=1; i<points.size(); ++i) length+=QLineF(points[i-1],points[i]).length();
+    const double step=std::max(1.,length/std::clamp(budget,1,8192));
+    const auto front=forward(), side=right(), up=QVector3D::crossProduct(side,front);
+    const double focal=height()*.5/std::tan(qDegreesToRadians(30.));
+    const QPointF center(width()*.5,height()*.5);
+    const auto project=[&](QPointF p, double y) {
+        const double x=p.x()+.5-m_camera.x(), z=p.y()+.5-m_camera.z();
+        y-=m_camera.y();
+        const auto dot=[&](QVector3D axis){return axis.x()*x+axis.y()*y+axis.z()*z;};
+        const double depth=dot(front);
+        // Break the trace behind the camera to avoid projecting across the screen.
+        if (depth<.15) return QVariant{};
+        const double scale=focal/depth;
+        return QVariant::fromValue(center+QPointF(dot(side)*scale,-dot(up)*scale));
+    };
+    QVariantList path;
+    for (size_t i=1; i<points.size(); ++i) {
+        const QLineF edge(points[i-1],points[i]);
+        const int count=std::max(1,int(std::ceil(edge.length()/step)));
+        // Keep the exact horizontal position, even on diagonals. Collapse
+        // flat runs so a flat 8K edge needs only its two endpoints.
+        int flat=0;
+        double previous=0;
+        for (int j=0;j<=count;++j) {
+            const auto p=edge.pointAt(double(j)/count);
+            const double y=mapMarkerHeight(qRound(p.x()),qRound(p.y()),false);
+            flat=j && previous==y ? flat+1 : 0;
+            previous=y;
+            if (j==0 && i>1) continue;
+            const auto v=project(p,y);
+            if (flat>=2 && path.last().isValid()==v.isValid()) path.last()=v;
+            else path.push_back(v);
+        }
+    }
+    return path;
 }
 void Viewport::framePartitions() {
     if(!m_editor || m_builder || m_editor->tool()<7)return;
@@ -1177,10 +1247,7 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
                 target="scene-sea";
             else if(m_hit.block!=wb::Water && m_hit.y==w.brushHeight(m_hit.x,m_hit.z))
                 target="terrain-foundation";
-            if(!target.isEmpty()) {
-                m_planeAnchor=QPoint(m_hit.x,m_hit.z);
-                setGizmoMode(0);
-            }
+            if(!target.isEmpty()) setGizmoMode(0);
         }
         m_editor->selectSceneNode(target, e->modifiers().testFlag(Qt::ShiftModifier));
         emit cameraChanged();

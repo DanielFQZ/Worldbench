@@ -4,6 +4,7 @@
 #include <QAbstractNativeEventFilter>
 #include <QElapsedTimer>
 #include <QMatrix4x4>
+#include <QLine>
 #include <QProperty>
 #include <QQuickRhiItem>
 #include <QSet>
@@ -207,6 +208,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     Q_INVOKABLE QVariantMap partitionCamera() const;
     Q_INVOKABLE QVariantMap mapMarkerPoint(QPointF point, bool allowGap) const;
     Q_INVOKABLE double mapMarkerHeight(int x, int z, bool spawn) const;
+    Q_INVOKABLE QVariantList mapMarkerPath(const QVariantList &corners, bool closed, int budget) const;
     Q_INVOKABLE void framePartitions();
     Q_INVOKABLE void movePartitionCamera(QPointF from, QPointF to, double zoom);
     Q_INVOKABLE bool handlesNavigation(int buttons, int modifiers) const;
@@ -367,6 +369,9 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     mutable std::vector<OcclusionCell> m_iconHeights;
     mutable uint64_t m_iconWorldRevision=~uint64_t(0);
     mutable std::weak_ptr<const wb::GeneratedCreation> m_iconGeneration;
+    mutable QHash<int, double> m_mapMarkerHeights;
+    mutable uint64_t m_mapMarkerRevision = ~uint64_t(0);
+    mutable std::weak_ptr<const wb::GeneratedCreation> m_mapMarkerGeneration;
     struct MarkerAnchor {
         QString id, name;
         const char *kind;
@@ -450,7 +455,15 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     wb::TerrainInstance m_gizmoInitial;
     QString m_gizmoKind;
     int m_planeDelta = 0;
-    std::optional<QPoint> m_planeAnchor;
+    // Horizontal union of loaded partitions, independent of plane height and camera.
+    struct PlaneBoundary {
+        QRect bounds;
+        std::weak_ptr<const wb::WorldPartitions> layout;
+        std::vector<QLine> edges;
+        std::vector<QPoint> corners;
+        void rebuild(const wb::World &w);
+    };
+    mutable PlaneBoundary m_planeBoundary;
     QVector3D m_gizmoVolumeSize;
     QVector3D forward() const;
     QVector3D right() const;

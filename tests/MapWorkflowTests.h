@@ -190,9 +190,15 @@ static void runMapWorkflow(Editor &ed,QQuickWindow *window,const QString &fixtur
         QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,screen(x+.5f,z+.5f));
         QTest::qWait(60);
     };
-    addVertex(40,-52);addVertex(40,36);addVertex(-52,36);
+    addVertex(40,-52);
+    check(!named("markerCloseIcon"),"two points keep rectangle mode");
+    addVertex(40,36);addVertex(-52,36);
+    check(QTest::qWaitFor([&]{return named("markerCloseIcon") && named("markerCloseIcon")->isVisible();},2000),
+          "three or more points show a closure hint at the first vertex");
+    screenshot("marker-closure");
     check(mapMarks()==spawnMoved,"polygon draft does not change saved state");
-    click("markerVertex_0");
+    click("markerCloseIcon");
+    check(!named("markerCloseIcon"),"closing hides the hint");
     check(mapMarks().size()==2 && lastPoints().size()==4 &&
           mapMarks().last().toMap()["protect"].toBool(),"close WorldGuard polygon by clicking first point");
     screenshot("markers");
@@ -224,6 +230,40 @@ static void runMapWorkflow(Editor &ed,QQuickWindow *window,const QString &fixtur
         ed.undo();settle();
     }
     check(mapMarks()==spawnMoved && ed.revision()==markerRev && !ed.meshBusy(),"markers do not force remesh");
+    // A ridge midway between two endpoints must bend the displayed outline
+    // without adding vertices to the saved marker.
+    const QVariantList edgeSamples{QVariantList{-30,0},QVariantList{30,0}};
+    const auto flatPath=view->mapMarkerPath(edgeSamples,false,128);
+    check(flatPath.size()>=2,"project flat edge");
+    ed.setTool(0);ed.setRadius(10);ed.setStrength(4);
+    ed.beginStroke();
+    for(int i=0;i<6;++i) {
+        const int h=ed.world().height(0,0);
+        ed.stamp({true,0,h,0,{.5f,float(h+1),.5f},{0,1,0}},false);
+    }
+    ed.endStroke();settle();
+    const int raised=ed.world().height(0,0);
+    check(raised>34,"sculpt ridge under marker");
+    const auto ridgePath=view->mapMarkerPath(edgeSamples,false,128);
+    const auto peak=(view->viewProjection()*QVector4D(.5f,float(raised+1),.5f,1)).toVector3DAffine();
+    const QPointF expected((1+peak.x())*view->width()/2,(1-peak.y())*view->height()/2);
+    // The brush can create a flat plateau. Its projected crest may lie
+    // anywhere on a coalesced horizontal segment.
+    auto distanceToTrace=[&](const QVariantList &path) {
+        double distance=1.e10;
+        for(int i=1;i<path.size();++i){
+            const auto a=path[i-1].toPointF(), ab=path[i].toPointF()-a;
+            const double t=std::clamp(QPointF::dotProduct(expected-a,ab)/
+                                       std::max(1.e-10,QPointF::dotProduct(ab,ab)),0.,1.);
+            distance=std::min(distance,QLineF(expected,a+t*ab).length());
+        }
+        return distance;
+    };
+    check(distanceToTrace(flatPath)>1 && distanceToTrace(ridgePath)<1,
+          "outline follows raised terrain between endpoints");
+    ed.undo();settle();
+    check(view->mapMarkerPath(edgeSamples,false,128)==flatPath,"undo clears sampled ridge");
+    ed.setTool(8);QTest::qWait(160);
     click("returnFromMarkers");
     check(ed.tool()==-1 && !named("markerMouse"),"leave inline marker tool");
     check(ed.save(),"save scene beacon");

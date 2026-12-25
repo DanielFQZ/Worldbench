@@ -371,6 +371,71 @@ int main(int argc, char **argv) {
             std::cout << "PASS " << checks << " terrain editing GUI/MCP checks\n";
             return 0;
         }
+        if (app.arguments().contains("--import-seam-atlas") || app.arguments().contains("--view-seam-atlas")) {
+            const bool inspect=app.arguments().contains("--view-seam-atlas");
+            const int at=app.arguments().indexOf(inspect?"--view-seam-atlas":"--import-seam-atlas");
+            const auto source=app.arguments().value(at+1);
+            const auto parent=app.arguments().value(at+2);
+            const QString name="SeamAtlas-12K";
+            const auto file=QDir(parent).filePath(name+"/"+name+".wbench");
+            check(inspect || (!parent.isEmpty() && !QFileInfo::exists(QDir(parent).filePath(name))),"new atlas directory");
+            auto settle=[&] {
+                check(QTest::qWaitFor([&]{return !editor.commandBusy() && !editor.meshBusy() &&
+                    !editor.assetBusy();},240000),"atlas build finished");
+                QTest::qWait(200);
+            };
+            settle();
+            check(editor.open(QUrl::fromLocalFile(source)),"open generated atlas");
+            settle();
+            const auto &w=editor.world();
+            check(w.width==12288 && w.depth==8192 && w.heights.instances.size()==22 &&
+                  w.layout["markers"].toArray().size()==33 && w.generated && !w.generated->scatterPoints.empty(),
+                  "complete seam atlas before library import");
+            const auto count=w.generated->scatterPoints.size();
+            if (!inspect) check(editor.copyProject(QUrl::fromLocalFile(parent),name),"import into directory project");
+            settle();
+            check(QFileInfo(editor.projectEntry())==QFileInfo(inspect?source:file) && !editor.projectContentPath().isEmpty() &&
+                  editor.world().generated && editor.world().generated->scatterPoints.size()==count &&
+                  editor.world().layout["regions"].toArray().size()==7,"reopen atlas with project library");
+            const auto evidence=qEnvironmentVariable("WB_MAP_EVIDENCE");
+            if (!evidence.isEmpty()) {
+                auto *view=win->findChild<Viewport *>("voxelViewport");
+                check(view,"atlas viewport");
+                auto capture=[&](QString tag) {
+                    settle();
+                    auto stats=view->renderMetrics();
+                    const auto frames=view->frameCounter()->load();
+                    view->update();
+                    const auto ready=QTest::qWaitFor([&]{
+                        return view->frameCounter()->load()>frames && stats->renderedMeshRevision.load()==editor.scene()->revision &&
+                               editor.scene()->vertices>0 && !editor.meshBusy() && !view->uploadFailed();
+                    },30000);
+                    std::cout<<tag.toStdString()<<" CPU "<<editor.scene()->revision<<" vertices "<<editor.scene()->vertices
+                             <<" bytes "<<editor.scene()->bufferBytes<<" GPU "<<stats->renderedMeshRevision.load()
+                             <<" draws "<<stats->draws.load()<<" "<<view->renderText().toStdString()<<std::endl;
+                    check(ready && stats->draws.load()>3,"atlas terrain frame reaches viewport");
+                    QTest::qWait(350);
+                    check(win->grabWindow().save(evidence+"/atlas-"+tag+".png"),"save atlas viewport");
+                };
+                editor.setTool(8);
+                capture("pass");
+                editor.setTool(-1);
+                for (const auto &v:editor.world().creation.volumes) {
+                    if(!v.id.startsWith("seam-paint-"))continue;
+                    const auto p=(v.min+v.max)*.5f;
+                    const int size=v.id.mid(11).toInt();
+                    const int radius=std::clamp(size/2,94,360);
+                    view->applyCamera({{"position",QJsonArray{p.x(),radius+150,p.z()+radius*.73}},
+                                       {"yaw",0},{"pitch",-58}});
+                    capture(v.id);
+                }
+                editor.setSelectedNode("terrain-foundation");
+                view->applyCamera({{"position",QJsonArray{-2048,8800,5400}},{"yaw",0},{"pitch",-58}});
+                capture("perimeter");
+            }
+            std::cout<<"PASS imported "<<editor.projectEntry().toStdString()<<" scatter "<<count<<std::endl;
+            return 0;
+        }
         if (app.arguments().contains("--map-workflow")) {
             const int at=app.arguments().indexOf("--map-workflow");
             runMapWorkflow(editor,win,app.arguments().value(at+1));

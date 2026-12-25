@@ -149,6 +149,10 @@ Item {
     property var handles: []
     property var inserts: []
     property var projected: []
+    readonly property bool canClose: drawing && polygon && points.length>=3
+    readonly property var firstHandle: canClose && handles.length && handles[0].index===0 ? handles[0] : null
+    readonly property bool closeHovered: firstHandle!==null && mouse.containsMouse &&
+        Math.hypot(mouse.mouseX-firstHandle.x,mouse.mouseY-firstHandle.y)<=13
     clip:true
 
     function ix(kind) { return Math.max(0,kinds.indexOf(kind)) }
@@ -657,6 +661,9 @@ Item {
             ctx.lineJoin="round";ctx.lineCap="round"
             ctx.font="12px sans-serif"
             const projected=[],knobs=[],plus=[]
+            // Allocate work across the scene, with a separate allowance for
+            // the active outline. Never sample the interior of an 8K region.
+            const budget=Math.max(1,Math.floor(24576/Math.max(1,root.markers.length)))
             function paintMarker(m,selected){
                 const points=m.points
                 const open=selected && root.drawing
@@ -664,8 +671,8 @@ Item {
                 const rectangle=!open && points.length===2
                 const corners=rectangle?root.rectangleCorners(points):points
                 const poly=corners.map(p=>root.project(m,p))
-                if(!poly.some(p=>p))return
-                projected.push({poly:poly,mark:m})
+                if(anchor && !poly[0])return
+                if(anchor)projected.push({poly:poly,mark:m})
                 const color=root.inks[root.ix(m.kind)]
                 const a=poly[0]
                 ctx.save()
@@ -689,30 +696,34 @@ Item {
                         ctx.fillStyle=color;ctx.fill()
                     }
                 }else{
-                    let prev=null
-                    for(const p of poly){
-                        if(p){if(prev)ctx.lineTo(p.x,p.y);else ctx.moveTo(p.x,p.y)}
-                        prev=p
+                    let outline=corners,loop=!open
+                    if(open && mouse.containsMouse){
+                        const target=root.closeHovered ? points[0] : root.readPoint(mouse.mouseX,mouse.mouseY,true)
+                        if(root.closeHovered)loop=true
+                        else if(target){
+                            if(points.length===1 && (mouse.tracking || m.kind==="fill")){
+                                outline=root.rectangleCorners([points[0],target])
+                                loop=true
+                            }else outline=points.concat([target])
+                        }
                     }
-                    if(open && mouse.containsMouse && prev){
-                        if(mouse.tracking || m.kind==="fill"){
-                            const p=root.readPoint(mouse.mouseX,mouse.mouseY,true)
-                            if(p && a && points.length===1){
-                                ctx.beginPath()
-                                ctx.moveTo(a.x,a.y)
-                                for(const q of root.rectangleCorners([points[0],p]).slice(1)){
-                                    const r=root.project(m,q)
-                                    if(r)ctx.lineTo(r.x,r.y)
-                                }
-                                ctx.closePath()
-                            }
-                        }else ctx.lineTo(mouse.mouseX,mouse.mouseY)
-                    }else if(!open && poly.every(p=>!!p)){
-                        ctx.closePath()
-                        ctx.globalAlpha=selected ? .24 : .11
-                        ctx.fill();ctx.globalAlpha=1
+                    if(outline.length>1){
+                        const trace=root.view.mapMarkerPath(outline,loop,selected?8192:budget)
+                        let prev=null,complete=trace.length>2
+                        for(const p of trace){
+                            if(!p)complete=false
+                            else if(prev)ctx.lineTo(p.x,p.y)
+                            else ctx.moveTo(p.x,p.y)
+                            prev=p
+                        }
+                        if(loop && complete){
+                            ctx.closePath()
+                            ctx.globalAlpha=selected ? .24 : .11
+                            ctx.fill();ctx.globalAlpha=1
+                            projected.push({poly:trace,mark:m})
+                        }
+                        ctx.stroke()
                     }
-                    ctx.stroke()
                 }
                 ctx.restore()
                 if(a && (selected || root.markers.length<120 || m.kind==="spawn")){
@@ -733,7 +744,8 @@ Item {
                     if(!p || !q || Math.hypot(q.x-p.x,q.y-p.y)<36)continue
                     const mid=[Math.round((corners[i][0]+corners[j][0])/2),Math.round((corners[i][1]+corners[j][1])/2)]
                     if(corners.some(c=>c[0]===mid[0] && c[1]===mid[1]))continue
-                    plus.push({x:(p.x+q.x)/2,y:(p.y+q.y)/2,index:i,point:mid})
+                    const location=root.project(m,mid)
+                    if(location)plus.push({x:location.x,y:location.y,index:i,point:mid})
                 }
             }
             for(const m of root.markers)if(m.id!==root.draft.id)paintMarker(m,false)
@@ -747,9 +759,20 @@ Item {
             required property var modelData
             objectName:"markerVertex_"+modelData.index
             x:modelData.x-width/2;y:modelData.y-height/2
-            width:12;height:12;radius:6
-            color:root.vertex===modelData.index?"#ffffff":"#273b47"
+            readonly property bool finish:modelData.index===0 && root.canClose
+            width:finish?24:12;height:width;radius:width/2
+            z:finish?1:0
+            color:finish?(root.closeHovered?border.color:"#183040"):(root.vertex===modelData.index?"#ffffff":"#273b47")
             border.color:root.inks[root.ix(root.draft.kind)];border.width:2
+            WorkbenchGlyph{
+                objectName:parent.finish?"markerCloseIcon":""
+                visible:parent.finish;anchors.centerIn:parent
+                kind:"check";ink:root.closeHovered?"#183040":parent.border.color
+                Accessible.name:qsTr("闭合")
+                ToolTip.visible:visible && root.closeHovered
+                ToolTip.text:qsTr("闭合")
+                ToolTip.delay:300
+            }
         }
     }
     Repeater{
@@ -773,7 +796,8 @@ Item {
         property point start
         property var original:null
         property bool wasModified:false
-        cursorShape:root.drawing?Qt.CrossCursor:dragIndex>=0?Qt.ClosedHandCursor:Qt.ArrowCursor
+        cursorShape:root.closeHovered?Qt.PointingHandCursor:root.drawing?Qt.CrossCursor:
+                    dragIndex>=0?Qt.ClosedHandCursor:Qt.ArrowCursor
         function near(list,e){
             let hit=null,limit=10
             for(const p of list){
@@ -790,7 +814,8 @@ Item {
             start=Qt.point(e.x,e.y);tracking=false
             const h=near(root.handles,e)
             if(root.drawing){
-                if(h && h.index===0 && root.points.length>=3){root.commit(false);return}
+                const first=root.firstHandle
+                if(first && Math.hypot(first.x-e.x,first.y-e.y)<=13){root.commit(false);return}
                 tracking=true
                 return
             }

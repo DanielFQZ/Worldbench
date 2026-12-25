@@ -5,6 +5,7 @@
 #include <QSettings>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 namespace {
 double distanceToLine(QPointF p, QPointF a, QPointF b) {
     auto d = b - a;
@@ -44,6 +45,78 @@ const auto *gizmoTarget(const Rows &rows, const QString &id, int &index) {
     return index >= 0 ? &rows[index] : nullptr;
 }
 const int planeAxes[3][2] = {{0, 1}, {0, 2}, {1, 2}};
+} // namespace
+// Cache the silhouette in world coordinates. Each run joins touching
+// partitions, even across a T junction. Unloaded cells fall outside the rim.
+void Viewport::PlaneBoundary::rebuild(const wb::World &w) {
+    const auto &parts = w.heights.partitions;
+    const QRect area(w.originX, w.originZ, w.width, w.depth);
+    if (bounds == area && !layout.owner_before(parts) && !parts.owner_before(layout))
+        return;
+    bounds = area;
+    layout = parts;
+    edges.clear();
+    corners.clear();
+    const int x0 = area.x(), x1 = x0 + area.width();
+    const int z0 = area.y(), z1 = z0 + area.height();
+    if (!parts || !parts->sparse) {
+        corners = {{x0,z0}, {x1,z0}, {x1,z1}, {x0,z1}};
+        for (int i=0; i<4; ++i)
+            edges.emplace_back(corners[i], corners[(i+1)%4]);
+        return;
+    }
+
+    // Scan aligned chunk boundaries once per layout, never during flight.
+    for (bool alongX : {true, false}) {
+        const int first = alongX ? x0 : z0, last = alongX ? x1 : z1;
+        const int across = alongX ? z1 : x1;
+        for (int v=alongX ? z0 : x0; v<=across; v+=16) {
+            auto point = [&](int u) { return alongX ? QPoint(u,v) : QPoint(v,u); };
+            int start=first, side=0;
+            for (int u=first; u<=last; u+=16) {
+                const int next = alongX ? int(parts->visible(u,v))-int(parts->visible(u,v-1))
+                                        : int(parts->visible(v,u))-int(parts->visible(v-1,u));
+                if (next == side) continue;
+                if (side) edges.emplace_back(point(start),point(u));
+                if (alongX) {
+                    // Exclude concave corners and shared seams, retaining
+                    // both islands' corners when they touch at a single point.
+                    const int count = int(parts->visible(u,v))+int(parts->visible(u-1,v))
+                                    + int(parts->visible(u,v-1))+int(parts->visible(u-1,v-1));
+                    if (count<=2) corners.emplace_back(u,v);
+                }
+                start=u;
+                side=next;
+            }
+        }
+    }
+}
+
+namespace {
+// Clip in homogeneous coordinates before dividing by w. An edge can cross
+// the viewport even if its two endpoints are both outside or behind the eye.
+bool clipPlaneEdge(const QVector4D &a, const QVector4D &b, const QRectF &ndc, float &lo, float &hi) {
+    lo=0; hi=1;
+    auto clip=[&](double from, double to) {
+        if (from<0 && to<0) return false;
+        if (from<0) lo=std::max(lo,float(from/(from-to)));
+        if (to<0) hi=std::min(hi,float(from/(from-to)));
+        return lo<hi;
+    };
+    return clip(a.w()+a.z(),b.w()+b.z()) && clip(a.w()-a.z(),b.w()-b.z()) &&
+           clip(a.x()-ndc.left()*a.w(),b.x()-ndc.left()*b.w()) &&
+           clip(ndc.right()*a.w()-a.x(),ndc.right()*b.w()-b.x()) &&
+           clip(a.y()-ndc.top()*a.w(),b.y()-ndc.top()*b.w()) &&
+           clip(ndc.bottom()*a.w()-a.y(),ndc.bottom()*b.w()-b.y());
+}
+QPointF planeAxis(QPointF start, QPointF tip) {
+    // A steep top view can collapse the projection of the vertical axis.
+    // Use the same screen direction for drawing, picking and dragging.
+    const auto delta = tip-start;
+    if (delta.y()>-26 || QLineF(start,tip).length()>115)
+        return {0,-72};
+    return delta;
+}
 } // namespace
 QVector3D Viewport::gizmoAnchor(const wb::TerrainInstance &i) {
     // A stable editing anchor, independent of evaluated terrain, visibility, rotation and scale.
@@ -125,23 +198,58 @@ bool Viewport::creationGizmo(wb::TerrainInstance &t, QVector3D &anchor, QString 
        && m_editor->placementAsset().isEmpty()) {
         const auto &w=m_editor->world();
         kind=id=="scene-sea"?"sea":"crust";
-        const int y=kind=="sea"?m_editor->seaLevel():w.heights.baseHeight;
-        int x=w.originX+w.width/2,z=w.originZ+w.depth/2;
-        const bool pinned=m_planeAnchor && w.visiblePartition(m_planeAnchor->x(),m_planeAnchor->y());
-        if(pinned) {
-            x=m_planeAnchor->x();z=m_planeAnchor->y();
-        }
-        const auto f=forward();
-        if(std::abs(f.y())>.001f) {
-            const float distance=(y+1-m_camera.y())/f.y();
-            if(distance>0 && !pinned) {
-                const auto p=m_camera+distance*f;
-                x=std::clamp(int(p.x()),w.originX,w.originX+w.width-1);
-                z=std::clamp(int(p.z()),w.originZ,w.originZ+w.depth-1);
+        m_planeBoundary.rebuild(w);
+        if (m_planeBoundary.corners.empty()) return false;
+        const float surface = kind=="sea" ? float(m_editor->seaLevel())+.875f
+                                         : float(w.heights.baseHeight)+1.f;
+        anchor.setY(surface); // Preserve elevation even when only a sliver is visible.
+        if (m_gizmoDragging && m_gizmoKind==kind) {
+            anchor = m_gizmoCenter + QVector3D(0,float(m_planeDelta),0);
+        } else {
+            const auto matrix=viewProjection();
+            const double marginX=std::min(.4,78./std::max(width(),1.));
+            const double above=std::min(1.,300./std::max(height(),1.));
+            const double below=std::min(.4,100./std::max(height(),1.));
+            const QRectF safe(-1+marginX,-1+below,2-2*marginX,2-above-below);
+            auto plane=[&](QPoint p) { return QVector3D(p.x(),surface,p.y()); };
+            double best=std::numeric_limits<double>::infinity();
+            auto prefer=[&](QVector3D p) {
+                const auto distance=(p-m_camera).lengthSquared();
+                if (distance<best) {best=distance;anchor=p;}
+            };
+            for (const auto p : m_planeBoundary.corners) {
+                const auto a=plane(p);
+                const auto q=matrix*QVector4D(a,1);
+                if (q.w()>.15f && std::abs(q.z())<q.w() && safe.contains(q.x()/q.w(),q.y()/q.w()))
+                    prefer(a);
+            }
+            // Zoomed in, use the closest accessible point on a visible edge.
+            if (!std::isfinite(best)) for (const auto &edge : m_planeBoundary.edges) {
+                const auto a=plane(edge.p1()), b=plane(edge.p2());
+                float lo,hi;
+                if (!clipPlaneEdge(matrix*QVector4D(a,1),matrix*QVector4D(b,1),safe,lo,hi)) continue;
+                const auto d=b-a;
+                const float t=QVector3D::dotProduct(m_camera-a,d)/d.lengthSquared();
+                prefer(a+std::clamp(t,lo,hi)*d);
+            }
+            if (!std::isfinite(best)) {
+                // When the entire screen is inside the map, project a handle
+                // onto the plane instead of attaching it to the click position.
+                const auto f=forward();
+                const auto up=QVector3D::crossProduct(right(),f);
+                for (float y : {-.4f,0.f,.35f}) {
+                    const auto ray=f+up*(y*.57735027f);
+                    if (std::abs(ray.y())<.001f) continue;
+                    const float t=(surface-m_camera.y())/ray.y();
+                    const auto a=m_camera+t*ray;
+                    if (t>.15f && w.visiblePartition(int(std::floor(a.x())),int(std::floor(a.z())))) {
+                        prefer(a);
+                        break;
+                    }
+                }
+                if (!std::isfinite(best)) return false;
             }
         }
-        anchor={float(x)+.5f,float(y+1),float(z)+.5f};
-        if(m_gizmoDragging && m_gizmoKind=="crust")anchor.setY(anchor.y()+m_planeDelta);
     }
     if (const auto *v = gizmoTarget(state.volumes, id, m_gizmoIndices.volume); v && v->visible) {
         kind = "volume";
@@ -220,6 +328,22 @@ QVariantMap Viewport::gizmoOverlay() const {
     QVariantMap result{{"markers", creationOverlay()}, {"axes", axes}, {"mode", m_gizmoMode}};
     const bool vertical=kind=="crust" || kind=="sea";
     result["vertical"]=vertical;
+    if (vertical && m_editor->tool()==-1) {
+        const auto matrix=viewProjection();
+        auto screen=[&](QVector4D q) {
+            return QPointF((1+q.x()/q.w())*width()*.5,(1-q.y()/q.w())*height()*.5);
+        };
+        QList<QList<QPointF>> lines;
+        for (const auto &edge : m_planeBoundary.edges) {
+            const auto a=matrix*QVector4D(edge.x1(),anchor.y(),edge.y1(),1);
+            const auto b=matrix*QVector4D(edge.x2(),anchor.y(),edge.y2(),1);
+            float lo,hi;
+            if (!clipPlaneEdge(a,b,QRectF(-1,-1,2,2),lo,hi)) continue;
+            lines.append(QList<QPointF>{screen(a+(b-a)*lo),screen(a+(b-a)*hi)});
+        }
+        result["outline"]=QVariant::fromValue(lines);
+        result["sea"]=kind=="sea";
+    }
     if ((vertical || kind=="water" || kind=="river" || kind=="road") && m_gizmoMode != 0)
         return result;
     if (!selected || m_editor->tool() != -1)
@@ -252,15 +376,6 @@ QVariantMap Viewport::gizmoOverlay() const {
     result["axis"] = m_gizmoAxis;
     result["angle"] = m_gizmoAngle;
     const auto basis = gizmoBasis(*selected, m_gizmoMode, gizmoScaleSigns(selected->id), bool(m_builder));
-    if(vertical) {
-        QVariantList rim;
-        for(int j=0;j<32;++j) {
-            const double a=j*6.283185307179586/32.;
-            const auto p=projectPoint(center+QVector3D(std::cos(a),0,std::sin(a))*(length*.26));
-            rim.append(QVariantMap{{"x",p.x()},{"y",p.y()}});
-        }
-        result["foot"]=rim;
-    }
     QVariantList planes;
     if (m_gizmoMode != 1) {
         for (int n = 0; n < 3; ++n) {
@@ -296,6 +411,7 @@ QVariantMap Viewport::gizmoOverlay() const {
             }
         } else {
             auto p = projectPoint(center + basis[k] * length);
+            if (vertical) p=origin+planeAxis(origin,p);
             points = {QVariantMap{{"x", origin.x()}, {"y", origin.y()}},
                       QVariantMap{{"x", p.x()}, {"y", p.y()}}};
         }
@@ -420,6 +536,8 @@ bool Viewport::pressGizmo(QPointF p, bool duplicate) {
     if (axis < 3 && m_gizmoMode != 1)
         m_gizmoScreenAxis =
             projectPoint(m_gizmoCenter + basis[axis] * m_gizmoWorldLength) - m_gizmoScreenCenter;
+    if (overlay["vertical"].toBool())
+        m_gizmoScreenAxis=planeAxis(m_gizmoScreenCenter,m_gizmoScreenCenter+m_gizmoScreenAxis);
     if (axis >= 4) {
         const int pairs[3][2] = {{0, 1}, {0, 2}, {1, 2}};
         m_gizmoPlaneU = projectPoint(m_gizmoCenter + basis[pairs[axis - 4][0]] * m_gizmoWorldLength) -
@@ -494,7 +612,7 @@ void Viewport::moveGizmo(QPointF p) {
         m_planeDelta=level-initial;
         m_gizmoLast=p;
         if(sea)m_editor->setSeaLevel(level);
-        m_gizmoReadout=sea?QString("海面 Y  %1").arg(level):QString("地壳  %1 格").arg(level+64);
+        m_gizmoReadout=sea?QString("海面 Y  %1").arg(level):tr("基础地面  %1 格").arg(level+64);
         emit cameraChanged();
         update();
         return;

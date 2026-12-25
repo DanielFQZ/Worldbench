@@ -17,6 +17,33 @@ static void runSeaLevelChecks(Editor &editor, QQmlApplicationEngine &engine, QQu
     settle();
     check(editor.createWorld(128, 42, 10, 0, 8, true), "sea test world");
     settle();
+    // Check actual screen placement against the projected outside corner,
+    // then zoom inside a map where all four outer edges are off screen.
+    const auto camera=view->cameraState();
+    editor.setTool(-1);
+    view->setGizmoMode(0);
+    for (const bool sea : {false,true}) {
+        editor.setSelectedNode(sea?"scene-sea":"terrain-foundation");
+        for (const int side : {1,-1}) {
+            view->applyCamera({{"position",QJsonArray{side*42,180,220}},{"yaw",0},{"pitch",-38}});
+            const auto overlay=view->gizmoOverlay();
+            const auto corner=(view->viewProjection()*QVector4D(side*64,sea?8.875f:11.f,64,1)).toVector3DAffine();
+            const QPointF expected((1+corner.x())*view->width()/2,(1-corner.y())*view->height()/2);
+            const QPointF actual(overlay["cx"].toDouble(),overlay["cy"].toDouble());
+            check(overlay["active"].toBool() && QLineF(actual,expected).length()<1.,
+                  "height handle follows nearest exterior corner");
+            check(overlay["outline"].value<QList<QList<QPointF>>>().size()==4,
+                  "plane selection outlines every exterior edge");
+        }
+        view->applyCamera({{"position",QJsonArray{0,24,0}},{"yaw",0},{"pitch",-89}});
+        const auto overlay=view->gizmoOverlay();
+        const auto axis=overlay["axes"].toList().value(0).toMap();
+        const auto tip=axis["points"].toList().value(1).toMap();
+        check(overlay["active"].toBool() && axis["axis"].toInt()==1 &&
+              tip["y"].toDouble()>0 && tip["y"].toDouble()<overlay["cy"].toDouble()-20.,
+              "zoomed overhead view keeps an accessible height arrow");
+    }
+    view->applyCamera(camera);
     editor.setSelectedNode("environment-water");
     QQmlComponent component(&engine, QUrl("qrc:/EnvironmentPanel.qml"));
     auto *object = component.create(engine.rootContext());

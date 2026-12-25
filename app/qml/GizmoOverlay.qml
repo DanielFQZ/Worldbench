@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Shapes
 Item {
  id:root
  property var viewport
@@ -41,6 +42,20 @@ Item {
    Text {visible:!!parent.badge.selected;x:29;y:5;text:parent.badge.name||"";font.pixelSize:12;color:"#e0f5ff"}
   }
  }
+ // Render only the clipped exterior segments. A full-window canvas would
+ // upload a screen-sized texture every time the camera moves.
+ Shape {
+  objectName:"planeBoundary"
+  anchors.fill:parent
+  visible:!!root.overlay.outline
+  ShapePath {
+   fillColor:"transparent"
+   strokeColor:root.overlay.sea?"#83e5ff":"#ffda76"
+   strokeWidth:1.8
+   capStyle:ShapePath.RoundCap
+   PathMultiline { paths:root.overlay.outline || [] }
+  }
+ }
  onOverlayChanged:if(drawing.visible)drawing.requestPaint()
  Canvas {
   id:drawing;objectName:"sceneTransformOverlay"
@@ -55,21 +70,6 @@ Item {
    var c=getContext("2d");c.reset();c.clearRect(0,0,width,height);c.translate(-drawing.x,-drawing.y)
    var o=root.overlay,axes=o.axes||[],planes=o.planes||[]
    function path(p){c.beginPath();for(var n=0;n<p.length;n++){if(n===0)c.moveTo(p[n].x,p[n].y);else c.lineTo(p[n].x,p[n].y)}}
-   if(o.vertical && o.foot?.length){
-    const rim=o.foot
-    c.save()
-    c.lineJoin="round";c.translate(0,3);path(rim);c.closePath()
-    c.strokeStyle="#142536";c.lineWidth=3;c.stroke();c.fillStyle="#273949";c.fill()
-    c.translate(0,-3);path(rim);c.closePath()
-    c.fillStyle="#b6334b59";c.fill();c.lineWidth=1.5;c.strokeStyle="#c6dde5";c.stroke()
-    c.lineWidth=2
-    for(let k=0;k<2;k++){
-     const end=rim[k*8],opposite=rim[k*8+16]
-     c.beginPath();c.moveTo(opposite.x,opposite.y);c.lineTo(end.x,end.y)
-     c.strokeStyle=k?"#72aaff":"#ee7979";c.stroke()
-    }
-    c.restore()
-   }
    var sector=o.sector||[],ticks=o.ticks||[]
    if(sector.length){path(sector);c.closePath();c.fillStyle="#ffd469";c.globalAlpha=.22;c.fill();c.globalAlpha=1;c.strokeStyle="#ebca76";c.lineWidth=1.2;c.stroke()}
    c.strokeStyle="#b9a77e";c.lineWidth=1
@@ -92,7 +92,7 @@ Item {
     }
    }
    // Paint the center last so the instance badge cannot cover the draggable handle.
-   if(o.active&&o.mode!==1){c.fillStyle=(o.dragging?o.axis===3:o.hover===3)?"#ffe283":"#dbe9f1";c.fillRect(o.cx-5,o.cy-5,10,10);c.strokeStyle="#172635";c.lineWidth=1;c.strokeRect(o.cx-5,o.cy-5,10,10)}
+   if(o.active&&!o.vertical&&o.mode!==1){c.fillStyle=(o.dragging?o.axis===3:o.hover===3)?"#ffe283":"#dbe9f1";c.fillRect(o.cx-5,o.cy-5,10,10);c.strokeStyle="#172635";c.lineWidth=1;c.strokeRect(o.cx-5,o.cy-5,10,10)}
   }
  }
  Rectangle {

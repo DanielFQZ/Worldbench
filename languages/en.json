@@ -181,6 +181,8 @@
     "当前 · ": "Current · ",
     "默认 · ": "Default · ",
     "海面高度 · Y": "Sea level · Y",
+    "基础地面": "Base ground",
+    "基础地面  %1 格": "Base ground  %1 blocks",
     "地壳厚度 · 格": "Crust thickness · blocks",
     "数值调整时同步移动地形和实例": "Move terrain and instances together",
     "海平面独立于河道和湖泊。": "Sea level is independent of rivers and lakes.",

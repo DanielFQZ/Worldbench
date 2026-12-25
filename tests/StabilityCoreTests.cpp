@@ -38,10 +38,16 @@ QByteArray entityChunk(const QString &path, int cx, int cz) {
 #include "TerrainDesignTests.h"
 #include "TerrainStressTests.h"
 #include "ContinentsTests.h"
+#include "SeamAtlas.h"
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     QTemporaryDir temp;
     try {
+        if(app.arguments().contains("--seam-atlas")) {
+            seam::run(app.arguments().value(app.arguments().indexOf("--seam-atlas")+1));
+            std::cout<<"PASS "<<checks<<" seam atlas checks"<<std::endl;
+            return 0;
+        }
         if(app.arguments().contains("--continents")) {
             const auto path=app.arguments().value(app.arguments().indexOf("--continents")+1);
             check(!path.isEmpty(),"set a fresh output directory for the continents fixture");

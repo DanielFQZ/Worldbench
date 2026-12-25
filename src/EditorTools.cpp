@@ -65,7 +65,7 @@ QVariantList Editor::sceneNodes() const {
                              {"kind", "terrain"},
                              {"visible", it->enabled},
                              {"active", it->id == m_world.heights.activeTarget}};
-    nodes << QVariantMap{{"id", "terrain-foundation"}, {"name", "地壳"}, {"kind", "terrain"},
+    nodes << QVariantMap{{"id", "terrain-foundation"}, {"name", tr("基础地面")}, {"kind", "terrain"},
                          {"visible", true}, {"active", m_world.heights.activeTarget == "terrain-foundation"}};
     for (auto it = m_world.creation.volumes.rbegin(); it != m_world.creation.volumes.rend(); ++it)
         nodes << QVariantMap{{"id", it->id},
