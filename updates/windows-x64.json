@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.2.0-pre.1",
+      "tag_name": "v1.2.0-pre.2",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.1",
-      "body": "Worldbench 1.2.0-pre.1 是 Windows x64 预览版。请先备份整个项目目录，用项目副本体验新版。1.1.0 无法直接读取新格式。\n\n- 在一个项目中管理多个场景、共享资产、设置启动场景，按场景批量导出独立的 Minecraft Java 1.20.1 存档。\n- 新建项目从平坦地面开始，可预览分区和地图尺寸。用选择工具拖动地壳或海面的绿色轴，也可以直接输入数值。\n- 左侧「分区」工具支持拖框扩图、移动、多选、裁剪、加载和卸载。以 16 格为单位，可留空洞，外围可选海洋、虚空或原版种子生成。原版区域在编辑器中留空，交界可以形成断崖。\n- 「标记」工具支持出生点、地名、WorldGuard 圈地、群系、备注与生成区域。WorldGuard 配置导出到存档内的 WorldGuard/regions.yml，请单独合并到服务器。\n- 分区卸载会减少显示和拾取开销，编辑数据仍保留在内存并参与导出。已有导入存档的地壳高度固定。\n\n旧目录项目首次升级时，入口和清单备份在 Saved/Backups。旧单文件转成分区格式时，旁边会保留 pre-v17 备份。两种备份都不能替代完整项目目录副本。\n\n预览验证中曾出现 PCG 拖动前后 5 个像素变化，以及一次资产悬停提示延迟。两项在同一提交复测通过，偶发原因仍待确认。\n\n可通过「帮助 → 检查更新」或下载下方安装包升级。便携版请完整解压 ZIP。\n\n[测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.1/TESTING.md) · [开发文档](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.1/DEVELOPMENT.md) · [Wicked Engine](https://github.com/turanszkij/WickedEngine)",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.2",
+      "body": "Worldbench 1.2.0-pre.2 是 Windows x64 预览版。请先备份整个项目目录，1.1.0 无法读取新分区格式。\n\n- 新建界面的单区边长自动吸附到 16 格。长宽、行列可以分别锁定比例。固定预览用尺寸线标注整张地图和单个分区。\n- 点击左侧分区工具可直接在主场景里拖框、多选移动、拖动边角调整大小或用加号扩图。滚轮缩放，右键或中键平移，按 Alt 暂停邻区吸附。\n- 保存场景后会用视口画面更新项目资产浏览器的场景缩略图。保存后立即切换场景时会保留旧图。\n- 修复孤立分区间出现多余海面反射的问题。地壳和海面的绿色拖动轴增设方向底座。\n- 感谢 Cha Shao 的 [PR #4](https://github.com/DanielFQZ/Worldbench/pull/4)，加入节点卡片参数、批量预览和连线吸附，沿用当前视口快捷键设置。\n\n海面高度数值框的鼠标拖动在首轮自动测试中未进入编辑状态，同一提交上连续 5 次独立复测通过，原因尚未确定。\n\n通过「帮助 → 检查更新」升级，也可以下载下方安装包。便携版请完整解压 ZIP。\n\n[测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.2/TESTING.md) · [开发文档](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.2/DEVELOPMENT.md) · [Wicked Engine](https://github.com/turanszkij/WickedEngine)",
       "assets": [
         {
-          "name": "Worldbench-1.2.0-pre.1-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.1/Worldbench-1.2.0-pre.1-setup.exe",
-          "size": 51620208,
-          "digest": "sha256:d22158b2ef073889a8bb646b76d2586d0e493c9e657b8745e57a05e3658bc2c7"
+          "name": "Worldbench-1.2.0-pre.2-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.2/Worldbench-1.2.0-pre.2-setup.exe",
+          "size": 51636672,
+          "digest": "sha256:2b41141bc215d0423f741ecc588dc3201a2da4b8782c66da1efd1d36775d5eba"
         },
         {
-          "name": "Worldbench-1.2.0-pre.1-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.1/Worldbench-1.2.0-pre.1-win-x64.zip",
-          "size": 65726186,
-          "digest": "sha256:9324576ac79238979d1e61beca1053b50e7238d35cf8a2219243f421043a147c"
+          "name": "Worldbench-1.2.0-pre.2-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.2/Worldbench-1.2.0-pre.2-win-x64.zip",
+          "size": 65746286,
+          "digest": "sha256:0d50dc621260e3e7717ae40828b155119852849e9a845b48e59bb83ef7908292"
         }
       ]
     }
