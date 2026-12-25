@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 import "Theme.js" as Theme
 
 Button {
@@ -7,13 +8,15 @@ Button {
     property bool nativeHover: false
     property bool nativePressed: false
     property string symbol: "minimize"
+    Layout.minimumWidth: 42
+    Layout.maximumWidth: 42
+    Layout.fillHeight: true
     // Chrome clicks must not retain an editing/keyboard focus ring.
     focusPolicy: Qt.NoFocus
     padding: 0
     hoverEnabled: true
     Accessible.name: ToolTip.text
     background: Rectangle {
-        radius: 3
         color: (control.down || control.nativePressed) ? (control.symbol === "close" ? "#963542" : Theme.selection)
                             : control.hovered || control.nativeHover ? (control.symbol === "close" ? "#b33b4a" : Theme.hover) : "transparent"
     }

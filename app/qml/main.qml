@@ -254,9 +254,9 @@ ApplicationWindow {
         visible: Qt.platform.os === "windows"
         color: Theme.window
         RowLayout {
+            id: titleRow
             anchors.fill: parent
             anchors.leftMargin: 12
-            anchors.rightMargin: 6
             spacing: 9
             Image {
                 source: "qrc:/worldbench.png"
@@ -290,16 +290,39 @@ ApplicationWindow {
                 Accessible.name: ToolTip.text
                 onClicked: updateDialog.open()
             }
-            WindowButton { id: minimizeButton; objectName: "windowMinimize"; Layout.minimumWidth: 42; Layout.maximumWidth: 42; Layout.preferredHeight: 30; symbol: "minimize"; ToolTip.text: qsTr("最小化"); ToolTip.visible: hovered; onClicked: win.showMinimized() }
-            WindowButton { objectName: "windowMaximize"; Layout.minimumWidth: 42; Layout.maximumWidth: 42; Layout.preferredHeight: 30; symbol: win.visibility === Window.Maximized ? "restore" : "maximize"; ToolTip.text: qsTr("最大化 / 还原"); ToolTip.visible: hovered; onClicked: win.visibility === Window.Maximized ? win.showNormal() : win.showMaximized() }
-            WindowButton { objectName: "windowClose"; Layout.minimumWidth: 42; Layout.maximumWidth: 42; Layout.preferredHeight: 30; symbol: "close"; ToolTip.text: qsTr("关闭"); ToolTip.visible: hovered; onClicked: win.requestAction("close") }
+            RowLayout {
+                id: windowButtons
+                Layout.fillHeight: true
+                spacing: 0
+                WindowButton {
+                    objectName: "windowMinimize"
+                    symbol: "minimize"
+                    ToolTip.text: qsTr("最小化")
+                    ToolTip.visible: hovered
+                    onClicked: win.showMinimized()
+                }
+                WindowButton {
+                    objectName: "windowMaximize"
+                    symbol: win.visibility === Window.Maximized ? "restore" : "maximize"
+                    ToolTip.text: qsTr("最大化 / 还原")
+                    ToolTip.visible: hovered
+                    onClicked: win.visibility === Window.Maximized ? win.showNormal() : win.showMaximized()
+                }
+                WindowButton {
+                    objectName: "windowClose"
+                    symbol: "close"
+                    ToolTip.text: qsTr("关闭")
+                    ToolTip.visible: hovered
+                    onClicked: win.requestAction("close")
+                }
+            }
         }
         MouseArea {
             objectName: "windowTitleDrag"
             anchors.left: parent.left
             anchors.top: parent.top
             anchors.bottom: parent.bottom
-            width: (updateBadge.visible ? updateBadge.x : minimizeButton.x) + 12
+            width: titleRow.x + (updateBadge.visible ? updateBadge.x : windowButtons.x)
             onPressed: win.startSystemMove()
             onDoubleClicked: win.visibility === Window.Maximized ? win.showNormal() : win.showMaximized()
         }

@@ -283,6 +283,27 @@ int main(int argc, char **argv) {
             win->resize(1440, 900);
             check(QTest::qWaitFor([&] { return scene->width() < 1300 && scene->width() > 800; }),
                   "scene panel returns after expanding");
+            RECT client{};
+            GetClientRect(hwnd, &client);
+            POINT corner{client.right - 1, 0};
+            ClientToScreen(hwnd, &corner);
+            check(SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(corner.x, corner.y)) == HTTOPRIGHT,
+                  "windowed corner still resizes");
+            SendMessageW(hwnd, WM_LBUTTONUP, 0, pressMaximize());
+            check(QTest::qWaitFor([&] { return IsZoomed(hwnd) && win->visibility() == QWindow::Maximized; }),
+                  "maximize before clicking the work area corner");
+            MONITORINFO monitor{sizeof(MONITORINFO)};
+            check(GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor),
+                  "monitor work area available");
+            corner = {monitor.rcWork.right - 1, monitor.rcWork.top};
+            check(SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(corner.x, corner.y)) == HTCLIENT,
+                  "maximized corner delivers clicks to QML");
+            ScreenToClient(hwnd, &corner);
+            const auto pos = MAKELPARAM(corner.x, corner.y);
+            SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, pos);
+            SendMessageW(hwnd, WM_LBUTTONUP, 0, pos);
+            check(QTest::qWaitFor([&] { return !win->isVisible(); }),
+                  "clicking the last pixel at the top right closes the maximized window");
             std::cout << "PASS " << checks << " window checks\n";
             return 0;
         }
