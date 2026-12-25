@@ -606,10 +606,12 @@ ApplicationWindow {
         visible: !win.projectHubOpen
         ToolRail {
             onMapRequested:mode=>{
+                const closePartitions=editor.tool===7
                 editor.beginPlacement("")
-                editor.tool=-1
-                mapWindow.mode=mode
-                mapWindow.open()
+                if(mode==="partitions"){
+                    if(!closePartitions)editor.tool=7
+                    editor.cameraController?.forceActiveFocus()
+                }else mapWindow.open()
             }
             visible:win.sceneVisible; Layout.preferredWidth: 46; Layout.fillHeight: true }
         Pane {
@@ -620,7 +622,9 @@ ApplicationWindow {
             visible: win.sceneVisible && (editor.tool >= 0 || water || road)
             Layout.preferredWidth: Math.min(256, win.width * .36); Layout.fillHeight: true; padding: 0
             background: Rectangle { color: Theme.panel; border.color: Theme.border }
+            Item {id:partitionSettings;anchors.fill:parent;visible:editor.tool===7}
             WorkbenchScrollView {
+                visible:editor.tool!==7
                 id: brushScroll; anchors.fill: parent; clip: true; contentWidth: availableWidth
                 readonly property int activeMode:toolSettings.road?8:toolSettings.water?7:editor.tool
                 onActiveModeChanged:if(contentItem)contentItem.contentY=0
@@ -729,7 +733,7 @@ ApplicationWindow {
                     building:win.inBuilder;title:win.activeAsset.name||qsTr("资产编辑器");opened:!!win.activeId&&!win.projectHubOpen
                     onSaveRequested:{win.requestActivate();saveSelection.showChanges()}
                     Component.onCompleted:win.editorSplit=assetHost
-                    primary: ViewportPane {id:sceneViewport;visible:win.sceneVisible}
+                    primary: ViewportPane {id:sceneViewport;visible:win.sceneVisible;partitionPanel:partitionSettings}
                     content: CreationPanel {
                         id:creationPanel
                         anchors.fill:parent;asset:win.activeAsset
@@ -810,7 +814,6 @@ ApplicationWindow {
     }
     Popup {
         id:mapWindow;objectName:"mapWindow"
-        property string mode:""
         anchors.centerIn:parent
         width:parent.width-24;height:parent.height-24
         modal:true;focus:true;padding:1
@@ -819,7 +822,7 @@ ApplicationWindow {
         contentItem:Loader{
             id:mapLoader
             active:mapWindow.visible
-            source:mapWindow.mode==="partitions"?"MapPartitions.qml":"MapMarkers.qml"
+            source:"MapMarkers.qml"
             onLoaded:item.forceActiveFocus()
             Connections{target:mapLoader.item;function onCloseRequested(){mapWindow.close()}}
         }

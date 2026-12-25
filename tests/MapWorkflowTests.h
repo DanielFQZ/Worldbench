@@ -55,6 +55,7 @@ static void runMapWorkflow(Editor &ed,QQuickWindow *window,const QString &fixtur
         const auto overlay=view->gizmoOverlay();
         check(overlay["active"].toBool() && overlay["vertical"].toBool() &&
             overlay["axes"].toList().size()==1,"only Y handle is available");
+        screenshot(id);
         const auto pos=view->mapToScene({overlay["cx"].toDouble(),overlay["cy"].toDouble()}).toPoint();
         QTest::mouseMove(window,pos);
         QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,pos);
@@ -101,20 +102,77 @@ static void runMapWorkflow(Editor &ed,QQuickWindow *window,const QString &fixtur
     check(ed.mapLayout()["seed64"].toString()=="-9223372036854775808" && ed.world().hasPartition(-192,-192),"layout and seed survive reload");
     auto *popup=window->findChild<QObject*>("mapWindow");
     check(popup,"map host exists");
-    for(const auto mode:{"partitions","markers"}) {
-        popup->setProperty("mode",QString(mode));
-        check(QMetaObject::invokeMethod(popup,"open"),"open map");
-        QTest::qWait(220);
-        auto *loader=popup->property("contentItem").value<QObject*>();
-        check(loader && loader->property("item").value<QObject*>(),"actual tool created");
-        screenshot(mode);
-        if(QString(mode)=="partitions") {
-            auto *button=loader->property("item").value<QObject*>()->findChild<QQuickItem*>("returnFromPartitions");
-            check(button,"return to scene button");
-            QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,button->mapToScene(button->boundingRect().center()).toPoint());
-        } else check(QMetaObject::invokeMethod(loader->property("item").value<QObject*>(),"closeRequested"),"return signal");
-        check(QTest::qWaitFor([&]{return !popup->property("visible").toBool();},1500),"return to scene");
-    }
+    auto named=[&](const QString &name){
+        auto find=[&](auto &&self,QQuickItem *item)->QQuickItem*{
+            if(item->objectName()==name)return item;
+            for(auto child:item->childItems())if(auto match=self(self,child))return match;
+            return nullptr;
+        };
+        return find(find,window->contentItem());
+    };
+    auto click=[&](const QString &name){
+        auto item=named(name);
+        check(item && item->isVisible(),"partition action visible");
+        QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,item->mapToScene(item->boundingRect().center()).toPoint());
+        QTest::qWait(80);
+    };
+    click("tool_partitions");
+    check(QTest::qWaitFor([&]{return named("partitionMouse") && named("partitionDraw");},3000) &&
+          !popup->property("visible").toBool() && ed.tool()==7,"partitions use the main scene");
+    QTest::qWait(240);
+    auto screen=[&](float x,float z){
+        const auto p=(view->viewProjection()*QVector4D(x,35,z,1)).toVector3DAffine();
+        return view->mapToScene({(1+p.x())*view->width()/2,(1-p.y())*view->height()/2}).toPoint();
+    };
+    QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,screen(-160,-160));
+    check(QTest::qWaitFor([&]{return named("partitionHandle_1_0") && named("partitionAdd_0_1");},2500),"island has edge controls");
+    screenshot("partitions");
+    const auto edge=named("partitionHandle_1_0");
+    const auto start=edge->mapToScene(edge->boundingRect().center()).toPoint();
+    const auto end=screen(-96,-160);
+    QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,start);
+    QTest::mouseMove(window,end,40);
+    QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,end);
+    settle();
+    check(ed.world().hasPartition(-97,-160) && !ed.world().hasPartition(-96,-160),"drag to grow by two chunks");
+    ed.undo();settle();check(!ed.world().hasPartition(-97,-160),"undo resize");
+    QTest::qWait(170);
+    click("partitionAdd_0_1");settle();
+    check(ed.world().hasPartition(-160,-100),"add neighboring partition from the scene");
+    ed.undo();settle();
+    auto drag=[&](QPoint a,QPoint b){
+        QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,a);
+        QTest::mouseMove(window,b,45);
+        QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,b);
+        settle();
+    };
+    const auto center=view->boundingRect().center();
+    view->movePartitionCamera(center,center,0.7);
+    QTest::qWait(120);
+    check(named("partitionMap")->property("gridStep").toInt()%16==0,"grid keeps chunk alignment");
+    click("partitionDraw");
+    drag(screen(-110,-111),screen(-79,-79));
+    check(ed.world().hasPartition(-112,-112) && ed.world().hasPartition(-81,-81) &&
+          !ed.world().hasPartition(-80,-80),"drag new partition snaps to 16 after zoom");
+    ed.undo();settle();
+    check(!ed.world().hasPartition(-112,-112),"undo drag creation");
+    click("partitionSelect");
+    QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,screen(-160,-160));
+    QTest::mouseClick(window,Qt::LeftButton,Qt::ShiftModifier,screen(-32,-32));
+    drag(screen(-160,-160),screen(-176,-160));
+    check(ed.world().hasPartition(-208,-160) && ed.world().hasPartition(-80,-32) &&
+          !ed.world().hasPartition(-1,-32),"move both selected partitions by one chunk");
+    ed.undo();settle();
+    check(!ed.world().hasPartition(-208,-160) && ed.world().hasPartition(-1,-32),"undo multi move");
+    click("returnFromPartitions");
+    check(ed.tool()==-1 && !named("partitionMouse"),"exit inline tool");
+    click("tool_markers");
+    QTest::qWait(220);
+    auto *loader=popup->property("contentItem").value<QObject*>();
+    check(loader && loader->property("item").value<QObject*>(),"marker tool created");
+    screenshot("markers");
+    check(QMetaObject::invokeMethod(loader->property("item").value<QObject*>(),"closeRequested"),"return signal");
+    check(QTest::qWaitFor([&]{return !popup->property("visible").toBool();},1500),"return to scene");
     check(ed.createProjectScene("Second","",64,64,77,28,6,options),"second scene");
     const auto main=ed.activeSceneId();
     QString other;

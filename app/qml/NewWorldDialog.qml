@@ -1,5 +1,6 @@
 import "Theme.js" as Theme
 import QtQuick
+import "Arithmetic.js" as Arithmetic
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
@@ -15,6 +16,86 @@ Dialog {
  modal:true
  width:Math.min(parent.width-24,projectCopy?520:1020)
  height:Math.min(parent.height-24,projectCopy?340:604)
+ component RatioLock: WorkbenchButton {
+  id:lock
+  checkable:true
+  Layout.preferredWidth:28
+  Layout.maximumWidth:28
+  padding:0
+  Accessible.name:checked?qsTr("解除比例锁定"):qsTr("锁定比例")
+  ToolTip.visible:hovered
+  ToolTip.text:Accessible.name
+  contentItem:Item{
+   WorkbenchGlyph{
+    anchors.centerIn:parent;width:20;height:20
+    kind:"link";ink:lock.checked?Theme.accent:Theme.secondary
+   }
+   // The diagonal slash distinguishes unlocked even without color cues.
+   Rectangle{
+    visible:!lock.checked;anchors.centerIn:parent
+    width:20;height:2;rotation:45;color:Theme.secondary
+   }
+  }
+  property int xUnit:1
+  property int zUnit:1
+  function remember(x,z){
+   let a=x,b=z
+   while(b>0){const r=a%b;a=b;b=r}
+   xUnit=checked?x/a:1
+   zUnit=checked?z/a:1
+  }
+ }
+ component GridInput:WorkbenchSpinBox {
+  id:field
+  property int quantum:16
+  Layout.minimumWidth:92
+  Layout.preferredWidth:115
+  Layout.fillWidth:true
+  dragStep:quantum
+  dragQuantum:quantum
+  stepSize:quantum
+  onQuantumChanged:stepSize=quantum
+  valueFromText:function(s,locale){
+   const u=Arithmetic.calculate(s)
+   return isFinite(u)?Math.max(from,Math.min(to,Math.round(u/quantum)*quantum)):value
+  }
+ }
+ function limits(x,z,link,grid,minimum,maxX,maxZ) {
+  const a=link.xUnit*grid,b=link.zUnit*grid
+  const low=Math.max(Math.ceil(minimum/a),Math.ceil(minimum/b))
+  const high=Math.min(Math.floor(maxX/a),Math.floor(maxZ/b))
+  x.quantum=a;z.quantum=b
+  x.from=link.checked?low*a:minimum
+  z.from=link.checked?low*b:minimum
+  x.to=link.checked?high*a:Math.floor(maxX/a)*a
+  z.to=link.checked?high*b:Math.floor(maxZ/b)*b
+ }
+ function refreshLimits(){
+  limits(mapWidth,mapDepth,sizeLink,16,32,16384/nx.value,16384/nz.value)
+  limits(nx,nz,countLink,1,1,Math.min(128,16384/mapWidth.value),Math.min(128,16384/mapDepth.value))
+ }
+ function adjust(source,mate,link) {
+  if(link.checked)mate.value=(source.value/source.quantum)*mate.quantum
+  if(link===sizeLink)sizePreset.currentIndex=sizePreset.count-1
+  refreshLimits()
+ }
+ function setPreset(index) {
+  if(index<0||index>=sizePreset.count-1)return
+  const size=128<<index, maxCount=16384/size
+  if(countLink.checked) {
+   const scale=Math.floor(maxCount/Math.max(countLink.xUnit,countLink.zUnit))
+   if(!scale)return
+   nx.value=Math.min(nx.value,scale*countLink.xUnit)
+   nz.value=Math.min(nz.value,scale*countLink.zUnit)
+  } else {
+   nx.value=Math.min(nx.value,maxCount)
+   nz.value=Math.min(nz.value,maxCount)
+  }
+  sizeLink.remember(size,size)
+  refreshLimits()
+  mapWidth.value=size;mapDepth.value=size
+  refreshLimits()
+ }
  signal projectCreated()
  function urlForPath(path){return "file:///"+encodeURI(path.replace(/\\/g,"/")).replace(/#/g,"%23").replace(/\?/g,"%3F")}
  FolderDialog {id:parentPicker;title:qsTr("选择项目父目录");onAccepted:projectParent.text=decodeURIComponent(String(selectedFolder).replace(/^file:\/\/\//,""))}
@@ -24,6 +105,7 @@ Dialog {
   seed.text=String(Math.floor(Math.random()*2000001)-1000000)
   projectName.forceActiveFocus()
   projectName.selectAll()
+  refreshLimits()
   preview.requestPaint()
  }
  function submit(){
@@ -57,30 +139,43 @@ Dialog {
     Label{text:dialog.sceneOnly?qsTr("场景文件夹  /")+dialog.sceneFolder:projectParent.text+"/"+projectName.text;elide:Text.ElideMiddle;Layout.fillWidth:true;color:Theme.muted}
     Rectangle{Layout.fillWidth:true;height:1;color:Theme.border;visible:!dialog.projectCopy}
     GridLayout{
-     visible:!dialog.projectCopy;Layout.fillWidth:true;columns:3;rowSpacing:9;columnSpacing:6
+     visible:!dialog.projectCopy;Layout.fillWidth:true;columns:4;rowSpacing:9;columnSpacing:6
      Label{text:qsTr("分区尺寸")}
      WorkbenchComboBox{
-      id:sizePreset;Layout.columnSpan:2;Layout.fillWidth:true
-      model:["128 × 128","256 × 256","512 × 512","1024 × 1024",qsTr("自定义")];currentIndex:2
-      onActivated:if(currentIndex<4){mapWidth.value=mapDepth.value=128<<currentIndex}
+      id:sizePreset;objectName:"partitionSizePreset";Layout.columnSpan:3;Layout.fillWidth:true
+      model:{
+       // Each axis must fit at least one complete unit of the locked count ratio.
+       const bound=16384/Math.max(countLink.xUnit,countLink.zUnit)
+       const options=[]
+       for(let size=128;size<=1024 && size<=bound;size*=2) options.push(size+" × "+size)
+       options.push(qsTr("自定义"))
+       return options
+      }
+      currentIndex:2
+      onActivated:dialog.setPreset(currentIndex)
      }
      Label{text:qsTr("宽 X / 长 Z")}
-     WorkbenchSpinBox{id:mapWidth;objectName:"newMapWidth";Layout.fillWidth:true;from:32;to:16384;stepSize:16;value:512;onValueModified:sizePreset.currentIndex=4}
-     WorkbenchSpinBox{id:mapDepth;objectName:"newMapDepth";Layout.fillWidth:true;from:32;to:16384;stepSize:16;value:512;onValueModified:sizePreset.currentIndex=4}
+     GridInput{id:mapWidth;objectName:"newMapWidth";from:32;to:8192;value:512;onValueModified:dialog.adjust(mapWidth,mapDepth,sizeLink)}
+     RatioLock{id:sizeLink;objectName:"partitionSizeLock";onCheckedChanged:{remember(mapWidth.value,mapDepth.value);dialog.refreshLimits()}}
+     GridInput{id:mapDepth;objectName:"newMapDepth";from:32;to:8192;value:512;onValueModified:dialog.adjust(mapDepth,mapWidth,sizeLink)}
      Label{text:qsTr("列数 / 行数")}
-     WorkbenchSpinBox{id:nx;objectName:"partitionColumns";Layout.fillWidth:true;from:1;to:128;value:2}
-     WorkbenchSpinBox{id:nz;objectName:"partitionRows";Layout.fillWidth:true;from:1;to:128;value:2}
+     GridInput{id:nx;objectName:"partitionColumns";from:1;to:32;value:2;quantum:1;onValueModified:dialog.adjust(nx,nz,countLink)}
+     RatioLock{id:countLink;objectName:"partitionCountLock";onCheckedChanged:{
+      const previous=sizePreset.currentIndex===sizePreset.count-1?-1:sizePreset.currentIndex
+      remember(nx.value,nz.value)
+      sizePreset.currentIndex=previous>=0?previous:sizePreset.count-1
+      dialog.refreshLimits()
+     }}
+     GridInput{id:nz;objectName:"partitionRows";from:1;to:32;value:2;quantum:1;onValueModified:dialog.adjust(nz,nx,countLink)}
      Label{text:qsTr("地壳厚度")}
-     WorkbenchSpinBox{id:baseHeight;objectName:"crustThickness";Layout.columnSpan:2;Layout.fillWidth:true;from:1;to:382;value:88}
+     WorkbenchSpinBox{id:baseHeight;objectName:"crustThickness";Layout.columnSpan:3;Layout.fillWidth:true;from:1;to:382;value:88}
      Label{text:qsTr("海面高度")}
-     WorkbenchSpinBox{id:seaLevel;objectName:"newSeaLevel";Layout.columnSpan:2;Layout.fillWidth:true;from:-64;to:319;value:12}
+     WorkbenchSpinBox{id:seaLevel;objectName:"newSeaLevel";Layout.columnSpan:3;Layout.fillWidth:true;from:-64;to:319;value:12}
      Label{text:qsTr("外围生成")}
-     WorkbenchComboBox{id:outside;objectName:"outsideGenerator";Layout.columnSpan:2;Layout.fillWidth:true;model:[qsTr("海洋 · 含海床"),qsTr("虚空"),qsTr("原版种子")]}
+     WorkbenchComboBox{id:outside;objectName:"outsideGenerator";Layout.columnSpan:3;Layout.fillWidth:true;model:[qsTr("海洋 · 含海床"),qsTr("虚空"),qsTr("原版种子")]}
      Label{text:qsTr("世界种子")}
-     WorkbenchTextField{id:seed;Layout.columnSpan:2;Layout.fillWidth:true;text:"2026";validator:RegularExpressionValidator{regularExpression:/-?[0-9]{1,19}/}}
+     WorkbenchTextField{id:seed;Layout.columnSpan:3;Layout.fillWidth:true;text:"2026";validator:RegularExpressionValidator{regularExpression:/-?[0-9]{1,19}/}}
     }
-    Label{visible:!dialog.projectCopy;Layout.fillWidth:true;wrapMode:Text.WordWrap;color:dialog.valid?Theme.muted:Theme.warning
-     text:!dialog.valid?qsTr("分区边长须为 16 的倍数，总边长上限 16384 格。"):outside.currentIndex===2?qsTr("原版区域留空，由 Minecraft 生成。边界可能有断崖。"):qsTr("初始地面平坦。创建后可在分区工具中扩展地图。")}
    }
   }
   Rectangle{
@@ -92,55 +187,78 @@ Dialog {
     Label{color:Theme.secondary;text:nx.value*nz.value+qsTr(" 个分区  ·  ")+Math.ceil(dialog.sx/16)*Math.ceil(dialog.sz/16)+qsTr(" 个区块")}
    }
    Canvas {
-    id:preview;objectName:"partitionPreview";anchors.fill:parent;anchors.topMargin:68;anchors.bottomMargin:60
-    property real angle:0.55
-    property real tilt:0.49
-    property real zoom:1
-    readonly property var parameters:[dialog.sx,dialog.sz,nx.value,nz.value,baseHeight.value,seaLevel.value,angle,tilt,zoom,outside.currentIndex]
+    id:preview;objectName:"partitionPreview"
+    anchors.fill:parent;anchors.topMargin:64;anchors.bottomMargin:14
+    readonly property var parameters:[dialog.sx,dialog.sz,nx.value,nz.value,baseHeight.value,seaLevel.value,width,height]
     onParametersChanged:requestPaint()
     onPaint:{
-     if(width<10 || height<10)return
-     let c=getContext("2d");c.reset()
-     const a=Math.cos(angle), b=Math.sin(angle), w=dialog.sx, d=dialog.sz
-     const scale=zoom*Math.min((width-70)/(Math.abs(a)*w+Math.abs(b)*d),(height-65)/((Math.abs(b)*w+Math.abs(a)*d)*tilt+Math.max(baseHeight.value,seaLevel.value+64)))
-     const h=Math.max(5,baseHeight.value*scale),water=(seaLevel.value+64)*scale
-     function point(x,z,y){return [width/2+((x-.5)*w*a-(z-.5)*d*b)*scale,height/2+((x-.5)*w*b+(z-.5)*d*a)*tilt*scale+Math.max(h,water)/2-y]}
+     if(width<140||height<145)return
+     const c=getContext("2d");c.reset()
+     const w=dialog.sx,d=dialog.sz
+     const span=Math.min(width-104,(height-100)/.8)
+     const scale=span/(w+d)
+     const air=Math.max(baseHeight.value,seaLevel.value+64)
+     const vertical=Math.min(scale, .3*span/air)
+     const h=Math.max(4,baseHeight.value*vertical)
+     const depth=seaLevel.value+64-baseHeight.value
+     const level=h+(depth>0?Math.max(2,depth*vertical):0)
+     // Keep both axes legible for very long, thin maps.
+     const wx=span*Math.max(.21,Math.min(.79,w/(w+d))),wz=span-wx
+     function point(x,z,y){
+      return [width/2+(x-.5)*wx-(z-.5)*wz,
+              height/2+((x-.5)*wx+(z-.5)*wz)*.5+level/2-y]
+     }
      function path(points,color,fill){
       c.beginPath();c.moveTo(...points[0])
-      for(let j=1;j<points.length;j++)c.lineTo(...points[j])
+      for(let i=1;i<points.length;i++)c.lineTo(...points[i])
       if(fill){c.closePath();c.fillStyle=fill;c.fill()}
       c.strokeStyle=color;c.stroke()
      }
-     const corners=[[0,0],[1,0],[1,1],[0,1]]
-     function face(level,fill,line){path(corners.map(p=>point(p[0],p[1],level)),line,fill)}
-     for(let i=0;i<4;i++){
-      let p=corners[i],q=corners[(i+1)%4]
-      if(point(...p,0)[0]<point(...q,0)[0])continue
-      path([point(...p,0),point(...q,0),point(...q,h),point(...p,h)],"#82765e",i%2?"#594c3b":"#73624a")
-      if(water>h)path([point(...p,h),point(...q,h),point(...q,water),point(...p,water)],"#558caf","#365974")
+     function wall(a,b,shade){
+      function side(lo,hi,fill,line){
+       path([point(...a,lo),point(...b,lo),point(...b,hi),point(...a,hi)],line,fill)
+      }
+      side(0,h,shade,"#867759")
+      if(depth>0)side(h,level,"#315573","#5988ac")
      }
-     face(h,"#4a8065","#98c1a1")
-     if(water>h)face(water,"#427da6bb","#76cef2")
-     const level=Math.max(water,h)
-     for(let i=0;i<=nx.value;i++)path([point(i/nx.value,0,level),point(i/nx.value,1,level)],"#c9ece099")
-     for(let j=0;j<=nz.value;j++)path([point(0,j/nz.value,level),point(1,j/nz.value,level)],"#c9ece099")
-     c.font="12px sans-serif";c.textAlign="center";c.fillStyle="#d0e5ed"
-     for(const label of [[.5,b>0?1:0,"X  "+w],[a>0?1:0,.5,"Z  "+d]]) {
-      const pos=point(label[0],label[1],0)
-      c.fillText(label[2],Math.max(30,Math.min(width-30,pos[0])),Math.min(height-4,pos[1]+18))
+     wall([0,1],[1,1],"#73624a")
+     wall([1,1],[1,0],"#594c3b")
+     path([point(0,0,level),point(1,0,level),point(1,1,level),point(0,1,level)],
+          "#99bfc2",depth>0?"#386e92":"#416e5c")
+     for(let i=0;i<=nx.value;i++)path([point(i/nx.value,0,level),point(i/nx.value,1,level)],"rgba(182,221,219,0.52)")
+     for(let j=0;j<=nz.value;j++)path([point(0,j/nz.value,level),point(1,j/nz.value,level)],"rgba(182,221,219,0.52)")
+     const u=1-1/nx.value,v=1-1/nz.value
+     const accent="#ffcf80",ink="#dbeaf5"
+     c.lineWidth=1.6
+     path([point(u,v,level),point(1,v,level),point(1,1,level),point(u,1,level)],accent,"rgba(243,179,88,0.35)")
+     c.lineWidth=1
+     c.font="bold 12px sans-serif";c.textAlign="center";c.textBaseline="middle"
+     function ruler(start,end,side,label,color,front){
+      const dx=end[0]-start[0],dy=end[1]-start[1],len=Math.hypot(dx,dy)
+      c.save()
+      c.translate(start[0],start[1]);c.rotate(Math.atan2(dy,dx))
+      const y=side*22
+      for(const x of [0,len])path([[x,side*4],[x,y+side*5]],color)
+      const shortEdge=len<23
+      path([[shortEdge&&front!=="right"?-8:0,y],[shortEdge&&front!=="left"?len+8:len,y]],color)
+      for(const x of [0,len]){
+       const d=(x===0?1:-1)*(shortEdge?-1:1)
+       path([[x+6*d,y-2.5],[x,y],[x+6*d,y+2.5]],color)
+      }
+      const half=c.measureText(label).width/2
+      let tx=len/2
+      if(front==="left")tx=Math.min(tx,len-half-6)
+      if(front==="right")tx=Math.max(tx,half+6)
+      c.fillStyle=color
+      c.fillText(label,tx,y+side*14)
+      c.restore()
      }
+     // Full lengths on the rear edges, the closest tile on the two front edges.
+     ruler(point(0,0,level),point(1,0,level),-1,"X  "+w,ink)
+     ruler(point(0,1,level),point(0,0,level),-1,"Z  "+d,ink)
+     ruler(point(u,1,0),point(1,1,0),1,"X  "+mapWidth.value,accent,"left")
+     ruler(point(1,1,0),point(1,v,0),1,"Z  "+mapDepth.value,accent,"right")
     }
-    MouseArea{
-     anchors.fill:parent;property point start
-     onPressed:m=>start=Qt.point(m.x,m.y)
-     onPositionChanged:m=>{if(pressed){preview.angle+=(m.x-start.x)*.012;preview.tilt=Math.max(.08,Math.min(1,preview.tilt+(m.y-start.y)*.006));start=Qt.point(m.x,m.y)}}
-     onWheel:w=>preview.zoom=Math.max(.5,Math.min(3,preview.zoom*(w.angleDelta.y>0?1.1:.91)))
-     onDoubleClicked:{preview.zoom=1;preview.angle=.55;preview.tilt=.49}
-    }
-   }
-   Column{anchors.bottom:parent.bottom;anchors.left:parent.left;anchors.margins:16;spacing:4
-    Label{color:Theme.text;text:qsTr("地表 Y  ")+(baseHeight.value-64)+qsTr("     海面 Y  ")+seaLevel.value}
-    Label{color:Theme.muted;text:qsTr("拖动旋转  ·  滚轮缩放  ·  双击复位")}
    }
   }
  }

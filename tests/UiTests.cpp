@@ -4014,6 +4014,15 @@ int main(int argc, char **argv) {
         check(!terrainMode && thickness &&
               thickness->property("value")==88,"flat project starts with surface Y 24");
         auto *widthControl = win->findChild<QObject *>("newMapWidth");
+        auto *mapLength = win->findChild<QObject *>("newMapDepth");
+        auto *partitionColumns = win->findChild<QObject *>("partitionColumns");
+        auto *partitionRows = win->findChild<QObject *>("partitionRows");
+        auto *partitionSizeLock = win->findChild<QQuickItem *>("partitionSizeLock");
+        auto *partitionCountLock = win->findChild<QQuickItem *>("partitionCountLock");
+        check(widthControl && mapLength && partitionColumns && partitionRows && partitionSizeLock && partitionCountLock,
+              "partition input pairs and independent ratio locks");
+        partitionColumns->setProperty("value", 1);
+        QMetaObject::invokeMethod(partitionColumns, "valueModified");
         widthControl->setProperty("value", 16384);
         auto *numberInput =
             qobject_cast<QQuickItem *>(widthControl->property("contentItem").value<QObject *>());
@@ -4052,14 +4061,14 @@ int main(int argc, char **argv) {
         QTest::mousePress(numberWindow, Qt::LeftButton, Qt::NoModifier, numericPoint);
         QTest::mouseMove(numberWindow, numericPoint + QPoint(30, 0), 40);
         QTest::mouseRelease(numberWindow, Qt::LeftButton, Qt::NoModifier, numericPoint + QPoint(30, 0));
-        check(widthControl->property("value").toInt() == 138,
-              "center drag still scrubs after typing and committing expression");
+        check(widthControl->property("value").toInt() == 288,
+              "center drag after arithmetic moves in 16-block increments");
         QTest::mousePress(numberWindow, Qt::LeftButton, Qt::NoModifier, numericPoint);
         QTest::mouseMove(numberWindow, numericPoint - QPoint(15, 0), 40);
-        check(widthControl->property("value").toInt() == 133, "repeat drag moves number left");
+        check(widthControl->property("value").toInt() == 208, "repeat drag moves number left in whole chunks");
         QTest::keyClick(numberWindow, Qt::Key_Escape);
         QTest::mouseRelease(numberWindow, Qt::LeftButton, Qt::NoModifier, numericPoint - QPoint(15, 0));
-        check(widthControl->property("value").toInt() == 138, "Escape cancels focused center drag");
+        check(widthControl->property("value").toInt() == 288, "Escape cancels focused center drag");
         QTest::mouseClick(numberWindow, Qt::LeftButton, Qt::NoModifier, numericPoint);
         QTest::keyClick(numberWindow, Qt::Key_A, Qt::ControlModifier);
         for (auto key : {Qt::Key_1, Qt::Key_2, Qt::Key_8})
@@ -4074,8 +4083,41 @@ int main(int argc, char **argv) {
         QTest::mousePress(numberWindow, Qt::LeftButton, Qt::NoModifier, scrubStart);
         QTest::mouseMove(numberWindow, scrubStart + QPoint(60, 0), 40);
         QTest::mouseRelease(numberWindow, Qt::LeftButton, Qt::NoModifier, scrubStart + QPoint(60, 0));
-        check(widthControl->property("value").toInt() > 128,
-              "numeric drag scrubs value while already focused");
+        check(widthControl->property("value").toInt() == 448,
+              "focused numeric scrub stays on the 16-block grid");
+        auto enterPartitionValue = [&](QObject *control, QString digits) {
+            auto *input = qobject_cast<QQuickItem *>(control->property("contentItem").value<QObject *>());
+            const auto point = input->mapToScene({input->width()/2, input->height()/2}).toPoint();
+            QTest::mouseClick(numberWindow, Qt::LeftButton, Qt::NoModifier, point);
+            QTest::qWait(40);
+            QTest::keyClick(numberWindow, Qt::Key_A, Qt::ControlModifier);
+            for (auto digit:digits) QTest::keyClick(numberWindow, Qt::Key(Qt::Key_0+digit.digitValue()));
+            QTest::keyClick(numberWindow, Qt::Key_Return);
+        };
+        auto clickPartitionLock = [&](QQuickItem *item) {
+            QTest::mouseClick(numberWindow, Qt::LeftButton, Qt::NoModifier,
+                              item->mapToScene({item->width()/2,item->height()/2}).toPoint());
+        };
+        enterPartitionValue(widthControl,"1023");
+        check(widthControl->property("value").toInt()==1024, "typed width snaps to nearest 16");
+        clickPartitionLock(partitionSizeLock);
+        enterPartitionValue(mapLength,"640");
+        check(widthControl->property("value").toInt()==1280 && mapLength->property("value").toInt()==640,
+              "changing length preserves a locked 2:1 partition aspect");
+        enterPartitionValue(widthControl,"1056");
+        check(mapLength->property("value").toInt()==528, "changing width preserves 2:1 in reverse");
+        clickPartitionLock(partitionCountLock);
+        enterPartitionValue(partitionColumns,"4");
+        check(partitionRows->property("value").toInt()==8, "locked 1:2 counts are independent from dimensions");
+        enterPartitionValue(partitionRows,"128");
+        check(partitionColumns->property("value").toInt()==15 && partitionRows->property("value").toInt()==30 &&
+              newWorldDialog->property("valid").toBool(), "linked counts respect both world span limits");
+        clickPartitionLock(partitionCountLock);
+        clickPartitionLock(partitionSizeLock);
+        enterPartitionValue(partitionColumns,"2");
+        enterPartitionValue(partitionRows,"2");
+        enterPartitionValue(widthControl,"512");
+        enterPartitionValue(mapLength,"512");
         check(win->grabWindow().save("test-output/new-world-0.13.0.png"), "capture creation settings");
         QMetaObject::invokeMethod(newWorldDialog, "close");
         editor.setTool(1);

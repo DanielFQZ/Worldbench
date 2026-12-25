@@ -2,6 +2,12 @@
   "code": "en",
   "name": "English",
   "translations": {
+    "解除比例锁定": "Unlock aspect ratio",
+    "锁定比例": "Lock aspect ratio",
+    "拖动分区内部移动，拖动边或角调整大小。Shift 多选，Alt 暂停邻区吸附。右键或中键平移，滚轮缩放。": "Drag inside a partition to move it or drag an edge or corner to resize it. Hold Shift to select multiple partitions or Alt to suspend edge snapping. Right-drag or middle-drag to pan and scroll to zoom.",
+    "添加相邻分区": "Add adjacent partition",
+    "网格 · %1 格": "Grid · %1 blocks",
+    "分区 · 场景中扩图": "Partitions · Extend map in the scene",
     "新建场景": "New Scene",
     "新场景": "New Scene",
     "创建场景": "Create scene",

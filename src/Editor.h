@@ -554,6 +554,10 @@ class Editor : public QObject {
     bool adoptProjectLibrary(const QString &projectPath, const QString &projectRoot = {});
     void rememberProject(const QString &path);
     void captureProjectThumbnail(const QString &path);
+    void grabSavedScene(const QString &path, quint64 ticket, int attempts);
+    quint64 m_captureTicket = 0;
+    QHash<QString,quint64> m_sceneCoverVersions;
+    QSet<QString> m_pendingCoverCopies;
     QSharedPointer<class QQuickItemGrabResult> m_projectGrab;
     bool writeDirectoryProject(const QUrl &parent, const QString &name, const wb::World &world,
                                bool copyContent);

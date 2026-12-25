@@ -882,6 +882,47 @@ QString Viewport::renderText() const {
                .arg(m_metrics->pixelHeight.load())
                .arg(m_metrics->objectLods.load());
 }
+// The editor grid lives in the scene's XZ plane. Use the same basis and
+// field of view for handles, mouse rays and the rendered scene.
+QVariantMap Viewport::partitionCamera() const {
+    const auto f=forward(), r=right(), u=QVector3D::crossProduct(r,f);
+    return {{"eye",m_camera},{"front",f},{"right",r},{"up",u},
+            {"focal",height()*.5/std::tan(qDegreesToRadians(30.))}};
+}
+void Viewport::framePartitions() {
+    if(!m_editor || m_builder || m_editor->tool()!=7)return;
+    stopInput();
+    const auto &w=m_editor->world();
+    const float level=std::max(w.heights.baseHeight,w.seaLevel)+1.f;
+    const auto aspect=float(std::max(1.,width())/std::max(1.,height()));
+    const float radius=std::max(float(w.depth),w.width/std::max(.05f,aspect))*.5f;
+    m_pivot={w.originX+w.width*.5f,level,w.originZ+w.depth*.5f};
+    m_yaw=0;
+    m_pitch=-79;
+    m_camera=m_pivot-forward()*(radius*2.52f);
+    m_focusedPlacement.clear();
+    changedCamera();
+}
+void Viewport::movePartitionCamera(QPointF from,QPointF to,double zoom) {
+    if(!m_editor || m_editor->tool()!=7 || !std::isfinite(zoom) || height()<=0)return;
+    const auto &w=m_editor->world();
+    const float level=std::max(w.heights.baseHeight,w.seaLevel)+1.f;
+    const auto f=forward(),r=right(),u=QVector3D::crossProduct(r,f);
+    const float focal=height()*.5/std::tan(qDegreesToRadians(30.));
+    const auto ray=[&](QPointF p) {
+        return f+r*float((p.x()-width()*.5)/focal)-u*float((p.y()-height()*.5)/focal);
+    };
+    const auto a=ray(from),b=ray(to);
+    const float above=m_camera.y()-level;
+    if(above<=0 || a.y()>=-.015f || b.y()>=-.015f)return;
+    const auto h=zoom==1. ? above : std::clamp(above/float(std::clamp(zoom,.2,5.)),8.f,100000.f);
+    const auto delta=b*(h/b.y())-a*(above/a.y());
+    if(!std::isfinite(delta.lengthSquared()) || (m_camera+delta).length()>1600000.f)return;
+    m_camera+=delta;
+    m_pivot+=delta;
+    m_focusedPlacement.clear();
+    changedCamera();
+}
 void Viewport::frameWorld() {
     m_focusedPlacement.clear();
     if (!m_editor)
@@ -1489,7 +1530,7 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
             }
         }
     }
-    if (matchesShortcut(e, m_editor->shortcut("deleteTerrain")) && !m_editor->commandBusy() &&
+    if (m_editor->tool()!=7 && matchesShortcut(e, m_editor->shortcut("deleteTerrain")) && !m_editor->commandBusy() &&
         !m_editor->exportBusy() && m_editor->selectedNodes().size() == 1 &&
         (m_editor->terrainDetails()["valid"].toBool() || m_editor->creationDetails()["valid"].toBool() ||
          m_editor->world().heights.layerIndex(m_editor->selectedNode()) > 0)) {
@@ -1498,6 +1539,11 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
         return;
     }
     if (matchesShortcut(e, m_editor->shortcut("cancelSelection"))) {
+        if (m_editor->tool()==7 && !m_builder) {
+            m_editor->setTool(-1);
+            e->accept();
+            return;
+        }
         if (m_editor->seaLevelEditing()) {
             m_editor->cancelSeaLevelEdit();
             e->accept();

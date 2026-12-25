@@ -41,9 +41,10 @@ Rectangle {
    onClicked:editor.beginPlacement(checked?"":"@road")
   }
   Repeater {
-   model:[["partitions",qsTr("分区 · 顶视图扩图")],["markers",qsTr("标记 · 区域、群系与出生点")]]
+   model:[["partitions",qsTr("分区 · 场景中扩图")],["markers",qsTr("标记 · 区域、群系与出生点")]]
    delegate:WorkbenchButton{
     required property var modelData
+    checked:modelData[0]==="partitions" && editor.tool===7
     objectName:"tool_"+modelData[0];width:36;height:36;flat:true;enabled:!editor.commandBusy
     ToolTip.visible:hovered;ToolTip.text:modelData[1];Accessible.name:ToolTip.text
     contentItem:Canvas {

@@ -282,6 +282,8 @@ class Renderer final : public QQuickRhiItemRenderer {
     std::vector<PreviewDraw> m_copyDraws;
     bool m_additive = false;
     wb::MeshPtr m_proxy, m_seaPreview;
+    std::shared_ptr<const wb::WorldPartitions> m_previewPartitions;
+    QRect m_previewArea;
     float m_desiredSea = 0, m_mirrorPlane = 0;
     int m_planeMisses = 0;
     float m_nextPlane = 0;
@@ -339,6 +341,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                 const auto p=m_camera+ray*((plane-m_camera.y())/ray.y());
                 if(!(p.x()>=area.left() && p.x()<area.right()+1 && p.z()>=area.top() && p.z()<area.bottom()+1))return -1000.f;
                 const int x=int(std::floor(p.x())),z=int(std::floor(p.z()));
+                if (m_scene->partitions && !m_scene->partitions->visible(x,z)) return -1000.f;
                 const int col=(z-area.y())*area.width()+x-area.x();
                 auto top=channels.top.find(col);
                 if (top==channels.top.end()) return -1000.f;
@@ -1393,25 +1396,16 @@ class Renderer final : public QQuickRhiItemRenderer {
             m_ghost.reset();
         const bool seaPreview = m_scene && (m_seaEditing || m_desiredSea != m_scene->seaSurface);
         if (seaPreview) {
-            const auto area = m_scene->worldArea;
-            const QVector3D lo(area.x(), m_desiredSea, area.y());
-            const QVector3D hi(area.x() + area.width(), m_desiredSea, area.y() + area.height());
-            if (!m_seaPreview || m_seaPreview->lower != lo || m_seaPreview->upper != hi) {
-                auto mesh = std::make_shared<wb::ChunkMesh>();
-                mesh->lower = lo;
-                mesh->upper = hi;
-                mesh->center = (lo + hi) * .5f;
-                auto vertex = [&](float x, float z) {
-                    return wb::Vertex{x, m_desiredSea, z, 0, 1, 0, .2f, .4f, .8f, 1, 0, 0};
-                };
-                const auto a = vertex(lo.x(), lo.z()), b = vertex(lo.x(), hi.z()), c = vertex(hi.x(), hi.z()),
-                           d = vertex(hi.x(), lo.z());
-                mesh->water = {a, b, c, a, c, d};
-                m_seaPreview = mesh;
+            if (!m_seaPreview || m_previewArea != m_scene->worldArea ||
+                m_previewPartitions != m_scene->partitions || m_seaPreview->lower.y() != m_desiredSea) {
+                m_seaPreview = wb::buildSeaPreview(*m_scene,m_desiredSea);
+                m_previewPartitions = m_scene->partitions;
+                m_previewArea = m_scene->worldArea;
                 m_reflectionReady = false;
             }
         } else if (m_seaPreview) {
             m_seaPreview.reset();
+            m_previewPartitions.reset();
             m_reflectionReady = false;
         }
         wb::MeshPtr selected;
@@ -1599,13 +1593,15 @@ class Renderer final : public QQuickRhiItemRenderer {
         m_lastObjectTransforms = m_objectTransforms;
         const bool shadows = m_scene && m_environment.enabled && m_environment.sun && m_environment.shadows &&
                              m_environment.sunIntensity > 0;
-        bool visibleWater = m_environment.water && bool(m_seaPreview);
+        bool visibleWater = m_environment.water && m_seaPreview && !m_seaPreview->water.empty() &&
+                            wb::visibleMesh(*m_seaPreview,m_matrix);
         if (m_scene && m_environment.water) {
             auto wet = [&](const wb::MeshPtr &mesh) {
                 return mesh && !mesh->water.empty() && wb::visibleMesh(*mesh, m_matrix);
             };
-            visibleWater = visibleWater || std::any_of(m_scene->chunks.begin(),m_scene->chunks.end(),wet) ||
-                std::any_of(m_scene->farTiles.begin(),m_scene->farTiles.end(),[&](const auto &tile){return wet(tile.mesh);}) ||
+            visibleWater = visibleWater || (!m_seaPreview &&
+                (std::any_of(m_scene->chunks.begin(),m_scene->chunks.end(),wet) ||
+                 std::any_of(m_scene->farTiles.begin(),m_scene->farTiles.end(),[&](const auto &tile){return wet(tile.mesh);}))) ||
                 std::any_of(m_objectTransforms.begin(),m_objectTransforms.end(),[&](const auto &item){
                     return !item.first->water.empty() && wb::visibleMesh(*item.first,m_matrix*item.second);
                 });
@@ -1750,7 +1746,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             for (const auto &t : m_scene->farTiles)
                 collect(t.mesh);
         }
-        if (m_seaPreview)
+        if (m_seaPreview && !m_seaPreview->water.empty())
             collect(m_seaPreview);
         for (const auto &[mesh, transform] : m_objectTransforms)
             collect(mesh);

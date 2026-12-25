@@ -55,6 +55,21 @@ Item {
    var c=getContext("2d");c.reset();c.clearRect(0,0,width,height);c.translate(-drawing.x,-drawing.y)
    var o=root.overlay,axes=o.axes||[],planes=o.planes||[]
    function path(p){c.beginPath();for(var n=0;n<p.length;n++){if(n===0)c.moveTo(p[n].x,p[n].y);else c.lineTo(p[n].x,p[n].y)}}
+   if(o.vertical && o.foot?.length){
+    const rim=o.foot
+    c.save()
+    c.lineJoin="round";c.translate(0,3);path(rim);c.closePath()
+    c.strokeStyle="#142536";c.lineWidth=3;c.stroke();c.fillStyle="#273949";c.fill()
+    c.translate(0,-3);path(rim);c.closePath()
+    c.fillStyle="#b6334b59";c.fill();c.lineWidth=1.5;c.strokeStyle="#c6dde5";c.stroke()
+    c.lineWidth=2
+    for(let k=0;k<2;k++){
+     const end=rim[k*8],opposite=rim[k*8+16]
+     c.beginPath();c.moveTo(opposite.x,opposite.y);c.lineTo(end.x,end.y)
+     c.strokeStyle=k?"#72aaff":"#ee7979";c.stroke()
+    }
+    c.restore()
+   }
    var sector=o.sector||[],ticks=o.ticks||[]
    if(sector.length){path(sector);c.closePath();c.fillStyle="#ffd469";c.globalAlpha=.22;c.fill();c.globalAlpha=1;c.strokeStyle="#ebca76";c.lineWidth=1.2;c.stroke()}
    c.strokeStyle="#b9a77e";c.lineWidth=1

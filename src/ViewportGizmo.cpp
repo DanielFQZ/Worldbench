@@ -252,6 +252,15 @@ QVariantMap Viewport::gizmoOverlay() const {
     result["axis"] = m_gizmoAxis;
     result["angle"] = m_gizmoAngle;
     const auto basis = gizmoBasis(*selected, m_gizmoMode, gizmoScaleSigns(selected->id), bool(m_builder));
+    if(vertical) {
+        QVariantList rim;
+        for(int j=0;j<32;++j) {
+            const double a=j*6.283185307179586/32.;
+            const auto p=projectPoint(center+QVector3D(std::cos(a),0,std::sin(a))*(length*.26));
+            rim.append(QVariantMap{{"x",p.x()},{"y",p.y()}});
+        }
+        result["foot"]=rim;
+    }
     QVariantList planes;
     if (m_gizmoMode != 1) {
         for (int n = 0; n < 3; ++n) {

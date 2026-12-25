@@ -204,6 +204,9 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
         update();
     }
     Q_INVOKABLE void frameWorld();
+    Q_INVOKABLE QVariantMap partitionCamera() const;
+    Q_INVOKABLE void framePartitions();
+    Q_INVOKABLE void movePartitionCamera(QPointF from, QPointF to, double zoom);
     Q_INVOKABLE bool handlesNavigation(int buttons, int modifiers) const;
     QString renderText() const;
     int rendererMode() const { return m_rendererMode; }

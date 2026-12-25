@@ -137,6 +137,9 @@ struct MeshScene {
     std::shared_ptr<const AssetLibrary> assets;
     QRect exactArea;
     QRect worldArea;
+    // Tied to the displayed snapshot, which can lag behind the editor by
+    // multiple upload batches when a partition is moved or hidden.
+    std::shared_ptr<const WorldPartitions> partitions;
     float seaSurface = 0;
     size_t waterVertices = 0;
     uint64_t sourceRevision = 0, sampleCount = 0, bufferBytes = 0;
@@ -152,6 +155,7 @@ MeshPtr buildChunkMesh(const World &world, int chunkX, int chunkZ, uint64_t revi
                        bool creationOnly = false, bool isolatedAsset = false, bool omitObjects = false,
                        bool overlayOnly = false);
 std::set<int> editedTerrainChunks(const World &world, std::set<int> *overlays = nullptr);
+MeshPtr buildSeaPreview(const MeshScene &scene, float surface);
 std::vector<MeshScene::Object> buildCreationMeshes(const World &world, uint64_t revision,
                                                    std::vector<MeshScene::Cluster> *clusters = nullptr,
                                                    const MeshScene *previous = nullptr,

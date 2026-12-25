@@ -184,14 +184,11 @@ QVariantList Editor::projectScenes() const {
         const auto id = it.key();
         const auto record = it.value().toObject();
         const bool active = id == m_sceneBook.id;
-        const auto preview = projectCover(m_sceneBook.file(id));
-        const QFileInfo info(preview);
-        auto image = QUrl::fromLocalFile(preview);
-        image.setQuery(QString::number(info.lastModified().toMSecsSinceEpoch()));
+        const auto preview=existingCover(m_sceneBook.root,id,m_sceneBook.file(id));
         result.append(QVariantMap{{"id",id},{"name",record["name"].toString()},
             {"kind","scene"},{"collection","scenes"},{"active",active},
             {"startup",m_sceneBook.index["defaultScene"]==id},{"folder",record["folder"].toString()},
-            {"thumbnail",info.exists()?image.toString():QString{}},
+            {"thumbnail",coverUrl(preview,m_sceneCoverVersions.value(id))},
             {"width",active ? m_world.width : record["width"].toInt()},
             {"depth",active ? m_world.depth : record["depth"].toInt()}});
     }
@@ -303,6 +300,8 @@ bool Editor::writeSceneBook(const QString &folder,const QString &file,const wb::
         QLockFile lease(QDir(original->root).filePath(".worldbench-scenes.lock"));
         if (!original->lock(lease,error)) return false;
         main=original->row(original->id);
+        copyCover(existingCover(original->root,original->id,original->file(original->id)),
+                  sceneCover(folder,"main",true));
         auto from=original->index["scenes"].toObject();
         if (from.size()>1 && !QDir(folder).mkpath("Scenes")) {
             error="无法创建场景目录";
@@ -315,6 +314,8 @@ bool Editor::writeSceneBook(const QString &folder,const QString &file,const wb::
             const auto other=sceneKey();
             if (!projectCopyFile(original->file(it.key()),QDir(folder).filePath("Scenes/"+other+".wbench"),error))
                 return false;
+            copyCover(existingCover(original->root,it.key(),original->file(it.key())),
+                      sceneCover(folder,other,true));
             rows[other]=it.value();
             if (original->index["defaultScene"]==it.key()) index["defaultScene"]=other;
         }
@@ -493,8 +494,18 @@ bool Editor::changeScene(const QString &id,const QString &action,const QString &
         if (!newFile.isEmpty()) error+="。副本已保留："+newFile;
         return fail(error);
     }
-    if (action=="copy" && QFileInfo::exists(projectCover(book.file(id))))
-        QFile::copy(projectCover(book.file(id)),projectCover(newFile));
+    if (action=="copy") {
+        const auto clone=QFileInfo(newFile).completeBaseName();
+        copyCover(existingCover(book.root,id,book.file(id)),sceneCover(book.root,clone,true));
+        if (id==book.id) m_pendingCoverCopies.insert(clone);
+    }
+    if (action=="delete") {
+        m_pendingCoverCopies.remove(id);
+        m_sceneCoverVersions.remove(id);
+        const auto thumbnail=sceneCover(book.root,id);
+        if (!thumbnail.isEmpty() && QFileInfo::exists(thumbnail))
+            QFile::rename(thumbnail,trash+".jpg");
+    }
     ++m_revision;
     m_status=add ? "场景已添加，双击场景卡即可打开" : "项目场景已更新";
     emit projectScenesChanged();

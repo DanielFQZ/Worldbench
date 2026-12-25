@@ -1,6 +1,7 @@
 #include "Editor.h"
 #include "Viewport.h"
 #include <QQuickItemGrabResult>
+#include <QBuffer>
 #include <QCryptographicHash>
 #include <QTimer>
 #include <QQuickWindow>
@@ -775,28 +776,101 @@ QString projectCover(const QString &path) {
     const auto key = QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256).toHex();
     return QDir(QFileInfo(QSettings().fileName()).absolutePath()).filePath("ProjectCovers/" + key + ".jpg");
 }
+// Scene IDs come from the validated manifest. Avoid redirected cache directories.
+QString sceneCover(const QString &root, const QString &id, bool create = false) {
+    if (root.isEmpty() || id.isEmpty()) return {};
+    QDir dir(root);
+    for (const char *part : {"Saved", "SceneThumbnails"}) {
+        const QFileInfo folder(dir.filePath(part));
+        if (folder.isSymLink() || folder.isJunction() ||
+            (!folder.isDir() && (!create || !dir.mkdir(part))) || !dir.cd(part)) return {};
+    }
+    const QFileInfo file(dir.filePath(id + ".jpg"));
+    if (file.isSymLink() || file.isJunction() || (file.exists() && !file.isFile())) return {};
+    return file.absoluteFilePath();
+}
+QString existingCover(const QString &root,const QString &id,const QString &scenePath) {
+    const auto file=sceneCover(root,id);
+    if (!file.isEmpty() && QFileInfo::exists(file)) return file;
+    return projectCover(scenePath); // pre.1 cached covers, or standalone scenes
+}
+QString coverUrl(const QString &file,quint64 generation=0) {
+    const QFileInfo info(file);
+    if (!info.isFile() || info.size()<=0 || info.size()>2*1024*1024 || info.isSymLink()) return {};
+    auto url=QUrl::fromLocalFile(file);
+    url.setQuery(QStringLiteral("%1-%2-%3").arg(info.lastModified().toMSecsSinceEpoch())
+                     .arg(info.size()).arg(generation));
+    return url.toString();
+}
+bool writeCover(const QString &file,const QByteArray &jpeg) {
+    if (file.isEmpty() || jpeg.isEmpty() || !QDir().mkpath(QFileInfo(file).absolutePath())) return false;
+    QSaveFile cover(file);
+    return cover.open(QIODevice::WriteOnly) && cover.write(jpeg)==jpeg.size() && cover.commit();
+}
+void copyCover(const QString &source,const QString &target) {
+    if (source.isEmpty() || target.isEmpty() || QFileInfo::exists(target)) return;
+    QFile image(source);
+    if (QFileInfo(image).isSymLink() || !image.open(QIODevice::ReadOnly) ||
+        image.size()<=0 || image.size()>2*1024*1024) return;
+    const auto bytes=image.readAll();
+    if (bytes.size()==image.size()) writeCover(target,bytes);
+}
 }
 
 void Editor::captureProjectThumbnail(const QString &path) {
-    auto *view = qobject_cast<Viewport *>(m_cameraController.data());
-    if (!view || !view->window() || !view->window()->isVisible() || !view->width() || !view->height())
+    m_pendingCoverCopies.clear();
+    const auto ticket=++m_captureTicket;
+    // Coalesce multiple saves in one event turn. Do not grab a previous
+    // scene's GPU frame while a freshly loaded scene is still uploading.
+    QTimer::singleShot(0,this,[this,path,ticket]{grabSavedScene(path,ticket,200);});
+}
+
+void Editor::grabSavedScene(const QString &path,quint64 ticket,int attempts) {
+    if (ticket!=m_captureTicket || m_path!=path || !m_projectSession || m_state!=m_savedState) return;
+    auto *view=qobject_cast<Viewport *>(m_cameraController.data());
+    if (!view || !view->window() || !m_surfaceFailure.isEmpty() || view->renderMetrics()->uploadFailed.load())
         return;
-    const auto stamp = m_revision;
-    const int w = 400;
-    m_projectGrab = view->grabToImage(QSize(w, std::clamp(qRound(w * view->height() / view->width()), 120, 512)));
-    if (!m_projectGrab) return;
-    connect(m_projectGrab.data(), &QQuickItemGrabResult::ready, this, [this, path, stamp, grab = m_projectGrab.data()] {
-        if (m_projectGrab.data() != grab) return;
-        const auto image = grab->image();
-        QTimer::singleShot(0, this, [this, grab] {
-            if (m_projectGrab.data() == grab) m_projectGrab.reset();
+    if (!view->isVisible() || !view->window()->isVisible() || view->width()<2 || view->height()<2 ||
+        !m_scene || !m_scene->revision || m_scene->epoch!=m_epoch ||
+        view->renderMetrics()->renderedMeshRevision.load()!=m_scene->revision || meshBusy()) {
+        if (attempts>0) QTimer::singleShot(50,this,[this,path,ticket,attempts]{
+            grabSavedScene(path,ticket,attempts-1);
         });
-        if (m_path != path || m_revision != stamp || image.isNull()) return;
-        const auto file = projectCover(path);
-        if (!QDir().mkpath(QFileInfo(file).absolutePath())) return;
-        QSaveFile cover(file);
-        if (cover.open(QIODevice::WriteOnly) && image.save(&cover, "JPEG", 85) && cover.commit())
-            { emit projectScenesChanged(); emit changed(); }
+        return;
+    }
+    const QSize size=view->size().toSize().scaled(512,384,Qt::KeepAspectRatio);
+    if (size.isEmpty()) return;
+    m_projectGrab=view->grabToImage(size);
+    if (!m_projectGrab) return;
+    connect(m_projectGrab.data(),&QQuickItemGrabResult::ready,this,
+            [this,path,ticket,grab=m_projectGrab.data()] {
+        if (m_projectGrab.data()!=grab) return;
+        QTimer::singleShot(0,this,[this,grab] {
+            if (m_projectGrab.data()==grab) m_projectGrab.reset();
+        });
+        if (ticket!=m_captureTicket || m_path!=path || !m_projectSession || m_state!=m_savedState) return;
+        const auto image=grab->image();
+        QByteArray jpeg;
+        QBuffer buffer(&jpeg);
+        if (image.isNull() || !buffer.open(QIODevice::WriteOnly) || !image.save(&buffer,"JPEG",85)) return;
+        const auto &book=m_sceneBook;
+        const bool stored=!book.root.isEmpty() && writeCover(sceneCover(book.root,book.id,true),jpeg);
+        if (!stored && !writeCover(projectCover(path),jpeg)) return;
+        // A child's recent-project preview must not become a fallback for
+        // the primary scene. The main and child images stay independent.
+        if (!book.root.isEmpty()) {
+            writeCover(projectCover(book.entry()+"#recent"),jpeg);
+            m_sceneCoverVersions[book.id]=ticket;
+            for (const auto &id:std::as_const(m_pendingCoverCopies)) {
+                if (book.row(id).isEmpty()) continue;
+                const auto file=sceneCover(book.root,id,true);
+                if (!file.isEmpty() && !QFileInfo::exists(file) && writeCover(file,jpeg))
+                    m_sceneCoverVersions[id]=ticket;
+            }
+            m_pendingCoverCopies.clear();
+            emit projectScenesChanged();
+        }
+        emit changed();
     });
 }
 
@@ -806,9 +880,10 @@ QVariantList Editor::recentProjects() const {
     for (auto value : array) {
         auto row = value.toObject();
         row["exists"] = QFileInfo::exists(row["path"].toString());
-        const QFileInfo cover(projectCover(row["path"].toString()));
-        if (cover.exists())
-            row["thumbnail"] = QUrl::fromLocalFile(cover.absoluteFilePath()).toString();
+        const auto path=row["path"].toString();
+        auto image=coverUrl(projectCover(path+"#recent"));
+        if (image.isEmpty()) image=coverUrl(projectCover(path));
+        if (!image.isEmpty()) row["thumbnail"]=image;
         result.append(row.toVariantMap());
     }
     return result;

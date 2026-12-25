@@ -22,6 +22,12 @@ Canvas {
         function ring(x,y,r){c.moveTo(x+r,y);c.arc(x,y,r,0,Math.PI*2)}
         c.beginPath()
         switch(kind){
+        case "partitionAdd":c.rect(3,3,18,18);line([7,12,17,12]);line([12,7,12,17]);break
+        case "partitionMagnet":line([3,15,3,4,8,4,8,15]);c.arc(12,15,4,Math.PI,0,true);line([16,15,16,4,21,4,21,15]);c.arc(12,15,9,0,Math.PI);line([3,9,8,9]);line([16,9,21,9]);break
+        case "partitionHide":case "partitionLoad":
+            line([2,12,7,7,12,6,17,7,22,12,17,17,12,18,7,17,2,12]);ring(12,12,3)
+            if(kind==="partitionLoad")line([3,3,21,21])
+            break
         case "cursor":line([5,2,20,13,13,14,10,22,5,2]);break
         case "tool0":line([1,20,9,6,15,16,19,11,23,20]);line([18,2,18,9]);line([15,5,18,2,21,5]);break
         case "tool1":line([2,17,7,10,17,10,22,17]);line([2,21,22,21]);break

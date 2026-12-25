@@ -1026,7 +1026,7 @@ void Editor::setTool(int v) {
     endStroke();
     saveBrushProfile();
     if (v>=0 && (m_placementAsset=="@water" || m_placementAsset=="@road")) m_placementAsset.clear();
-    m_tool = m_inspectionOnly ? -1 : std::clamp(v, -1, 6);
+    m_tool = m_inspectionOnly ? -1 : std::clamp(v, -1, 7);
     restoreBrushProfile();
     emit changed();
 }
@@ -1428,6 +1428,10 @@ void Editor::resetHistory() {
     m_parameterStart.reset();
     m_parameterPending.reset();
     m_creationStart.reset();
+    // A same-path reopen is also a different document generation.
+    ++m_captureTicket;
+    m_sceneCoverVersions.clear();
+    m_pendingCoverCopies.clear();
     m_thumbnailCache.clear();
     ++m_thumbnailGeneration;
     m_pendingThumbnails.clear();
@@ -2593,6 +2597,7 @@ void Editor::startMesh() {
             next->editedChunkIds = wb::editedTerrainChunks(snapshot, &next->overlayChunkIds);
         }
         next->worldArea = QRect(snapshot.originX, snapshot.originZ, snapshot.width, snapshot.depth);
+        next->partitions = snapshot.heights.partitions;
         next->seaSurface = wb::liquidSurface(snapshot.seaLevel);
         try {
             if (inspection && !snapshot.heights.instances.empty()) {

@@ -395,7 +395,36 @@ static void runProjectLibraryChecks(Editor &editor, QQuickWindow *window) {
     const auto sharedGraph=editor.world().creation.graphs.back().id;
     check(editor.addPcgVolume(sharedGraph),"bind scene graph");
     settle();
-    check(editor.save(),"save project graph links");
+    auto coverUrlFor=[&](const QString &id) {
+        for (const auto &item:editor.projectScenes()) {
+            const auto row=item.toMap();
+            if (row["id"]==id) return row["thumbnail"].toUrl();
+        }
+        return QUrl{};
+    };
+    auto readCover=[&](const QString &id) {
+        const auto url=coverUrlFor(id);
+        if (url.isEmpty()) return QByteArray{};
+        QFile file(url.toLocalFile());
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+    };
+    check(editor.save() && editor.save(),"save project graph links twice");
+    check(QTest::qWaitFor([&]{return !QImage::fromData(readCover("main")).isNull();},12000),
+          "consecutive saves publish a readable primary viewport image");
+    const auto firstUrl=coverUrlFor("main");
+    check(firstUrl.toLocalFile()==files.filePath("Maps/Saved/SceneThumbnails/main.jpg") &&
+          coverUrlFor(caves).isEmpty(),"primary thumbnail belongs to the project, empty child has no image");
+    check(editor.save() && QTest::qWaitFor([&]{return coverUrlFor("main")!=firstUrl;},12000),
+          "repeat save refreshes the scene card URL");
+    const auto mainJpeg=readCover("main");
+    if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE"))
+        check(QImage::fromData(mainJpeg).save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE")+"/scene-main.png"),
+              "primary scene image evidence");
+    check(editor.editProjectScene("main","copy","View clone") && readCover(sceneId("View clone"))==mainJpeg &&
+          coverUrlFor(sceneId("View clone")).toLocalFile()!=coverUrlFor("main").toLocalFile(),
+          "duplicate receives its own viewport image");
+    check(editor.editProjectScene(sceneId("View clone"),"delete"),"retire viewport clone");
+    check(editor.save(),"queue primary capture immediately before opening a child");
     check(editor.open(QUrl::fromLocalFile(entry)),"project entry reopens configured default");
     settle();
     check(editor.activeSceneId()==caves && editor.world().width==96 && editor.world().seaLevel==-10 &&
@@ -404,7 +433,26 @@ static void runProjectLibraryChecks(Editor &editor, QQuickWindow *window) {
           "inactive scene protects graph from deletion");
     check(editor.prepareLibraryAsset(sharedGraph),"load existing shared graph in another scene");
     check(editor.renameLibraryAsset(sharedGraph,"linked-renamed"),"rename project asset from second scene");
+    auto *camera=qobject_cast<Viewport *>(editor.cameraController());
+    check(camera!=nullptr,"scene camera exists");
+    camera->applyCamera({{"position",QJsonArray{10,45,30}},{"target",QJsonArray{0,-20,0}}});
     check(editor.setSeaLevel(6) && editor.save(),"save cave-specific sea level");
+    check(QTest::qWaitFor([&]{return !QImage::fromData(readCover(caves)).isNull();},12000),
+          "saved child receives a viewport image after GPU upload");
+    const auto childJpeg=readCover(caves);
+    if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE"))
+        check(QImage::fromData(childJpeg).save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE")+"/scene-child.png"),
+              "child scene image evidence");
+    check(readCover("main")==mainJpeg && childJpeg!=mainJpeg &&
+          coverUrlFor(caves).toLocalFile()==files.filePath("Maps/Saved/SceneThumbnails/"+caves+".jpg"),
+          "late primary work cannot overwrite a child or vice versa");
+    check(QTest::qWaitFor([&]{
+        for (const auto &card:shelf->property("entries").value<QJSValue>().toVariant().toList()) {
+            const auto row=card.toMap();
+            if (row["id"]==caves && row["thumbnail"].toUrl()==coverUrlFor(caves)) return true;
+        }
+        return false;
+    }),"browser receives child thumbnail after saving");
     auto switchTo=[&](const QString &id) {
         QSignalSpy done(&editor,&Editor::projectReadFinished);
         check(editor.openProjectScene(id) && QTest::qWaitFor([&]{return !done.isEmpty();},30000)
@@ -421,6 +469,9 @@ static void runProjectLibraryChecks(Editor &editor, QQuickWindow *window) {
           "copy all scenes and their project references");
     settle();
     const auto primary=sceneId("主场景");
+    check(readCover("main")==childJpeg && readCover(primary)==mainJpeg &&
+          coverUrlFor(primary).toLocalFile().startsWith(files.filePath("CopyMaps/")),
+          "directory copy remaps thumbnails with the scene IDs");
     check(!primary.isEmpty() && editor.exportProjectScenes(QUrl::fromLocalFile(files.path()),{"main",primary}),
           "start batch export");
     check(QTest::qWaitFor([&]{return !editor.exportBusy();},60000) &&

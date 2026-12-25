@@ -4,7 +4,7 @@ Worldbench 是一个面向大型 Minecraft 世界的开源 3D 地形与资产编
 
 ## 当前版本
 
-预览版 **[1.2.0-pre.1](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.1)** 支持多场景、分区扩图、地壳和海面编辑及地图标记。请先备份整个项目目录，1.1.0 无法读取新分区格式。详见 [开发文档 §12.89](DEVELOPMENT.md)。
+预览版 **[1.2.0-pre.2](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.2)** 支持多场景缩略图、主视口分区扩图、尺寸比例锁和节点卡片预览。请先备份整个项目目录，1.1.0 无法读取新分区格式。详见 [开发文档 §12.90](DEVELOPMENT.md)。
 
 当前正式版本为 **[1.1.0](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0)**。新增地形节点编辑、河湖与岩浆、结构路网、可共享快捷键预设和可选的 Wicked · DXR 近景光追。Minecraft 资源与导出基线为 **1.20.1**。已有用户可通过「帮助 → 检查更新」升级。开发记录见 [DEVELOPMENT.md](DEVELOPMENT.md) §12.88。
 
@@ -63,7 +63,7 @@ Worldbench is an open-source 3D terrain and asset editor for large Minecraft wor
 
 ## Current version
 
-**[1.2.0-pre.1](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.1)** adds project scenes, map partitions, crust and sea controls, and markers. Back up the entire project before upgrading. Version 1.1.0 cannot read the new partition format.
+**[1.2.0-pre.2](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.2)** adds scene thumbnails, in-viewport partition editing, aspect ratio locks and node card previews. Back up the entire project before upgrading. Version 1.1.0 cannot read the new partition format.
 
 The current stable release is **[1.1.0](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0)**. It adds node-based terrain editing, rivers, lakes and lava, structure-based road networks, shareable keymaps and optional near-field ray tracing with Wicked · DXR. Minecraft resources and export target **1.20.1**. Use Help → Check for Updates to upgrade. See [DEVELOPMENT.md](DEVELOPMENT.md) §12.88 for release details.
 

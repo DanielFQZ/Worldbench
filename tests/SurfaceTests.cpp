@@ -107,12 +107,33 @@ int main(int argc, char **argv) {
                 layout["outside"]="ocean";
                 check(sparse.applyLayout(layout,error),"ocean gap preview");
                 const auto water=make(pages[1]);
-                check(water && !water->sampleCount && water->water.size()==6,
-                      "empty ocean tile costs two triangles");
+                check(water && !water->sampleCount && water->water.empty(),
+                      "export ocean does not turn empty editor tiles into a mirror");
                 const auto mixedWater=make(pages.front());
-                for (auto v:mixedWater->water) check(v.x<=80,"ocean preview skips unloaded land");
+                check(mixedWater && mixedWater->water.empty(),"no exterior mirror in dry or unloaded partitions");
                 layout["outside"]="void";
                 check(sparse.applyLayout(layout,error),"restore void preview");
+            }
+        }
+        {
+            auto islands=wb::World::create({128,7,0,12,0,true,128});
+            auto island=[](const char *id,int pos) {
+                return QJsonObject{{"id",id},{"x",pos},{"z",pos},{"width",64},{"depth",64}};
+            };
+            QString error;
+            check(islands.applyLayout({{"outside","void"},{"regions",QJsonArray{
+                island("nw",-192),island("se",-64)}}},error),"diagonal islands");
+            const auto colors=wb::surfaceMaterials(islands);
+            for (const auto &tile:wb::planSurfaceTiles(islands,256)) {
+                for (bool interactive:{false,true}) {
+                    const auto mesh=interactive ? wb::buildInteractiveSurfaceMesh(islands,tile,colors,7,nullptr,16)
+                                                : wb::buildSurfaceMesh(islands,tile,colors,7);
+                    for (auto index:mesh->opaqueIndices) {
+                        const auto &v=mesh->opaque.at(index);
+                        check((v.x<=-127.999f && v.z<=-127.999f) || (v.x>=-64.001f && v.z>=-64.001f),
+                              "no surface or side wall between diagonal islands");
+                    }
+                }
             }
         }
         for (int fixture = 0; fixture < 10; ++fixture) {
@@ -194,6 +215,55 @@ int main(int argc, char **argv) {
                                            {"regular_step4_residual", regularResidual},
                                            {"test_ms", double(timer.elapsed())}});
             }
+        }
+        {
+            // Sparse footprint straddles both a dense-to-mixed patch boundary
+            // and a partial last tile. Test every water triangle, including
+            // the temporary drag plane submitted to Qt and Wicked.
+            auto islands=wb::World::create({32,7,12,-12,0,true,32});
+            auto island=[](QString id,int x,int width,bool hidden=false) {
+                return QJsonObject{{"id",id},{"x",x},{"z",-32},{"width",width},{"depth",64},{"unloaded",hidden}};
+            };
+            QJsonObject layout{{"outside","ocean"},{"regions",QJsonArray{island("west",-160,160),
+                island("hidden",32,32,true),island("east",128,32)}}};
+            QString error;
+            check(islands.applyLayout(layout,error),"isolated sea fixture");
+            const auto palette=wb::surfaceMaterials(islands);
+            const auto pages=wb::planSurfaceTiles(islands,128);
+            wb::MeshScene scene;
+            scene.worldArea={islands.originX,islands.originZ,islands.width,islands.depth};
+            scene.partitions=islands.heights.partitions;
+            const auto exact=QRect(-16,-16,64,32);
+            for (int mode=0;mode<3;++mode) {
+                double area=0;
+                auto verify=[&](const wb::MeshPtr &mesh) {
+                    check(mesh && mesh->water.size()%3==0,"complete sparse water triangles");
+                    for (size_t i=0;i<mesh->water.size();i+=3) {
+                        const auto &a=mesh->water[i],&b=mesh->water[i+1],&c=mesh->water[i+2];
+                        if (a.ny<.5f) continue;
+                        const float x0=std::min({a.x,b.x,c.x}),x1=std::max({a.x,b.x,c.x});
+                        check((x0>=-160 && x1<=0) || (x0>=128 && x1<=160),
+                              "sea reflection never extends across gaps or hidden partitions");
+                        check(a.y==(mode==0?18.875f:12.875f) && b.y==a.y && c.y==a.y,
+                              "all islands share the active liquid surface height");
+                        area+=std::abs((b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x))*.5;
+                    }
+                };
+                if (!mode) verify(wb::buildSeaPreview(scene,18.875f));
+                if (mode==1) for (const auto &page:pages)
+                    verify(wb::buildInteractiveSurfaceMesh(islands,page,palette,5,nullptr,32));
+                if (mode==2) {
+                    for (const auto &page:pages)
+                        verify(wb::buildSurfaceMesh(islands,page,palette,6,.5f,nullptr,exact));
+                    for (int x=-1;x<3;++x) for (int z=-1;z<1;++z)
+                        verify(wb::buildChunkMesh(islands,x,z,6));
+                }
+                check(area==192.*64,"no missing or doubled water across dense, mixed and exact seams");
+            }
+            layout["regions"]=QJsonArray{island("west",-160,160,true),island("hidden",32,32,true),island("east",128,32,true)};
+            check(islands.applyLayout(layout,error),"all islands unloaded");
+            scene.partitions=islands.heights.partitions;
+            check(wb::buildSeaPreview(scene,18.875f)->water.empty(),"all-hidden snapshot suppresses preview");
         }
         auto world = wb::World::create({257, 7, -60, 24, 0, true, 193});
         world.heights.restoreDelta(world.heights.activeLayer, world.column(0, 0), 80);

@@ -564,7 +564,11 @@ Rectangle {
                                 kind: card.modelData.kind || "open"; ink: Theme.muted
                             }
                             Image {
-                                anchors.fill:parent;fillMode:Image.PreserveAspectFit
+                                anchors.fill:parent
+                                fillMode:card.isScene ? Image.PreserveAspectCrop : Image.PreserveAspectFit
+                                clip:card.isScene
+                                cache:!card.isScene
+                                objectName:card.isScene ? "sceneThumbnail-"+card.modelData.id : ""
                                 id: thumbnail
                                 visible: !card.modelData.isFolder
                                 smooth: true

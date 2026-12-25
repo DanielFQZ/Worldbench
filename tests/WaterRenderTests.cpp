@@ -50,6 +50,15 @@ int main(int argc, char **argv) {
         auto capture = [&](const char *name) {
             std::cout << "Capture " << name << std::endl;
             settle();
+            if (qEnvironmentVariableIntValue("WB_DX12_INTEROP")==2 &&
+                qEnvironmentVariableIntValue("WB_DX12_PRESENT")==1 && QByteArrayView(name).startsWith("islands-")) {
+                const auto stats=v->renderMetrics();
+                check(QTest::qWaitFor([&] {
+                    v->update();
+                    return stats->sharedWicked && stats->sharedActive && !stats->sharedPending &&
+                           stats->sharedOutputToken.load()==stats->sharedToken.load();
+                },10000),"Wicked presents current isolated-water frame");
+            }
             const auto im = window.grabWindow();
             check(im.save(QString("test-output/") + name + ".png"), "capture effect evidence");
             return im;
@@ -368,6 +377,48 @@ int main(int argc, char **argv) {
         auto exrImage = capture("sky-exr");
         check(mean(hdrImage, exrImage, QRect(0, 0, exrImage.width(), exrImage.height() / 2)) > 20,
               "HDR and EXR float sky textures reach GPU with distinct colors");
+        // A sparse scene with an ocean export generator must leave the void
+        // untouched in the editor, both in the temporary plane and after commit.
+        auto isolated=wb::World::create({256,42,12,-12,0,true,128});
+        auto strip=[](QString id,int x) {
+            return QJsonObject{{"id",id},{"x",x},{"z",-64},{"width",64},{"depth",128}};
+        };
+        check(isolated.applyLayout({{"outside","ocean"},
+                                    {"regions",QJsonArray{strip("west",-128),strip("east",64)}}},error),
+              "two disjoint submerged strips");
+        isolated.environment.enabled=true;
+        isolated.environment.water=true;
+        isolated.environment.waterReflections=true;
+        isolated.environment.waterWaves=false;
+        isolated.environment.clouds=false;
+        isolated.environment.shadows=false;
+        isolated.environment.atmosphere=false;
+        const auto islandsPath=temp.filePath("islands.wbench");
+        check(wb::saveProject(islandsPath,isolated,error) && editor.open(QUrl::fromLocalFile(islandsPath)),
+              "open isolated partitions");
+        v->applyCamera({{"position",QJsonArray{0,190,60}},{"yaw",0},{"pitch",-72}});
+        const auto committed=capture("islands-reflection");
+        auto sample=[&](int x) {
+            const auto px=screen({float(x),12.875f,0})*window.devicePixelRatio();
+            const auto box=QRect(px.toPoint()-QPoint(12,12),QSize(24,24));
+            check(committed.rect().contains(box),"water sample in frame");
+            return box;
+        };
+        const auto gap=sample(0), west=sample(-96), east=sample(96);
+        editor.beginSeaLevelEdit();
+        check(editor.setSeaLevel(18),"drag isolated sea");
+        const auto dragging=capture("islands-preview");
+        check(v->renderMetrics()->seaPreview,"partition drag reaches GPU");
+        check(editor.endSeaLevelEdit(),"commit isolated sea");
+        const auto raised=capture("islands-raised");
+        check(!v->renderMetrics()->seaPreview,"committed partition sea replaces preview");
+        check(editor.setEnvironment({{"water",false}}),"hide isolated sea");
+        const auto off=capture("islands-off");
+        for (const auto *frame:{&committed,&dragging,&raised}) {
+            check(mean(*frame,off,gap)<1.,"void pixels remain unchanged with reflections on");
+            check(mean(*frame,off,west)>3. && mean(*frame,off,east)>3.,
+                  "real water remains visible in both isolated regions");
+        }
         std::cout << "Water renderer checks " << checks << "; " << v->renderText().toStdString() << std::endl;
     } catch (const std::exception &e) {
         std::cerr << "FAIL " << e.what() << std::endl;
