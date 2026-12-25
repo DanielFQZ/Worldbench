@@ -205,6 +205,8 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     }
     Q_INVOKABLE void frameWorld();
     Q_INVOKABLE QVariantMap partitionCamera() const;
+    Q_INVOKABLE QVariantMap mapMarkerPoint(QPointF point, bool allowGap) const;
+    Q_INVOKABLE double mapMarkerHeight(int x, int z, bool spawn) const;
     Q_INVOKABLE void framePartitions();
     Q_INVOKABLE void movePartitionCamera(QPointF from, QPointF to, double zoom);
     Q_INVOKABLE bool handlesNavigation(int buttons, int modifiers) const;

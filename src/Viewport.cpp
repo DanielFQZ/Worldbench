@@ -889,8 +889,38 @@ QVariantMap Viewport::partitionCamera() const {
     return {{"eye",m_camera},{"front",f},{"right",r},{"up",u},
             {"focal",height()*.5/std::tan(qDegreesToRadians(30.))}};
 }
+QVariantMap Viewport::mapMarkerPoint(QPointF point, bool allowGap) const {
+    if (!m_editor || m_builder || m_editor->tool()!=8 || width()<1 || height()<1 ||
+        !std::isfinite(point.x()) || !std::isfinite(point.y()) || !boundingRect().contains(point)) return {};
+    const auto &w=m_editor->world();
+    const auto f=forward(), r=right(), u=QVector3D::crossProduct(r,f);
+    const float focal=float(height()*.5/std::tan(qDegreesToRadians(30.)));
+    const auto ray=f+r*float(point.x()-width()*.5)/focal-u*float(point.y()-height()*.5)/focal;
+    const auto hit=w.raycast(m_camera,ray,150000.f);
+    if (hit.valid) return {{"x",hit.x},{"z",hit.z}};
+    // Fill and polygon markers can span ungenerated gaps. They still need
+    // a world-space cursor there, even without any triangles to pick.
+    if (!allowGap || std::abs(ray.y())<.0001f) return {};
+    const double t=(std::max(w.heights.baseHeight,w.seaLevel)+1.-m_camera.y())/ray.y();
+    if (!(t>0 && t<150000)) return {};
+    const auto x=m_camera.x()+ray.x()*t, z=m_camera.z()+ray.z()*t;
+    if (std::abs(x)>29999984 || std::abs(z)>29999984) return {};
+    return {{"x",int(std::floor(x))},{"z",int(std::floor(z))}};
+}
+double Viewport::mapMarkerHeight(int x, int z, bool spawn) const {
+    if (!m_editor) return 0;
+    const auto &w=m_editor->world();
+    if (!w.visiblePartition(x,z)) return std::max(w.heights.baseHeight,w.seaLevel)+1.;
+    if (spawn) {
+        int y=wb::World::MaxY;
+        while (y>wb::World::MinY && w.isAir(w.block(x,y-1,z))) --y;
+        return y;
+    }
+    const int top=w.columnTop(x,z,w.height(x,z));
+    return top<w.seaLevel && !w.seaExcluded(x,z) ? w.seaLevel+.875 : top+1.;
+}
 void Viewport::framePartitions() {
-    if(!m_editor || m_builder || m_editor->tool()!=7)return;
+    if(!m_editor || m_builder || m_editor->tool()<7)return;
     stopInput();
     const auto &w=m_editor->world();
     const float level=std::max(w.heights.baseHeight,w.seaLevel)+1.f;
@@ -1530,7 +1560,7 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
             }
         }
     }
-    if (m_editor->tool()!=7 && matchesShortcut(e, m_editor->shortcut("deleteTerrain")) && !m_editor->commandBusy() &&
+    if (m_editor->tool()<7 && matchesShortcut(e, m_editor->shortcut("deleteTerrain")) && !m_editor->commandBusy() &&
         !m_editor->exportBusy() && m_editor->selectedNodes().size() == 1 &&
         (m_editor->terrainDetails()["valid"].toBool() || m_editor->creationDetails()["valid"].toBool() ||
          m_editor->world().heights.layerIndex(m_editor->selectedNode()) > 0)) {
@@ -1539,7 +1569,7 @@ void Viewport::keyPressEvent(QKeyEvent *e) {
         return;
     }
     if (matchesShortcut(e, m_editor->shortcut("cancelSelection"))) {
-        if (m_editor->tool()==7 && !m_builder) {
+        if (m_editor->tool()>=7 && !m_builder) {
             m_editor->setTool(-1);
             e->accept();
             return;

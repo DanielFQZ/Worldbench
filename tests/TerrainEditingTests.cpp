@@ -49,7 +49,7 @@ static void referenceFlatten(wb::World &w, int x, int z, int target, const wb::B
         if (y < target && !pinned[y + 64]) continue;
         auto block = y == target ? cap : y < target ?
             (o.fillHoles && target - y <= o.fillDepth && w.isAir(oldBlock) ? wb::Stone : oldBlock) :
-            (w.isAir(oldBlock) ? oldBlock : wb::Air);
+            (w.isAir(oldBlock) ? oldBlock : w.naturalBlock(x,y,z,target));
         if (w.terrainBlock(x, y, z, target) == block) continue;
         const auto key = w.key(x, y, z);
         if (w.naturalBlock(x, y, z, target) == block) {
@@ -66,6 +66,58 @@ int main(int argc, char **argv) {
                   wb::terrainMemoryBudget(16ull << 30, 101) == wb::terrainMemoryBudget(16ull << 30, 80), "invalid preference values are bounded");
         check(wb::terrainMemoryBudget(0, 50) == 512ull * 1024 * 1024, "hardware query failure uses bounded fallback");
         terrainLayerChecks();
+        {
+            auto w=wb::World::create({128,42,12,17,0,true,128});
+            const auto id=QStringLiteral("terrain-foundation");
+            auto edits=std::make_shared<wb::TerrainEdits>(128,128);
+            edits->heights.set(w.column(0,0),-22);
+            edits->heights.set(w.column(1,0),-6);
+            edits->updateBounds();
+            w.heights.foundation=edits;
+            wb::TerrainStroke flatten(w,id);
+            flatten.stamp({true,0,-5,0,{}, {0,1,0},wb::Sand},1,2,4,wb::Stone,false);
+            check(flatten.stamp({true,1,11,0,{}, {0,1,0},wb::Sand},1,2,4,wb::Stone,false),
+                  "flatten submerged terrain");
+            const auto cmd=flatten.finish("flatten to sea");
+            const int bed=w.height(1,0);
+            check(bed<11 && w.layerCells.empty() && wb::editedTerrainChunks(w).empty(),
+                  "flooded sculpt does not pin voxel chunks");
+            for(int y=bed+1;y<=12;++y)check(w.block(1,y,0)==wb::Water,"continuous water after flatten");
+            w.apply(cmd,false);
+            check(w.height(1,0)==11 && w.block(1,12,0)==wb::Water,"undo submerged flatten");
+            w.apply(cmd,true);
+            check(w.height(1,0)==bed && w.block(1,bed+1,0)==wb::Water,"redo submerged flatten");
+            wb::TerrainStroke smooth(w,id);
+            check(smooth.stamp({true,0,-5,0,{}, {0,1,0},wb::Sand},5,3,4,wb::Stone,false),
+                  "smooth a flooded edge");
+            smooth.finish("wet smooth");
+            check(w.layerCells.empty() && wb::editedTerrainChunks(w).empty(),"no false cavities after smoothing");
+            QString error;
+            auto legacy=wb::World::create({128,42,12,17,0,true,128});
+            check(legacy.applyLayout({{"outside","void"},{"regions",QJsonArray{QJsonObject{
+                {"id","center"},{"x",-64},{"z",-64},{"width",128},{"depth",128}}}}},error),"old sea layout");
+            auto old=std::make_shared<wb::TerrainEdits>(128,128);
+            for(int x=0;x<3;++x)old->heights.set(legacy.column(x,0),-22);
+            for(int y=-4;y<=12;++y)old->cells[legacy.key(0,y,0)]=wb::Air;
+            for(int y=-4;y<=3;++y)old->cells[legacy.key(1,y,0)]=wb::Air;
+            old->cells[legacy.key(0,-9,0)]=wb::Air;
+            old->cells[legacy.key(2,7,0)]=wb::Air;
+            old->updateBounds();
+            legacy.heights.foundation=old;
+            legacy.setBlock(2,12,0,wb::Air);
+            auto data=wb::projectMetadata(legacy,true);
+            wb::World loaded;
+            check(wb::decodeProjectMetadata(data,loaded,error,nullptr) && loaded.block(0,12,0)==wb::Air,
+                  "new maps retain explicit brush air");
+            data.remove("naturalSculptWater");
+            check(wb::decodeProjectMetadata(data,loaded,error,nullptr),"open legacy submerged edits");
+            for(int x:{0,1})for(int y=-4;y<=12;++y)
+                check(loaded.block(x,y,0)==wb::Water,"repair both dry shafts and floating water");
+            check(loaded.block(0,-9,0)==wb::Air && loaded.block(2,7,0)==wb::Air &&
+                  loaded.block(2,12,0)==wb::Air,"cave, detached air and explicit edit remain intact");
+            loaded.seaLevel=-6;
+            check(loaded.block(0,0,0)==wb::Air,"repaired columns track sea level");
+        }
         wb::WorldOptions options; options.width = 512; options.baseHeight = 24; options.flat = true;
         // Existing material-only records must no longer pin whole exact chunks.
         auto materialOnly = wb::World::create(options);

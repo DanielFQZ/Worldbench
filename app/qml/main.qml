@@ -606,12 +606,11 @@ ApplicationWindow {
         visible: !win.projectHubOpen
         ToolRail {
             onMapRequested:mode=>{
-                const closePartitions=editor.tool===7
+                const target=mode==="partitions"?7:8
+                const closeTool=editor.tool===target
                 editor.beginPlacement("")
-                if(mode==="partitions"){
-                    if(!closePartitions)editor.tool=7
-                    editor.cameraController?.forceActiveFocus()
-                }else mapWindow.open()
+                if(!closeTool)editor.tool=target
+                editor.cameraController?.forceActiveFocus()
             }
             visible:win.sceneVisible; Layout.preferredWidth: 46; Layout.fillHeight: true }
         Pane {
@@ -622,9 +621,9 @@ ApplicationWindow {
             visible: win.sceneVisible && (editor.tool >= 0 || water || road)
             Layout.preferredWidth: Math.min(256, win.width * .36); Layout.fillHeight: true; padding: 0
             background: Rectangle { color: Theme.panel; border.color: Theme.border }
-            Item {id:partitionSettings;anchors.fill:parent;visible:editor.tool===7}
+            Item {id:mapToolSettings;anchors.fill:parent;visible:editor.tool>=7}
             WorkbenchScrollView {
-                visible:editor.tool!==7
+                visible:editor.tool<7
                 id: brushScroll; anchors.fill: parent; clip: true; contentWidth: availableWidth
                 readonly property int activeMode:toolSettings.road?8:toolSettings.water?7:editor.tool
                 onActiveModeChanged:if(contentItem)contentItem.contentY=0
@@ -733,7 +732,7 @@ ApplicationWindow {
                     building:win.inBuilder;title:win.activeAsset.name||qsTr("资产编辑器");opened:!!win.activeId&&!win.projectHubOpen
                     onSaveRequested:{win.requestActivate();saveSelection.showChanges()}
                     Component.onCompleted:win.editorSplit=assetHost
-                    primary: ViewportPane {id:sceneViewport;visible:win.sceneVisible;partitionPanel:partitionSettings}
+                    primary: ViewportPane {id:sceneViewport;visible:win.sceneVisible;mapToolPanel:mapToolSettings}
                     content: CreationPanel {
                         id:creationPanel
                         anchors.fill:parent;asset:win.activeAsset
@@ -811,22 +810,6 @@ ApplicationWindow {
             newWorldDialog.sceneOnly=true
             newWorldDialog.open()
         }
-    }
-    Popup {
-        id:mapWindow;objectName:"mapWindow"
-        anchors.centerIn:parent
-        width:parent.width-24;height:parent.height-24
-        modal:true;focus:true;padding:1
-        closePolicy:Popup.CloseOnEscape
-        background:Rectangle{color:Theme.border;radius:4}
-        contentItem:Loader{
-            id:mapLoader
-            active:mapWindow.visible
-            source:"MapMarkers.qml"
-            onLoaded:item.forceActiveFocus()
-            Connections{target:mapLoader.item;function onCloseRequested(){mapWindow.close()}}
-        }
-        Connections{target:editor;function onWorldReset(){mapWindow.close()}}
     }
     NewWorldDialog { id:newWorldDialog;anchors.centerIn:parent;onProjectCreated:win.projectHubOpen=false }
     MinecraftImportDialog { id:minecraftDialog; anchors.centerIn:parent }

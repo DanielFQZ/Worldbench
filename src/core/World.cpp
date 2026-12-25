@@ -622,9 +622,16 @@ void Stroke::reshapeSurface(int x, int z, int target, const BrushOptions &o) {
             changeCell(x, y, z,
                        o.fillHoles && target - y <= std::clamp(o.fillDepth, 1, 383) && world.isAir(b) ? Stone
                                                                                                       : b, currentHeight);
-        } else
-            changeCell(x, y, z, world.isAir(original[y - World::MinY]) ? original[y - World::MinY] : Air,
-                       currentHeight);
+        } else {
+            // Lowering a heightfield exposes the natural column. Persisting Air
+            // in water would carve a dry shaft and pin a full-detail mesh.
+            // Keep explicit air (including cavities) and imported block edits.
+            const auto old = original[y - World::MinY];
+            if (!world.imported && !pinned[y - World::MinY]) continue;
+            const auto cleared = !world.imported && world.naturalBlock(x,y,z,currentHeight)==Water
+                               ? Water : Air;
+            changeCell(x, y, z, world.isAir(old) ? old : cleared, currentHeight);
+        }
     }
 }
 bool Stroke::stamp(const Hit &hit, int tool, int radius, int strength, Block mat, bool reverse,

@@ -156,17 +156,15 @@ void cutExactArea(ChunkMesh &mesh, const World &w, const QRect &area) {
                     const float next = std::min(stop, float(column + 1));
                     const int x = side < 2 ? (side == 0 ? area.left() : area.right()) : column;
                     const int z = side >= 2 ? (side == 2 ? area.top() : area.bottom()) : column;
-                    // Adjacent empty rectangles are clipped in separate passes.
-                    // A seam emitted here survives subsequent cuts, so only
-                    // join an edge if the retained column really exists.
-                    if (w.heights.partitions && w.heights.partitions->sparse &&
+                    // Only join two populated surfaces here. Exterior walls
+                    // follow the surviving rim after every cut has completed.
+                    if (!w.visiblePartition(x,z) ||
                         !w.visiblePartition(x + (side == 1) - (side == 0),
                                             z + (side == 3) - (side == 2))) {
                         cursor = next;
                         continue;
                     }
-                    const float height = w.visiblePartition(x,z)
-                        ? displayHeight(w, x, z, w.height(x, z)) : float(World::MinY);
+                    const float height = displayHeight(w, x, z, w.height(x, z));
                     auto p0 = interpolate(a, b, (cursor - start) / (end - start));
                     auto p1 = interpolate(a, b, (next - start) / (end - start));
                     auto p2 = p1, p3 = p0;
@@ -203,6 +201,96 @@ void cutExactArea(ChunkMesh &mesh, const World &w, const QRect &area) {
             remaining = clip(remaining, side, true);
         }
     }
+}
+
+// Derive walls from the final top triangles. Both preview fans and RTIN
+// patches use half-column borders, and clipping can introduce fractional
+// endpoints. Using those very endpoints keeps the walls attached to the rim
+// and lets exact chunks and cave meshes own their cutouts.
+void appendExposedSides(ChunkMesh &mesh, const World &w, const SurfaceMaterials &materials,
+                        const QRect &r, bool mixed) {
+    const int west=w.originX, north=w.originZ, east=west+w.width, south=north+w.depth;
+    if (!mixed && r.x()!=west && r.y()!=north &&
+        r.x()+r.width()!=east-1 && r.y()+r.height()!=south-1) return;
+    struct Span {
+        bool alongZ;
+        int plane, outward;
+        float start, end, y0, y1;
+    };
+    std::vector<Span> spans;
+    auto edge = [&](const Vertex &a, const Vertex &b, const Vertex &opposite) {
+        const bool alongZ=a.x==b.x;
+        if (!alongZ && a.z!=b.z) return;
+        const float plane=alongZ ? a.x : a.z;
+        const int k=int(plane);
+        const bool outer=alongZ ? k==west || k==east : k==north || k==south;
+        if (k!=plane || (!outer && (!mixed || k%16))) return;
+        const float interior=alongZ ? opposite.x : opposite.z;
+        if (interior==plane) return;
+        const int direction=interior<plane ? 1 : -1;
+        const bool swap=alongZ ? a.z>b.z : a.x>b.x;
+        const auto &p=swap?b:a, &q=swap?a:b;
+        const float lo=alongZ ? p.z : p.x, hi=alongZ ? q.z : q.x;
+        if (hi<=lo) return;
+        auto y=[&](float u) {
+            if (u==lo) return p.y;
+            if (u==hi) return q.y;
+            return p.y+(q.y-p.y)*((u-lo)/(hi-lo));
+        };
+        for (float t=lo;t<hi;) {
+            const int cell=int(std::floor(t));
+            const float next=mixed ? std::min(hi,float((floorDiv(cell,16)+1)*16)) : hi;
+            const int inner=k-(direction>0), outerCell=inner+direction;
+            if ((!mixed || (alongZ ? w.visiblePartition(inner,cell) && !w.visiblePartition(outerCell,cell)
+                                   : w.visiblePartition(cell,inner) && !w.visiblePartition(cell,outerCell))))
+                spans.push_back({alongZ,k,direction,t,next,y(t),y(next)});
+            t=next;
+        }
+    };
+    for (size_t i=0;i<mesh.opaqueIndices.size();i+=3) {
+        const auto &a=mesh.opaque[mesh.opaqueIndices[i]], &b=mesh.opaque[mesh.opaqueIndices[i+1]],
+                   &c=mesh.opaque[mesh.opaqueIndices[i+2]];
+        if (!a.ny && !b.ny && !c.ny) continue;
+        edge(a,b,c);
+        edge(b,c,a);
+        edge(c,a,b);
+    }
+    if (spans.empty()) return;
+    std::sort(spans.begin(),spans.end(),[](const Span &a,const Span &b) {
+        return std::tie(a.alongZ,a.plane,a.outward,a.start)<std::tie(b.alongZ,b.plane,b.outward,b.start);
+    });
+    constexpr float base=World::MinY;
+    const auto stone=materials.colors.at(Stone);
+    for (size_t i=0;i<spans.size();) {
+        Span s=spans[i++];
+        // Most flat maps only need two quads per exposed patch edge.
+        while (i<spans.size() && s.y0==s.y1) {
+            const auto &n=spans[i];
+            if (n.alongZ!=s.alongZ || n.plane!=s.plane || n.outward!=s.outward ||
+                n.start!=s.end || n.y0!=s.y1 || n.y1!=s.y1) break;
+            s.end=n.end;
+            ++i;
+        }
+        if (std::max(s.y0,s.y1)<=base) continue;
+        const float nx=s.alongZ?float(s.outward):0.f, nz=s.alongZ?0.f:float(s.outward);
+        auto band=[&](float top0,float top1,float bottom0,float bottom1,const QVector4D &color) {
+            if (top0<=bottom0 && top1<=bottom1) return;
+            auto v=[&](float t,float y) {
+                return Vertex{s.alongZ?float(s.plane):t,y,s.alongZ?t:float(s.plane),
+                              nx,0,nz,color.x(),color.y(),color.z(),1,-1,-1};
+            };
+            const auto k=uint32_t(mesh.opaque.size());
+            mesh.opaque.insert(mesh.opaque.end(),{v(s.start,top0),v(s.end,top1),v(s.end,bottom1),v(s.start,bottom0)});
+            const bool reverse=s.alongZ ? nx<0 : nz>0;
+            if (top1>bottom1) mesh.opaqueIndices.insert(mesh.opaqueIndices.end(),{k,k+(reverse?2u:1u),k+(reverse?1u:2u)});
+            if (top0>bottom0) mesh.opaqueIndices.insert(mesh.opaqueIndices.end(),{k,k+(reverse?3u:2u),k+(reverse?2u:3u)});
+        };
+        const float y0=std::max(base,s.y0-4.f), y1=std::max(base,s.y1-4.f);
+        const auto soil=materials.colors.at((s.y0+s.y1)*.5f<=w.seaLevel+2 ? Sand : Dirt);
+        band(s.y0,s.y1,y0,y1,soil);
+        band(y0,y1,base,base,stone);
+    }
+    mesh.lower.setY(base);
 }
 
 // Sparse patch planning is proportional to 16x16 ownership cells. Keep the
@@ -828,7 +916,7 @@ MeshPtr buildInteractiveSurfaceMesh(const World &w, const FarTile &tile, const S
     }
     mesh->referenceVertices = mesh->opaque.size();
     cuts.clip(*mesh,w);
-    if (!cuts.hidden.empty()) mesh->lower.setY(float(World::MinY));
+    appendExposedSides(*mesh,w,in,r,!cuts.hidden.empty());
     mesh->center = (mesh->lower + mesh->upper) * .5f;
     return mesh;
 }
@@ -858,7 +946,12 @@ MeshPtr refreshPlacementSurface(const World &w, const FarTile &tile, const Surfa
                                 const std::set<int> &columns, uint64_t revision, bool colorOnly) {
     if (colorOnly && tile.mesh->surfaceLighting)
         return recolorSurface(w, tile, materials, revision);
-    if (!colorOnly && (tile.mesh->surfaceLighting || !tile.mesh->editCutouts.empty()))
+    // A new hole through an already extruded rim needs a fresh pre-wall
+    // clipping cache. Later changes can reuse that cache directly.
+    const bool newRimHole=!colorOnly && !tile.mesh->beforeHoles && tile.mesh->lower.y()==World::MinY &&
+        w.generated && std::any_of(w.generated->surfaceHoles.begin(), w.generated->surfaceHoles.end(),
+           [&](const auto &hole){return tile.area.adjusted(-1,-1,1,1).intersects(hole);});
+    if (!colorOnly && (newRimHole || tile.mesh->surfaceLighting || !tile.mesh->editCutouts.empty()))
         return buildSurfaceMesh(w, tile, materials, revision, 1.f, nullptr,
                                 tile.mesh->surfaceCutout, tile.mesh->editCutouts);
     auto mesh = std::make_shared<ChunkMesh>(*tile.mesh);
@@ -907,6 +1000,8 @@ MeshPtr refreshPlacementSurface(const World &w, const FarTile &tile, const Surfa
     mesh->surfaceGeometry = std::make_shared<const char>(0);
     const auto exact = mesh->surfaceCutout;
     clipHoles(*mesh, w, r, exact);
+    if (tile.mesh->beforeHoles)
+        appendExposedSides(*mesh,w,materials,r,w.heights.partitions && w.heights.partitions->sparse);
     mesh->lower.setY(World::MaxY);
     mesh->upper.setY(World::MinY);
     for (const auto *part : {&mesh->opaque, &mesh->water})
@@ -1169,7 +1264,7 @@ MeshPtr buildSurfaceMesh(const World &w, const FarTile &tile, const SurfaceMater
             mesh->opaqueIndices.insert(mesh->opaqueIndices.end(), {a, b, c});
     }
     // Extend the outermost column centres by half a block, keeping height fixed.
-    // There are no full-depth skirts or averaging/downsampling of source heights.
+    // The final perimeter below follows the clipped half-column strips.
     auto strip = [&](int x0, int z0, int x1, int z1, float dx, float dz) {
         const auto a = vertex(x0, z0), b = vertex(x1, z1);
         auto p = mesh->opaque[a], q = mesh->opaque[b];
@@ -1225,6 +1320,7 @@ MeshPtr buildSurfaceMesh(const World &w, const FarTile &tile, const SurfaceMater
     mesh->surfaceCutout = exactArea;
     mesh->editCutouts = editCutouts;
     clipHoles(*mesh, w, tile.area, exactArea);
+    appendExposedSides(*mesh,w,in,r,!cuts.hidden.empty());
     mesh->referenceVertices = std::min(referenceVertices, mesh->opaque.size());
     if (!appendSeaSurface(*mesh, w, tile, grid, in.colors.at(Water), exactArea, cancelled, editCutouts))
         return {};

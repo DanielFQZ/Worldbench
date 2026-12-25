@@ -136,6 +136,63 @@ int main(int argc, char **argv) {
                 }
             }
         }
+        {
+            // Independently integrate every vertical triangle, split by
+            // outward normal. A missing, doubled or internal span changes the
+            // area or its visibility on one of the two sides.
+            auto w=wb::World::create({128,7,-30,24,0,true,128});
+            auto region=[](const char *id,int x,int z,int width,int depth,bool unloaded=false){
+                return QJsonObject{{"id",id},{"x",x},{"z",z},{"width",width},{"depth",depth},{"unloaded",unloaded}};
+            };
+            QString error;
+            check(w.applyLayout({{"outside","void"},{"regions",QJsonArray{
+                region("north",-128,-128,256,64),region("south",-128,64,256,64),
+                region("west",-128,-64,64,128),region("east",64,-64,64,128),
+                region("unloaded",-64,-64,128,128,true),region("remote",192,64,32,32)}}},error),
+                "island and unloaded hole");
+            const auto colors=wb::surfaceMaterials(w);
+            const auto tiles=wb::planSurfaceTiles(w,128);
+            const QRect exact(-128,-128,80,48), edit(112,80,16,32);
+            for(int mode:{0,1,2}) {
+                double measured[4]={}, expected[4]={};
+                auto ready=[&](int x,int z) {
+                    return mode==2 && (exact.contains(x,z) || edit.contains(x,z));
+                };
+                for(int z=w.originZ;z<w.originZ+w.depth;++z)
+                    for(int x=w.originX;x<w.originX+w.width;++x) {
+                        if(!w.visiblePartition(x,z) || ready(x,z))continue;
+                        for(int side=0;side<4;++side)
+                            if(!w.visiblePartition(x+(side==1)-(side==0),z+(side==3)-(side==2)))
+                                expected[side]+=w.height(x,z)+1-wb::World::MinY;
+                    }
+                for(const auto &tile:tiles) {
+                    const auto mesh=mode==0 ? wb::buildInteractiveSurfaceMesh(w,tile,colors,1,nullptr,32)
+                                            : wb::buildSurfaceMesh(w,tile,colors,2,1.f,nullptr,
+                                                  mode==2?exact:QRect{},mode==2?std::vector<QRect>{edit}:std::vector<QRect>{});
+                    for(size_t i=0;i<mesh->opaqueIndices.size();i+=3) {
+                        const auto &a=mesh->opaque[mesh->opaqueIndices[i]], &b=mesh->opaque[mesh->opaqueIndices[i+1]],
+                                   &c=mesh->opaque[mesh->opaqueIndices[i+2]];
+                        if (a.ny || b.ny || c.ny)continue;
+                        const auto n=QVector3D::crossProduct({b.x-a.x,b.y-a.y,b.z-a.z},{c.x-a.x,c.y-a.y,c.z-a.z});
+                        if(n.lengthSquared()==0)continue; // equal-height exact transition
+                        const int side=a.nx<0?0:a.nx>0?1:a.nz<0?2:3;
+                        const float x=(a.x+b.x+c.x)/3,z=(a.z+b.z+c.z)/3;
+                        const int innerX=int(std::floor(x-a.nx*.25f)),innerZ=int(std::floor(z-a.nz*.25f));
+                        check(w.visiblePartition(innerX,innerZ) && !ready(innerX,innerZ) &&
+                              !w.visiblePartition(innerX+int(a.nx),innerZ+int(a.nz)),
+                              "walls only along unclaimed exterior boundaries");
+                        check(n.x()*a.nx+n.z()*a.nz>0 && a.a==1 && a.u<0 && mesh->lower.y()==wb::World::MinY,
+                              "exterior faces point outward, use solid materials and expand culling bounds");
+                        measured[side]+=.5*n.length();
+                    }
+                }
+                for(int side=0;side<4;++side) {
+                    if(std::abs(measured[side]-expected[side])>.01)
+                        std::cerr<<"wall mode "<<mode<<" side "<<side<<" area "<<measured[side]<<" expected "<<expected[side]<<'\n';
+                    check(std::abs(measured[side]-expected[side])<.01,"all exterior walls are drawn once");
+                }
+            }
+        }
         for (int fixture = 0; fixture < 10; ++fixture) {
             const int n = 32;
             wb::SurfaceGrid g{n, std::vector<float>((n + 1) * (n + 1))};
@@ -280,6 +337,11 @@ int main(int argc, char **argv) {
         for (const auto &tile : tiles) {
             auto mesh = wb::buildSurfaceMesh(world, tile, in, 1);
             for (auto p : mesh->opaque) {
+                if (!p.ny) {
+                    check(p.x==world.originX || p.x==world.originX+world.width ||
+                          p.z==world.originZ || p.z==world.originZ+world.depth,"vertical vertices on world perimeter");
+                    continue;
+                }
                 auto [it, inserted] = positions.emplace(std::pair(p.x, p.z), p.y);
                 if (!inserted) {
                     ++reused;
@@ -293,6 +355,11 @@ int main(int argc, char **argv) {
                 auto a = mesh->opaque[mesh->opaqueIndices[i]], b = mesh->opaque[mesh->opaqueIndices[i + 1]],
                      c = mesh->opaque[mesh->opaqueIndices[i + 2]];
                 double d = (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x);
+                if (!a.ny && !b.ny && !c.ny) {
+                    check(d==0 && std::max({a.y,b.y,c.y})>std::min({a.y,b.y,c.y}),
+                          "exterior triangles have height and zero XZ footprint");
+                    continue;
+                }
                 check(d != 0, "cropped triangles have nonzero area");
                 area += std::abs(d) * .5;
                 // Independent quarter-cell checks on the actual world-space
@@ -340,7 +407,8 @@ int main(int argc, char **argv) {
                         check(!(x > cutout.x() + .0001 && x < cutout.x() + cutout.width() - .0001 &&
                                 z > cutout.y() + .0001 && z < cutout.y() + cutout.height() - .0001),
                               "continuous surface never covers ready voxel/cave region");
-                    } else
+                    } else if (!((a.x==b.x && b.x==c.x && (a.x==world.originX || a.x==world.originX+world.width)) ||
+                                 (a.z==b.z && b.z==c.z && (a.z==world.originZ || a.z==world.originZ+world.depth))))
                         check(std::min({a.y, b.y, c.y}) >= 25,
                               "transition joins surface tops without world-depth skirts");
                 }
@@ -399,9 +467,14 @@ int main(int argc, char **argv) {
         check(afterColor->surfaceColors.pixelColor(35, 37) != grassColor &&
                   afterColor->surfaceColors.pixelColor(34, 37) == grassColor,
               "one-column material edits survive sparse adaptive geometry");
-        for (const auto &v : afterColor->opaque)
+        for (const auto &v : afterColor->opaque) {
+            if (!v.ny) {
+                check(v.u<0 && v.v<0 && v.a==1, "sides do not repeat the upper texture or its emission");
+                continue;
+            }
             check(v.u >= 0 && v.u <= 1 && v.v >= 0 && v.v <= 1 && v.r == 1 && v.g == 1 && v.b == 1,
                   "surface page coordinates cover geometry without applying tint twice");
+        }
         {
             auto imported = wb::World::create({32, 7, 30, 24, 0, true, 32});
             imported.heights.assign(std::vector<int16_t>(32 * 32, 24));
@@ -827,7 +900,7 @@ int main(int argc, char **argv) {
         auto edgeVertices=[](const wb::MeshPtr &mesh, bool vertical, float coordinate) {
             std::map<float,float> result;
             for(const auto &v:mesh->opaque)
-                if ((vertical?v.x:v.z)==coordinate) result[vertical?v.z:v.x]=v.y;
+                if (v.ny>0 && (vertical?v.x:v.z)==coordinate) result[vertical?v.z:v.x]=v.y;
             return result;
         };
         auto build=[&](int i, const auto &edges) {

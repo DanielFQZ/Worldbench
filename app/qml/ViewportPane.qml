@@ -9,7 +9,7 @@ Rectangle {
     anchors.fill: parent
     color: Theme.window
     property var controller: editor
-    property Item partitionPanel
+    property Item mapToolPanel
     readonly property alias sceneView: viewport
     function focusViewport(){viewport.forceActiveFocus()}
     ColumnLayout {
@@ -33,7 +33,7 @@ Rectangle {
                     Label{text:editor.layerDetails.width+" × "+editor.layerDetails.depth;color:Theme.muted;font.pixelSize:11;Layout.fillWidth:true;elide:Text.ElideRight}
                     Repeater {
                         model:[{glyph:"move",hint:qsTr("位移 · W")},{glyph:"rotate",hint:qsTr("旋转 · E")},{glyph:"scale",hint:qsTr("局部轴缩放 · R")}]
-                        ViewportIconButton {required property var modelData;required property int index;objectName:"transformMode"+index;glyph:modelData.glyph;hint:modelData.hint;visible:editor.tool!==7 && ((index===0 && ["terrain-foundation","scene-sea"].includes(editor.selectedNode))||editor.terrainDetails.valid||(editor.creationDetails.valid && !["roadNetworks","waterSystems"].includes(editor.creationDetails.kind) && (index===0 || !["waterNodes","roadNodes"].includes(editor.creationDetails.kind))));checkable:true;checked:viewport.gizmoMode===index;onClicked:{editor.tool=-1;viewport.gizmoMode=index;viewport.forceActiveFocus()}}
+                        ViewportIconButton {required property var modelData;required property int index;objectName:"transformMode"+index;glyph:modelData.glyph;hint:modelData.hint;visible:editor.tool<7 && ((index===0 && ["terrain-foundation","scene-sea"].includes(editor.selectedNode))||editor.terrainDetails.valid||(editor.creationDetails.valid && !["roadNetworks","waterSystems"].includes(editor.creationDetails.kind) && (index===0 || !["waterNodes","roadNodes"].includes(editor.creationDetails.kind))));checkable:true;checked:viewport.gizmoMode===index;onClicked:{editor.tool=-1;viewport.gizmoMode=index;viewport.forceActiveFocus()}}
                     }
                     ViewportIconButton {objectName:"snapToggle";glyph:"magnet";hint:qsTr("变换吸附 · 位移4格 / 旋转15° / 缩放10%（Ctrl临时开启）");checkable:true;checked:viewport.snapEnabled;onClicked:{viewport.snapEnabled=!viewport.snapEnabled;viewport.forceActiveFocus()}}
                     Rectangle{Layout.preferredWidth:1;Layout.preferredHeight:16;color:Theme.border;Layout.margins:5}
@@ -122,7 +122,7 @@ Rectangle {
                         onClicked:{viewport.transparentWater=!viewport.transparentWater;viewport.forceActiveFocus()}
                     }
                     ViewportIconButton {objectName:"environmentToggle";glyph:"sun";hint:qsTr("环境光照预览 · 参数见环境组件");checkable:true;checked:editor.environmentDetails.enabled;onClicked:editor.setEnvironment({enabled:!editor.environmentDetails.enabled})}
-                    ViewportIconButton {objectName:"frameWorld";glyph:"map";hint:qsTr("显示全图 · 双击远处地表进入精确编辑");onClicked:{if(editor.tool===7)viewport.framePartitions();else viewport.frameWorld();viewport.forceActiveFocus()}}
+                    ViewportIconButton {objectName:"frameWorld";glyph:"map";hint:qsTr("显示全图 · 双击远处地表进入精确编辑");onClicked:{if(editor.tool>=7)viewport.framePartitions();else viewport.frameWorld();viewport.forceActiveFocus()}}
                     ViewportIconButton {glyph:"focus";hint:qsTr("聚焦 · F");onClicked:{viewport.focusTarget();viewport.forceActiveFocus()}}
                     ViewportIconButton {glyph:"reset";hint:qsTr("重置视角");onClicked:{viewport.resetCamera();viewport.forceActiveFocus()}}
                     ViewportIconButton {objectName:"viewportStatsToggle";glyph:"stats";hint:qsTr("显示 / 隐藏渲染统计");checkable:true;checked:diagnostics.visible;onClicked:diagnostics.visible=!diagnostics.visible}
@@ -138,12 +138,17 @@ Rectangle {
                     if(viewport.gizmoMode!==0 && (["waterNodes","roadNodes"].includes(editor.creationDetails.kind) || ["terrain-foundation","scene-sea"].includes(editor.selectedNode)))viewport.gizmoMode=0
                 }
             }
-            CreationBoundsOverlay {anchors.fill:parent;viewport:viewport;visible:editor.tool!==7}
-            GizmoOverlay {anchors.fill:parent;viewport:viewport;visible:editor.tool!==7}
+            CreationBoundsOverlay {anchors.fill:parent;viewport:viewport;visible:editor.tool<7}
+            GizmoOverlay {anchors.fill:parent;viewport:viewport;visible:editor.tool<7}
             Loader {
                 anchors.fill:parent
-                active:editor.tool===7 && !!root.partitionPanel && root.visible
-                sourceComponent:MapPartitions {view:viewport;panel:root.partitionPanel}
+                active:editor.tool===7 && !!root.mapToolPanel && root.visible
+                sourceComponent:MapPartitions {view:viewport;panel:root.mapToolPanel}
+            }
+            Loader {
+                anchors.fill:parent
+                active:editor.tool===8 && !!root.mapToolPanel && root.visible
+                sourceComponent:MapMarkers {view:viewport;panel:root.mapToolPanel}
             }
             WorkbenchButton {
                 objectName:"retryTerrainUpload";visible:viewport.uploadFailed

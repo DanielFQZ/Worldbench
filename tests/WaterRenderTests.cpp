@@ -1,6 +1,7 @@
 #include "Editor.h"
 #include "Viewport.h"
 #include "core/Project.h"
+#include "core/ProjectFormat.h"
 #include "third_party/tinyexr.h"
 #include <QDir>
 #include <QFile>
@@ -419,6 +420,42 @@ int main(int argc, char **argv) {
             check(mean(*frame,off,west)>3. && mean(*frame,off,east)>3.,
                   "real water remains visible in both isolated regions");
         }
+        // Recreate a flattened basin with dry columns and suspended water
+        // from a pre.2 scene. Compare it to an unedited sea at the same bed.
+        auto carved=wb::World::create({128,42,12,17,0,true,128});
+        check(carved.applyLayout({{"outside","void"},{"regions",QJsonArray{QJsonObject{
+            {"id","basin"},{"x",-64},{"z",-64},{"width",128},{"depth",128}}}}},error),"partitioned basin");
+        auto edits=std::make_shared<wb::TerrainEdits>(128,128);
+        for(int z=-32;z<32;++z)for(int x=-48;x<48;++x) {
+            edits->heights.set(carved.column(x,z),-48);
+            if(x<16)for(int y=-30;y<=(x<0?12:-5);++y)edits->cells[carved.key(x,y,z)]=wb::Air;
+        }
+        edits->updateBounds();
+        carved.heights.foundation=edits;
+        carved.environment.water=true;
+        carved.environment.waterReflections=false;
+        carved.environment.waterWaves=false;
+        carved.environment.shadows=false;
+        carved.environment.atmosphere=false;
+        auto before=wb::projectMetadata(carved,true);
+        before.remove("naturalSculptWater");
+        wb::World repaired;
+        check(wb::decodeProjectMetadata(before,repaired,error,nullptr),"load legacy basin");
+        const auto path=temp.filePath("repaired.wbench");
+        check(wb::saveProject(path,repaired,error) && editor.open(QUrl::fromLocalFile(path)),
+              "reopen repaired basin");
+        v->applyCamera({{"position",QJsonArray{0,106,10}},{"yaw",0},{"pitch",-84}});
+        const auto flooded=capture("islands-flooded");
+        check(editor.scene()->editedChunkIds.empty(),"legacy holes no longer force detailed chunks");
+        check(editor.setEnvironment({{"water",false}}),"hide repaired water for comparison");
+        const auto dry=capture("islands-no-sea");
+        auto response=[&](int x){
+            const auto pos=screen({float(x),12.875f,0})*window.devicePixelRatio();
+            return mean(flooded,dry,QRect(pos.toPoint()-QPoint(8,8),QSize(16,16)));
+        };
+        const auto normal=response(30);
+        check(normal>3 && std::abs(normal-response(8))<3 && std::abs(normal-response(-30))<3,
+              "previously dry and suspended water render like the adjacent natural sea");
         std::cout << "Water renderer checks " << checks << "; " << v->renderText().toStdString() << std::endl;
     } catch (const std::exception &e) {
         std::cerr << "FAIL " << e.what() << std::endl;

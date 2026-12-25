@@ -22,6 +22,19 @@ Canvas {
         function ring(x,y,r){c.moveTo(x+r,y);c.arc(x,y,r,0,Math.PI*2)}
         c.beginPath()
         switch(kind){
+        case "marker_spawn":
+            line([3,20,12,3,21,20,12,16,3,20]);line([12,3,12,16]);break
+        case "marker_place":
+            line([5,22,5,3,12,3,13,5,21,5,18,9,21,13,12,13,11,11,5,11]);break
+        case "marker_region":
+            line([12,2,21,6,20,14,17,18,12,22,7,18,4,14,3,6,12,2]);line([8,11,11,14,16,9]);break
+        case "marker_biome":
+            c.moveTo(5,17);c.bezierCurveTo(1,7,10,6,21,3);c.bezierCurveTo(20,17,14,22,5,17)
+            line([3,21,14,10]);break
+        case "marker_note":
+            line([3,4,21,4,21,17,11,17,6,21,6,17,3,17,3,4]);line([7,9,17,9]);line([7,13,13,13]);break
+        case "marker_fill":
+            line([3,8,12,3,21,8,12,13,3,8]);line([3,12,12,17,21,12]);line([3,16,12,21,21,16]);break
         case "partitionAdd":c.rect(3,3,18,18);line([7,12,17,12]);line([12,7,12,17]);break
         case "partitionMagnet":line([3,15,3,4,8,4,8,15]);c.arc(12,15,4,Math.PI,0,true);line([16,15,16,4,21,4,21,15]);c.arc(12,15,9,0,Math.PI);line([3,9,8,9]);line([16,9,21,9]);break
         case "partitionHide":case "partitionLoad":

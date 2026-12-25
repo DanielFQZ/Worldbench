@@ -100,8 +100,7 @@ static void runMapWorkflow(Editor &ed,QQuickWindow *window,const QString &fixtur
     const auto entry=ed.projectEntry();
     check(ed.open(QUrl::fromLocalFile(entry)),"reopen layout");settle();
     check(ed.mapLayout()["seed64"].toString()=="-9223372036854775808" && ed.world().hasPartition(-192,-192),"layout and seed survive reload");
-    auto *popup=window->findChild<QObject*>("mapWindow");
-    check(popup,"map host exists");
+    check(!window->findChild<QObject*>("mapWindow"),"map tools have no separate popup");
     auto named=[&](const QString &name){
         auto find=[&](auto &&self,QQuickItem *item)->QQuickItem*{
             if(item->objectName()==name)return item;
@@ -118,7 +117,7 @@ static void runMapWorkflow(Editor &ed,QQuickWindow *window,const QString &fixtur
     };
     click("tool_partitions");
     check(QTest::qWaitFor([&]{return named("partitionMouse") && named("partitionDraw");},3000) &&
-          !popup->property("visible").toBool() && ed.tool()==7,"partitions use the main scene");
+          ed.tool()==7,"partitions use the main scene");
     QTest::qWait(240);
     auto screen=[&](float x,float z){
         const auto p=(view->viewProjection()*QVector4D(x,35,z,1)).toVector3DAffine();
@@ -168,11 +167,66 @@ static void runMapWorkflow(Editor &ed,QQuickWindow *window,const QString &fixtur
     check(ed.tool()==-1 && !named("partitionMouse"),"exit inline tool");
     click("tool_markers");
     QTest::qWait(220);
-    auto *loader=popup->property("contentItem").value<QObject*>();
-    check(loader && loader->property("item").value<QObject*>(),"marker tool created");
+    check(ed.tool()==8 && named("markerMouse") && named("markerPlacement_spawn"),"inline marker tool");
+    auto dropMarker=[&](QString kind,int x,int z){
+        auto *card=named("markerPlacement_"+kind);
+        check(card && card->isVisible() && card->isEnabled(),"marker card enabled");
+        drag(card->mapToScene(card->boundingRect().center()).toPoint(),screen(x+.5f,z+.5f));
+        QTest::qWait(100);
+    };
+    auto mapMarks=[&](){return ed.mapLayout()["markers"].toList();};
+    auto lastPoints=[&](){return mapMarks().last().toMap()["points"].toList();};
+    const auto initial=mapMarks();
+    auto markerRev=ed.revision();
+    dropMarker("spawn",-160,-160);
+    check(mapMarks().size()==1 && mapMarks().first().toMap()["id"]=="s" &&
+          lastPoints().first().toList()[0].toInt()<-128,"spawn drop moves unique beacon");
+    ed.undo();settle();
+    check(mapMarks()==initial,"undo spawn relocation");
+    ed.redo();settle();
+    const auto spawnMoved=mapMarks();
+    dropMarker("region",-52,-52);
+    auto addVertex=[&](int x,int z){
+        QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,screen(x+.5f,z+.5f));
+        QTest::qWait(60);
+    };
+    addVertex(40,-52);addVertex(40,36);addVertex(-52,36);
+    check(mapMarks()==spawnMoved,"polygon draft does not change saved state");
+    click("markerVertex_0");
+    check(mapMarks().size()==2 && lastPoints().size()==4 &&
+          mapMarks().last().toMap()["protect"].toBool(),"close WorldGuard polygon by clicking first point");
     screenshot("markers");
-    check(QMetaObject::invokeMethod(loader->property("item").value<QObject*>(),"closeRequested"),"return signal");
-    check(QTest::qWaitFor([&]{return !popup->property("visible").toBool();},1500),"return to scene");
+    auto dragHandle=[&](QString name,int x,int z){
+        auto *h=named(name);
+        check(h && h->isVisible(),"marker handle displayed");
+        drag(h->mapToScene(h->boundingRect().center()).toPoint(),screen(x+.5f,z+.5f));
+        QTest::qWait(100);
+    };
+    const auto four=mapMarks();
+    dragHandle("markerInsert_0",0,-30);
+    check(lastPoints().size()==5,"insert polygon vertex from edge");
+    const auto five=mapMarks();
+    dragHandle("markerVertex_1",4,-20);
+    check(lastPoints().size()==5 && mapMarks()!=five,"move one vertex");
+    ed.undo();settle();check(mapMarks()==five,"undo vertex drag as one action");
+    ed.undo();settle();check(mapMarks()==four,"undo vertex insertion");
+    ed.undo();settle();check(mapMarks()==spawnMoved,"undo polygon");
+    dropMarker("note",16,-32);
+    check(mapMarks().size()==2 && mapMarks().last().toMap()["kind"]=="note","drop note");
+    click("markerDelete");
+    check(mapMarks()==spawnMoved,"remove marker");
+    for(const QString &kind:QStringList{"place","biome","fill"}){
+        dropMarker(kind,-106,-106);
+        drag(screen(-106,-106),screen(-84,-84));
+        QTest::qWait(100);
+        check(mapMarks().size()==2 && mapMarks().last().toMap()["kind"]==kind &&
+              lastPoints().size()==2,"rectangle from dragged marker in scene gap");
+        ed.undo();settle();
+    }
+    check(mapMarks()==spawnMoved && ed.revision()==markerRev && !ed.meshBusy(),"markers do not force remesh");
+    click("returnFromMarkers");
+    check(ed.tool()==-1 && !named("markerMouse"),"leave inline marker tool");
+    check(ed.save(),"save scene beacon");
     check(ed.createProjectScene("Second","",64,64,77,28,6,options),"second scene");
     const auto main=ed.activeSceneId();
     QString other;
@@ -185,6 +239,7 @@ static void runMapWorkflow(Editor &ed,QQuickWindow *window,const QString &fixtur
         check(QTest::qWaitFor([&]{return ed.activeSceneId()==id;},15000),"switch scene");
         settle();
         check(ed.world().height(0,0)==(i%2?34:28),"scene switch isolated");
+        check((i%2)?mapMarks()==spawnMoved:mapMarks().isEmpty(),"spawn scoped to scene asset");
         check(!ed.canUndo(),"scene undo history isolated");
         std::cout<<"scene switch "<<i<<std::endl;
     }

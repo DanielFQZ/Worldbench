@@ -1026,7 +1026,7 @@ void Editor::setTool(int v) {
     endStroke();
     saveBrushProfile();
     if (v>=0 && (m_placementAsset=="@water" || m_placementAsset=="@road")) m_placementAsset.clear();
-    m_tool = m_inspectionOnly ? -1 : std::clamp(v, -1, 7);
+    m_tool = m_inspectionOnly ? -1 : std::clamp(v, -1, 8);
     restoreBrushProfile();
     emit changed();
 }

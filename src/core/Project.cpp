@@ -97,6 +97,7 @@ QJsonObject projectMetadata(const World &w, bool inlinePayload) {
         root["activeTerrainTarget"] = w.heights.activeTarget;
     }
     if (!w.layout.isEmpty()) {
+        root["naturalSculptWater"] = true;
         root["format"] = inlinePayload ? 16 : 17;
         root["layout"] = w.layout;
         root["terrainEditLayers"] = terrainEdits;
@@ -474,6 +475,31 @@ bool decodeProjectMetadata(const QJsonObject &o, World &world, QString &error, P
         if (w.heights.activeTarget != "terrain-foundation" && w.heights.layerIndex(w.heights.activeTarget) < 0 &&
             std::none_of(w.heights.instances.begin(), w.heights.instances.end(), [&](const auto &i) { return !i.libraryOnly && i.id == w.heights.activeTarget; }))
             return fail("活动绘制目标无效");
+    }
+    // pre.1/pre.2 flatten/smooth could persist an uninterrupted air run
+    // starting immediately above the lowered foundation. Restrict repair
+    // to old flat partition maps and the local brush payload. Never touch
+    // world overrides, below-bed cells, imports or a suspended cavity.
+    if (format>=16 && !o.contains("naturalSculptWater") && w.heights.flat &&
+        !w.imported && !w.heights.dense && w.heights.foundation &&
+        !w.heights.foundation->cells.empty()) {
+        const auto &source=*w.heights.foundation;
+        std::shared_ptr<TerrainEdits> repaired;
+        for (const auto &[index,delta]:source.heights) {
+            if (delta>=0) continue;
+            const int bed=w.heights.baseHeight+delta;
+            const int end=std::min(w.seaLevel,int(w.heights.baseHeight));
+            if (bed<World::MinY+1 || bed>=end) continue;
+            const int x=w.originX+index%w.width, z=w.originZ+index/w.width;
+            for (int y=bed+1;y<=end;++y) {
+                const auto key=w.key(x,y,z);
+                const auto *cell=source.cells.get(key);
+                if (!cell || *cell!=Air) break;
+                if (!repaired) repaired=std::make_shared<TerrainEdits>(source);
+                repaired->cells.erase(key);
+            }
+        }
+        if (repaired) w.heights.foundation=std::move(repaired);
     }
     try { w.refreshTerrainCells(); }
     catch (const std::exception &e) { return fail(QString::fromUtf8(e.what())); }
