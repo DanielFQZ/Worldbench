@@ -108,7 +108,12 @@ Pane {
       SplitView.preferredWidth:Math.round(workspace.workWidth*.41)
       SplitView.minimumWidth:workspace.horizontal?285:0
       SplitView.minimumHeight:125
-      VoxelViewport {id:terrainView;objectName:"terrainAssetViewport";textureAnisotropy:panel.controller.cameraController?.textureAnisotropy ?? 8;anchors.fill:parent;editor:panel.controller.assetInspector}
+      VoxelViewport {
+       id:terrainView;objectName:"terrainAssetViewport";anchors.fill:parent
+       editor:panel.controller.assetInspector
+       navigationSource:panel.controller.cameraController
+       textureAnisotropy:panel.controller.cameraController?.textureAnisotropy ?? 8
+      }
       ViewportIconButton {
        x:12;y:12;glyph:"sun";hint:qsTr("地貌光照预览");checkable:true;checked:panel.controller.assetInspector.environmentDetails.enabled
        onClicked:panel.controller.assetInspector.setEnvironment({enabled:!panel.controller.assetInspector.environmentDetails.enabled})

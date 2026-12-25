@@ -235,7 +235,8 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
     const auto graphId = graph["id"].toString();
     auto nodes = graph["nodes"].toArray();
     auto node = nodes[0].toObject(), parameters = node["parameters"].toObject();
-    parameters["uiX"] = 123; node["parameters"] = parameters; nodes[0] = node; graph["nodes"] = nodes;
+    // Leave room between the two full-height cards for an additional branch.
+    parameters["uiX"] = -160; node["parameters"] = parameters; nodes[0] = node; graph["nodes"] = nodes;
     const auto generated = editor.world().generated;
     check(editor.creationEdit("graph", graph.toVariantMap()) && editor.world().generated == generated,
           "layout-only edit retains generated content");
@@ -333,6 +334,17 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
             auto center = [](QQuickItem *p) { return p->mapToScene({p->width()/2,p->height()/2}).toPoint(); };
             auto *card = named("pcgNode_constant"), *wire = named("pcgWire_surface_value");
             check(card && wire && (!named("pcgPin_surface:out") || !named("pcgPin_surface:out")->isVisible()), "graph with terminal sink");
+            auto *field = named("pcgFieldPreview_constant"), *surfaceField = named("pcgFieldPreview_surface");
+            check(field && surfaceField && QTest::qWaitFor([&]{
+                return field->property("status").toInt()==1 && surfaceField->property("status").toInt()==1;
+            },3000), "multiple node previews load together");
+            const auto previewTop=field->mapToItem(card,{0,0});
+            check(named("pcgCanvas")->width()==item->width() && control->mapToItem(card,{0,0}).y()>53 &&
+                  control->mapToItem(card,{0,control->height()}).y()<previewTop.y() &&
+                  qAbs(previewTop.y()+field->height()+12-card->height())<1,
+                  "full width canvas with parameters above the preview at the bottom of the node");
+            if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE"))
+                window->grabWindow().save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE")+"/pcg-cards.png");
             auto a = wire->property("a").toPointF();
             auto grab = card->mapToScene({60,14}).toPoint();
             auto move = grab + QPoint(-64,80);
@@ -367,28 +379,198 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
                 return center(p);
             };
             const auto input = pin("surface:value"), output = pin("constant:out");
-            QTest::mouseClick(window,Qt::LeftButton,Qt::AltModifier,input);
-            check(editor.world().creation.graphs.front().connections.empty(), "Alt click disconnects input");
-            QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,input);
-            QTest::mouseMove(window,output,40);
-            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,output);
-            check(editor.world().creation == original, "reverse port drag restores connection");
+            auto *canvas = named("pcgCanvas");
+            check(canvas, "PCG canvas exists");
+            check(input==other->mapToScene({0,53}).toPoint() && output==card->mapToScene({card->width(),53}).toPoint(),
+                  "resting input and output straddle the card edges");
+            auto dragPort = [&](QPoint from, QPoint to, Qt::KeyboardModifiers mods = Qt::NoModifier) {
+                QTest::mousePress(window,Qt::LeftButton,mods,from);
+                QTest::mouseMove(window,to,20);
+                QTest::mouseRelease(window,Qt::LeftButton,mods,to);
+            };
+            const auto outsideInput = input-QPoint(4,0), outsideOutput = output+QPoint(4,0);
+            QTest::mouseClick(window,Qt::LeftButton,Qt::AltModifier,outsideInput);
+            check(editor.world().creation.graphs.front().connections.empty(), "Alt click on outer half disconnects input");
+            auto *preview = named("pcgWirePreview"), *outputLabel = named("pcgPinLabel_constant:out");
+            check(preview && outputLabel, "output label and preview found");
+            const auto labelOrigin = center(outputLabel), nearOutput = output+QPoint(24,-8);
+            auto *surfaceLabel = named("pcgPinLabel_surface:value");
+            auto *depthLabel = named("pcgParamLabel_depth");
+            check(surfaceLabel && depthLabel && surfaceLabel->mapToItem(other,{0,0}).x()==12 &&
+                  depthLabel->mapToItem(other,{0,0}).x()==12 && previewTop.x()==12 &&
+                  qAbs(card->width()-outputLabel->mapToItem(card,{outputLabel->width(),0}).x()-12)<.1 &&
+                  depthLabel->property("lineCount").toInt()==1 && depthLabel->width()>=depthLabel->implicitWidth()-1 &&
+                  other->width()>card->width(), "port and field labels share padding and expand a card for one line");
+            QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,outsideInput);
+            QTest::mouseMove(window,nearOutput,20);
+            check(QTest::qWaitFor([&]{return canvas->property("snapped").toBool();},1000) &&
+                  (center(out)-output-(nearOutput-output)*.3).manhattanLength() <= 1 &&
+                  center(outputLabel)==labelOrigin &&
+                  (center(out)-preview->mapToScene(preview->property("a").toPointF()).toPoint()).manhattanLength() <= 1,
+                  "reverse snap pulls only the output dot and wire by thirty percent");
+            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,nearOutput);
+            check(editor.world().creation == original && pin("constant:out")==output,
+                  "reverse drag snaps before entering the card and releases at a distance");
             const auto empty = output + QPoint(60,125);
-            QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,output);
-            QTest::mouseMove(window,empty,40);
-            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,empty);
+            dragPort(input,empty);
+            check(editor.world().creation.graphs.front().connections.empty(), "drag input to empty canvas disconnects");
+            dragPort(input,named("pcgNode_constant")->mapToScene({60,14}).toPoint());
+            check(editor.world().creation == original, "reverse drag onto card header snaps to output");
+            dragPort(output,empty,Qt::ShiftModifier);
             QTest::qWait(100);
             for (auto k : QByteArray("MULTIPLY")) QTest::keyClick(window,Qt::Key(k));
             QTest::keyClick(window,Qt::Key_Return);
             check(QTest::qWaitFor([&] { return editor.world().creation.graphs.front().nodes.size()==3; },1500) &&
                   editor.world().creation.graphs.front().connections.size()==2 &&
-                  editor.world().creation.graphs.front().nodes.back().type=="multiply", "wire drop creates connected compatible node");
+                  editor.world().creation.graphs.front().nodes.back().type=="multiply", "Shift drag adds a node from a connected output");
             QTest::qWait(180);
             window->grabWindow().save(QCoreApplication::applicationDirPath()+"/pcg28.png");
+            const auto branched = editor.world().creation;
+            const auto multiply = branched.graphs.front().nodes.back().id;
+            auto *target = named("pcgNode_"+multiply), *inputLabel = named("pcgPinLabel_"+multiply+":a");
+            auto *inputA = named("pcgPin_"+multiply+":a"), *inputB = named("pcgPin_"+multiply+":b");
+            check(target && inputLabel && inputA && inputB, "two input snap fixture");
+            const auto header = target->mapToScene({100,15}).toPoint();
+            const auto rowA = target->mapToScene({136,53}).toPoint();
+            const auto centerA = center(inputA), labelA = center(inputLabel);
+            check((centerA-empty).manhattanLength() <= 1, "new node puts its edge socket at the drop point");
+            QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,outsideOutput);
+            QTest::mouseMove(window,header,20);
+            check(QTest::qWaitFor([&]{return inputB->property("hot").toBool();},1000),
+                  "card header prefers free B over occupied A");
+            const auto nearA = centerA-QPoint(24,8);
+            QTest::mouseMove(window,nearA,20);
+            check(QTest::qWaitFor([&]{return inputA->property("hot").toBool();},1000) &&
+                  (center(inputA)-centerA-(nearA-centerA)*.3).manhattanLength() <= 1 && center(inputLabel)==labelA,
+                  "input dot moves thirty percent in both axes without shifting the label");
+            QTest::mouseMove(window,rowA,20);
+            check(QTest::qWaitFor([&]{return center(inputA)!=centerA && center(inputA).y()==centerA.y();},1000) &&
+                  !inputB->property("hot").toBool() && canvas->property("snapped").toBool(),
+                  "full input row selects occupied A precisely");
+            const auto pulled = center(inputA);
+            check(pulled==target->mapToScene({3,53}).toPoint() && center(inputLabel)==labelA &&
+                  pulled.x()+7 < inputLabel->mapToScene({0,0}).x() &&
+                  (pulled-preview->mapToScene(preview->property("b").toPointF()).toPoint()).manhattanLength() <= 1 &&
+                  editor.world().creation == branched, "socket and preview stop before the fixed label without editing graph");
+            if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE"))
+                window->grabWindow().save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE")+"/pcg-snap.png");
+            const auto nearHeader = header-QPoint(0,39);
+            QTest::mouseMove(window,nearHeader-QPoint(0,24),20);
+            check(QTest::qWaitFor([&]{return !canvas->property("snapped").toBool();},1000),
+                  "leaving the card's attraction radius clears the target");
+            QTest::mouseMove(window,nearHeader,20);
+            check(QTest::qWaitFor([&]{return inputB->property("hot").toBool();},1000),
+                  "approaching a header from above prefers the free input");
+            if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE"))
+                window->grabWindow().save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE")+"/pcg-approach.png");
+            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,nearHeader);
+            const auto &connections = editor.world().creation.graphs.front().connections;
+            check(connections.size()==3 && connections.back().toNode==multiply && connections.back().toPort=="b" &&
+                  pin(multiply+":a")==centerA, "release uses final snap target and resets attraction");
+            editor.undo();
+            check(editor.world().creation == branched, "one undo restores both original branches");
+            const auto rowB = named("pcgNode_"+multiply)->mapToScene({172,79}).toPoint();
+            const auto freeEnd = output + QPoint(240,-110);
+            const auto beforeLift = editor.revision();
+            auto *lifted = named("pcgWire_"+multiply+"_a");
+            QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,centerA);
+            QTest::mouseMove(window,freeEnd,20);
+            check(QTest::qWaitFor([&] {
+                return preview->isVisible() && lifted && !lifted->isVisible() &&
+                       (preview->mapToScene(preview->property("a").toPointF()).toPoint()-output).manhattanLength() <= 1 &&
+                       (preview->mapToScene(preview->property("b").toPointF()).toPoint()-freeEnd).manhattanLength() <= 1;
+            },1000), "dragging a connected input lifts its wire from the original output without a ghost");
+            check(!named("pcgPin_"+multiply+":a")->property("live").toBool() &&
+                  named("pcgWire_surface_value")->isVisible() && editor.revision()==beforeLift,
+                  "lifting a wire frees the input visually and leaves sibling branches untouched");
+            if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE"))
+                window->grabWindow().save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE")+"/pcg-lift.png");
+            QTest::keyClick(window,Qt::Key_Escape);
+            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,freeEnd);
+            check(lifted->isVisible() && !preview->isVisible() && named("pcgPin_"+multiply+":a")->property("live").toBool() &&
+                  editor.revision()==beforeLift, "Escape puts the wire back without editing history");
+            dragPort(centerA,rowA);
+            check(editor.revision()==beforeLift, "dropping a tail back onto the same row is a no-op");
+            dragPort(centerA,rowB);
+            check(editor.world().creation.graphs.front().connections.size()==2 &&
+                  named("pcgWire_"+multiply+"_b") && !named("pcgWire_"+multiply+"_a") && named("pcgWire_surface_value"),
+                  "plain drag moves only the grabbed tail to a different row");
+            editor.undo();
+            check(editor.world().creation == branched, "one undo restores the lifted tail");
+            dragPort(input,rowB,Qt::ControlModifier);
+            check(editor.world().creation.graphs.front().connections.size()==2 &&
+                  named("pcgWire_"+multiply+"_b") && !named("pcgWire_surface_value"), "Ctrl reroutes only the dragged branch to row B");
+            editor.undo();
+            dragPort(pin(multiply+":out"),canvas->mapToScene({45,canvas->height()*.7}).toPoint());
+            QTest::qWait(100);
+            for (auto k : QByteArray("INVERT")) QTest::keyClick(window,Qt::Key(k));
+            QTest::keyClick(window,Qt::Key_Return);
+            check(QTest::qWaitFor([&]{return editor.world().creation.graphs.front().nodes.size()==4;},1500) &&
+                  editor.world().creation.graphs.front().nodes.back().type=="invert", "free port still opens the connected node picker");
+            const auto tail = editor.world().creation.graphs.front().nodes.back().id;
+            const auto beforeInvalid = editor.revision();
+            dragPort(pin(tail+":out"),rowB);
+            dragPort(pin(multiply+":b"),named("pcgNode_"+tail)->mapToScene({90,18}).toPoint());
+            dragPort(pin(multiply+":out"),rowA);
+            dragPort(input,canvas->mapToScene({canvas->width()+20,75}).toPoint());
+            check(editor.revision()==beforeInvalid, "cycles in either direction, self-links and drops outside canvas are ignored");
+            dragPort(pin(tail+":out"),named("pcgNode_surface")->mapToScene({148,53}).toPoint());
+            check(editor.world().creation.graphs.front().connections.size()==3 &&
+                  editor.world().creation.graphs.front().connections.back().fromNode==tail &&
+                  editor.world().creation.graphs.front().connections.back().toNode=="surface",
+                  "explicit row replaces an occupied input");
+            editor.undo();
+            editor.undo();
+            check(editor.world().creation == branched, "replacement and node creation each undo once");
+            const auto originalZoom = canvas->property("zoom").toDouble();
+            canvas->setProperty("zoom",originalZoom*.65);
+            const auto scaledSource = pin("constant:out"), scaledInput = pin(multiply+":a");
+            QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,scaledSource);
+            QTest::mouseMove(window,scaledInput-QPoint(27,0),20);
+            check(QTest::qWaitFor([&]{return canvas->property("snapped").toBool();},1000),
+                  "zoomed out canvas snaps at the same screen distance");
+            QTest::mouseMove(window,scaledInput-QPoint(36,0),20);
+            check(QTest::qWaitFor([&]{return !canvas->property("snapped").toBool();},1000),
+                  "zoomed out canvas releases the target outside the screen radius");
+            QTest::keyClick(window,Qt::Key_Escape);
+            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,scaledInput-QPoint(36,0));
+            auto *branch = named("pcgWire_"+multiply+"_a");
+            check(branch, "branch available after undo");
+            const auto mid = (pin("constant:out")+pin(multiply+":a"))/2;
+            const auto ink = branch->property("ink").value<QColor>();
+            QTest::mouseMove(window,mid,20);
+            check(QTest::qWaitFor([&]{return branch->property("ink").value<QColor>().lightness() > ink.lightness();},1000),
+                  "hover brightens curved wire");
+            QTest::mouseMove(window,mid+QPoint(-35,0),20);
+            check(QTest::qWaitFor([&]{return branch->property("ink").value<QColor>() == ink;},1000),
+                  "moving off curve restores normal color");
+            const auto pan = canvas->property("pan").toPointF();
+            QTest::mousePress(window,Qt::RightButton,Qt::NoModifier,mid);
+            QTest::mouseMove(window,mid+QPoint(34,12),20);
+            check(QTest::qWaitFor([&]{return canvas->property("pan").toPointF()!=pan;},1000),
+                  "right drag on wire pans the canvas");
+            QTest::mouseRelease(window,Qt::RightButton,Qt::NoModifier,mid);
+            check(editor.world().creation==branched, "returning from pan to the wire does not disconnect");
+            QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,mid);
+            check(editor.world().creation.graphs.front().connections==original.graphs.front().connections,
+                  "right click removes only the hit wire from a branched output");
+            editor.undo();
+            canvas->setProperty("zoom",originalZoom);
+            auto *picker = canvas->findChild<QObject *>("pcgAddMenu");
+            const auto beforeOutputDrag = editor.revision();
+            dragPort(output,output-QPoint(0,100));
+            check(picker && QTest::qWaitFor([&]{return picker->property("visible").toBool();},1000) &&
+                  editor.world().creation == branched, "dragging a branched output to blank canvas offers a new node without disconnecting");
+            QTest::keyClick(window,Qt::Key_Escape);
+            check(QTest::qWaitFor([&]{return !picker->property("visible").toBool();},1000) &&
+                  editor.revision()==beforeOutputDrag, "closing the picker preserves every output branch and history");
+            dragPort(centerA,(output+centerA)/2-QPoint(10,0));
+            check(editor.world().creation.graphs.front().connections==original.graphs.front().connections,
+                  "dropping a tail where its hidden curve used to be disconnects just that branch");
+            editor.undo();
+            check(editor.world().creation == branched, "one undo restores the disconnected branch");
             editor.undo();
             check(editor.world().creation == original, "single undo removes new node and wire");
-            auto *canvas = named("pcgCanvas");
-            check(canvas, "PCG canvas exists");
             canvas->forceActiveFocus();
             QTest::keyClick(window,Qt::Key_A,Qt::ControlModifier);
             QTest::keyClick(window,Qt::Key_D,Qt::ControlModifier);
@@ -403,6 +585,126 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
             QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,empty);
             check(editor.world().creation == original && canvas->property("mode").toString().isEmpty(),
                   "Escape cancels loose wire");
+
+            QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,named("pcgNode_constant")->mapToScene({60,16}).toPoint());
+            QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,(input+output)/2);
+            check(!picker->property("visible").toBool() && editor.world().creation==original,
+                  "double clicking a card or wire does not add a node");
+            QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,empty);
+            check(QTest::qWaitFor([&]{return picker->property("visible").toBool();},1000),
+                  "right click on blank canvas opens node search");
+            const auto rightWhere=picker->property("where");
+            QTest::keyClick(window,Qt::Key_Escape);
+            check(QTest::qWaitFor([&]{return !picker->property("visible").toBool();},1000),"close right-click search");
+            QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,empty);
+            check(QTest::qWaitFor([&]{return picker->property("visible").toBool();},1000) &&
+                  picker->property("where")==rightWhere && canvas->property("mode").toString().isEmpty(),
+                  "double click opens the same picker at the same position and ends box selection");
+            QTest::qWait(100);
+            for (auto k : QByteArray("PERLIN")) QTest::keyClick(window,Qt::Key(k));
+            QTest::keyClick(window,Qt::Key_Return);
+            check(QTest::qWaitFor([&]{return editor.world().creation.graphs.front().nodes.size()==3;},1500),
+                  "add a noise node to the full-width canvas");
+            const auto noiseId=editor.world().creation.graphs.front().nodes.back().id;
+            auto *noise=named("pcgNode_"+noiseId), *noisePreview=named("pcgFieldPreview_"+noiseId);
+            auto *seed=named("pcgParameter_seed"), *fold=named("pcgFold_"+noiseId);
+            check(noise && noisePreview && seed && fold &&
+                  QTest::qWaitFor([&]{return noisePreview->property("status").toInt()==1;},3000),
+                  "new noise card has a live field and seed control");
+            auto *scaleLabel=named("pcgParamLabel_scale");
+            check(scaleLabel && scaleLabel->property("lineCount").toInt()==1 &&
+                  scaleLabel->width()>=scaleLabel->implicitWidth()-1 && noise->width()>named("pcgNode_constant")->width() &&
+                  pin(noiseId+":out")==noise->mapToScene({noise->width(),53}).toPoint(),
+                  "wide noise node keeps scale label on one line and socket on its right edge");
+            const auto beforeSeed=noisePreview->property("source").toUrl();
+            const auto beforeEdit=editor.world().creation;
+            QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,named("pcgNode_constant")->mapToScene({50,15}).toPoint());
+            QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,seed->mapToScene({seed->width()-10,seed->height()/2}).toPoint());
+            check(QTest::qWaitFor([&]{return noisePreview->property("source").toUrl()!=beforeSeed &&
+                                            noisePreview->property("status").toInt()==1;},3000) &&
+                  editor.world().creation.graphs.front().nodes.back().parameters["seed"].toInt()==43 &&
+                  editor.world().creation.graphs.front().nodes.front()==beforeEdit.graphs.front().nodes.front(),
+                  "editing an unselected card changes its own seed and preview");
+            const auto bottom=center(named("pcgFieldPreview_surface"));
+            dragPort(pin(noiseId+":out"),bottom);
+            check(editor.world().creation.graphs.front().connections.front().fromNode==noiseId &&
+                  QTest::qWaitFor([&]{return named("pcgFieldPreview_surface")->property("status").toInt()==1 &&
+                      named("pcgFieldPreview_surface")->property("source")==noisePreview->property("source");},3000),
+                  "drop over the preview snaps to its card and refreshes the downstream image");
+            if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE")) {
+                QTest::qWait(100);
+                window->grabWindow().save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE")+"/pcg-noise.png");
+            }
+            const auto openHeight=noise->height();
+            QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,center(fold));
+            check(!noisePreview->isVisible() && noise->height()<openHeight, "fold node body but retain ports");
+            QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,center(fold));
+            check(noisePreview->isVisible() && noise->height()==openHeight, "restore full node height");
+            editor.undo();
+            editor.undo();
+            check(editor.world().creation==beforeEdit,"rewiring and editing a card each undo once");
+            editor.undo();
+            check(editor.world().creation==original,"undo noise node creation");
+
+            // Reopen a layout saved when cards occupied only the port rows.
+            const auto savedLayout=editor.graphData(graphId);
+            const auto *firstCard=named("pcgNode_constant");
+            check(firstCard && editor.moveGraphNodes(graphId,false,
+                  {QVariantMap{{"id","surface"},{"x",firstCard->x()},{"y",firstCard->y()+160}}}),
+                  "prepare a stacked legacy layout");
+            const auto stackedLayout=editor.graphData(graphId);
+            item->setProperty("graphId",QString());
+            item->setProperty("graphId",graphId);
+            check(QTest::qWaitFor([&]{return !canvas->property("awaitingLayout").toBool();},2000),
+                  "reopening a graph fits its expanded cards");
+            card=named("pcgNode_constant");
+            other=named("pcgNode_surface");
+            check(card && other && card->x()==other->x() && card->y()+card->height()<other->y() &&
+                  card->mapToItem(canvas,{0,0}).y()>=0 &&
+                  other->mapToItem(canvas,{0,other->height()}).y()<=canvas->height(),
+                  "stacked cards and bottom previews fit without overlap");
+            const auto corner=other->mapToScene({0,other->height()}).toPoint();
+            dragPort(corner+QPoint(-20,-6),corner+QPoint(28,-24));
+            check(other->property("chosen").toBool() && !card->property("chosen").toBool(),
+                  "box selection reaches the bottom of the expanded card");
+            const auto constantPreview=center(named("pcgFieldPreview_constant"));
+            QTest::mouseClick(window,Qt::LeftButton,Qt::ShiftModifier,constantPreview);
+            check(card->property("chosen").toBool() && other->property("chosen").toBool(),
+                  "Shift click on a read-only preview adds its card to the selection");
+            const auto surfacePreview=center(named("pcgFieldPreview_surface"));
+            const auto fromY=card->y(), toY=other->y();
+            if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE"))
+                window->grabWindow().save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE")+"/pcg-stacked.png");
+            QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,surfacePreview);
+            QTest::mouseMove(window,surfacePreview+QPoint(0,24),20);
+            check(QTest::qWaitFor([&]{return card->y()>fromY && card->y()-fromY==other->y()-toY;},1000),
+                  "dragging a selected preview moves the entire group");
+            QTest::keyClick(window,Qt::Key_Escape);
+            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,surfacePreview);
+            QTest::mouseClick(window,Qt::LeftButton,Qt::ControlModifier,surfacePreview);
+            check(card->property("chosen").toBool() && !other->property("chosen").toBool(),
+                  "Ctrl click on a read-only preview removes only that card");
+            check(editor.graphData(graphId)==stackedLayout && editor.world().creation==original,
+                  "opening and selecting cards leave saved positions and graph untouched");
+            editor.undo();
+            check(editor.graphData(graphId)==savedLayout && editor.world().creation==original,
+                  "automatic spacing takes no undo step");
+            editor.setLanguage("en");
+            const bool translated = QTest::qWaitFor([&] {
+                auto *label=named("pcgParamLabel_probability"), *node=named("pcgNode_surface");
+                return label && node && label->property("text").toString()=="Weight by probability" &&
+                       label->property("lineCount").toInt()==1 && label->width()>=label->implicitWidth()-1 &&
+                       qAbs(label->mapToItem(node,{0,0}).x()-12)<.1 && node->width()>=label->implicitWidth()+24+104;
+            },1500);
+            if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE"))
+                window->grabWindow().save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE")+"/pcg-en.png");
+            if (!translated) {
+                auto *label=named("pcgParamLabel_probability"), *node=named("pcgNode_surface");
+                if (label && node) qWarning() << "Translated label" << label->property("text") << label->width()
+                    << label->implicitWidth() << label->mapToItem(node,{0,0}) << node->width();
+            }
+            check(translated,"live language change expands the card for the longer translated parameter");
+            editor.setLanguage("zh-CN");
         }
         item->setVisible(false);
         object->deleteLater();

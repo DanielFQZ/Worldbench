@@ -1878,6 +1878,16 @@
     "应用选中 · 请先将该地形放入场景": "Use selected asset · Place this terrain in the scene first",
     "应用选中 · 请选择对应的地形实例": "Use selected asset · Choose the corresponding terrain instance",
     "应用选中 · ": "Use selected asset · ",
-    "资产库中找不到此引用。它可能是工程内嵌的副本，或原文件已移除。": "Cannot find this reference in the library. It may be embedded in the project or its source file may have been removed."
+    "资产库中找不到此引用。它可能是工程内嵌的副本，或原文件已移除。": "Cannot find this reference in the library. It may be embedded in the project or its source file may have been removed.",
+    "右键 + WASDQE 漫游\nAlt + 左键围绕视口中心环绕\n%1\nAlt + 右键推拉\n右键 + 滚轮调速 / %2 聚焦选中实例或指向位置\n雕刻时 Shift 反向 / [ ] 调整半径\n左侧选择工具并展开设置\n地图图标显示全图，导航工具双击地表进入近景\n抬升/平整/平滑可从远处直接落笔\n太阳图标开关光照，参数在环境组件详情": "Right mouse + WASDQE to fly\nAlt + left to orbit around the viewport center\n%1\nAlt + right to zoom\nRight + wheel for speed / %2 to focus\nHold Shift to reverse a sculpt tool, [ ] for radius\nChoose a tool on the left to see its settings\nClick the map for an overview or double-click terrain to zoom in\nRaise, flatten and smooth work from afar\nClick the sun to toggle lighting. Edit it in Environment.",
+    "双击空白处、右键或按 Tab 添加第一个节点": "Double-click empty space, right-click or press Tab to add a node",
+    "双击空白处或右键添加，右键拖动平移，滚轮缩放，左键框选。F 聚焦，Ctrl+D 创建副本，Delete 删除。\n": "Double-click empty space or right-click to add. Right-drag to pan. Scroll to zoom and drag left to select. F focuses, Ctrl+D duplicates, Delete removes.\n",
+    "从生成节点开始，接到高度输出。用实例蒙版控制与其他地形的交界。": "Start with a generator and connect to Height Output. Use Instance Mask for transitions.",
+    "从输出拖出新线，保留原有连线。拖动已连接的输入可改接线尾，拖到空白处断开。靠近节点自动吸附，移到指定行可选端口。右键单击连线或 Alt 单击端口断开。Shift 拖到空白处添加节点。": "Drag from an output to add a wire and keep existing connections. Drag a connected input to reroute its wire or drop it in empty space to disconnect. Drag near a node to snap or to a row to choose a port. Right-click a wire or Alt-click a port to disconnect. Shift-drag to empty space to add a node.",
+    "右键单击断开这条连线": "Right-click to disconnect this wire",
+    "松开连接 · 移到目标行可指定端口": "Release to connect · Move to a row to choose a port",
+    "没有兼容端口或会形成循环": "No compatible port or the connection would create a cycle",
+    "松开保留原连接": "Release to keep the original connection",
+    "拖到其他输入改接 · 松到空白处断开这条线 · Esc 取消": "Drag to another input to reroute · Drop in empty space to disconnect this wire · Esc cancels"
   }
 }

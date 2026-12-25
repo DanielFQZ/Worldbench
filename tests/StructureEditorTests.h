@@ -102,6 +102,7 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     check(viewport, "native building viewport exists");
     window->requestActivate();
     check(QTest::qWaitForWindowActive(window), "building window active");
+    checkNavigation(window->findChild<Viewport *>("voxelViewport"), viewport);
     b->select({});
     b->setTool("pivot");
     viewport->setGizmoMode(0);

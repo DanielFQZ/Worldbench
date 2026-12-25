@@ -2092,8 +2092,8 @@ bool Editor::prepareCreation(wb::World &candidate, QString &error, bool cancella
     }
     return ok;
 }
-static QString renderField(const wb::World &m_world, const QString &graphId, const QString &nodeId,
-                           const QString &volumeId, const std::atomic_bool *stop = nullptr) {
+static QVariantMap renderFields(const wb::World &m_world, const QString &graphId, const QStringList &nodeIds,
+                                const QString &volumeId, const std::atomic_bool *stop = nullptr) {
     const auto *graph = wb::libraryGraph(m_world.creation, graphId);
     if (!graph)
         return {};
@@ -2101,12 +2101,18 @@ static QString renderField(const wb::World &m_world, const QString &graphId, con
     QString error;
     if (!wb::compileGraph(*graph, plan, error))
         return {};
-    int index = -1;
-    for (int i = 0; i < int(plan.instructions.size()); ++i)
-        if (plan.instructions[i].id == nodeId)
-            index = i;
-    if (index < 0)
-        return {};
+    // Each sample evaluates the entire plan. Collect every requested card in the same pass.
+    struct Field {
+        int index;
+        QImage image;
+    };
+    std::vector<Field> fields;
+    for (int i = 0; i < int(plan.instructions.size()); ++i) {
+        if (!nodeIds.contains(plan.instructions[i].id)) continue;
+        auto &field = fields.emplace_back(Field{i, QImage(128, 128, QImage::Format_Grayscale8)});
+        field.image.fill(0);
+    }
+    if (fields.empty()) return {};
     wb::PcgVolume volume;
     volume.min = {-32, 0, -32};
     volume.max = {32, 320, 32};
@@ -2132,8 +2138,7 @@ static QString renderField(const wb::World &m_world, const QString &graphId, con
     };
     const auto footprint = volume.footprint();
     const auto inverse = volume.orientation().inverted();
-    QImage image(128, 128, QImage::Format_RGB32);
-    image.fill(Qt::black);
+    std::vector<double> values;
     for (int z = 0; z < 128; ++z)
         for (int x = 0; x < 128; ++x) {
             if (!x && stop && stop->load()) return {};
@@ -2161,48 +2166,53 @@ static QString renderField(const wb::World &m_world, const QString &graphId, con
             const double dx=(terrainHeight(wx+1,wz)-terrainHeight(wx-1,wz))*.5;
             const double dz=(terrainHeight(wx,wz+1)-terrainHeight(wx,wz-1))*.5;
             const double slope=std::atan(std::hypot(dx,dz))*180/3.141592653589793;
-            double v =
-                plan.evaluateValues({double(wx), double(wz), double(h), double(m_world.heights.base(column)),
+            plan.evaluateValues({double(wx), double(wz), double(h), double(m_world.heights.base(column)),
                                      slope, local.x() - .5 - volume.min.x(), local.z() - .5 - volume.min.z(),
                                      mask, volume.seed, 1, &volume.overrides,
                                      wb::regionAt(m_world.heights.instances,wx,wz,volume.sourceId),
-                                     wb::terrainChannelsAt(m_world.heights.instances,wx,wz,volume.sourceId),dx,dz})[index];
-            int c = int(std::clamp(v, 0., 1.) * 255);
-            image.setPixel(x, z, qRgb(c, c, c));
+                                     wb::terrainChannelsAt(m_world.heights.instances,wx,wz,volume.sourceId),dx,dz}, values);
+            for (auto &field : fields)
+                field.image.scanLine(z)[x] = uchar(std::clamp(values[field.index], 0., 1.) * 255);
         }
-    QByteArray bytes;
-    QBuffer buffer(&bytes);
-    buffer.open(QIODevice::WriteOnly);
-    image.save(&buffer, "PNG");
-    return "data:image/png;base64," + QString::fromLatin1(bytes.toBase64());
+    QVariantMap result;
+    for (const auto &field : fields) {
+        if (stop && stop->load()) return {};
+        QBuffer buffer;
+        buffer.open(QIODevice::WriteOnly);
+        field.image.save(&buffer, "PNG");
+        result.insert(plan.instructions[field.index].id, "data:image/png;base64," + QString::fromLatin1(buffer.data().toBase64()));
+    }
+    return result;
 }
 QString Editor::pcgPreview(const QString &graphId, const QString &nodeId, const QString &volumeId) const {
-    return renderField(m_world, graphId, nodeId, volumeId);
+    return renderFields(m_world, graphId, {nodeId}, volumeId).value(nodeId).toString();
 }
-int Editor::requestField(const QString &graphId, const QString &nodeId, bool terrain) {
+int Editor::requestFields(const QString &graphId, const QStringList &nodeIds, bool terrain) {
     if (m_fieldStop) m_fieldStop->store(true);
     auto stop = m_fieldStop = std::make_shared<std::atomic_bool>(false);
     int ticket = ++m_fieldTicket;
-    auto *watch = new QFutureWatcher<QString>(this);
-    connect(watch, &QFutureWatcher<QString>::finished, this, [this, ticket, watch, stop] {
+    auto *watch = new QFutureWatcher<QVariantMap>(this);
+    connect(watch, &QFutureWatcher<QVariantMap>::finished, this, [this, ticket, watch, stop] {
         watch->deleteLater();
-        if (!stop->load() && ticket == m_fieldTicket) emit fieldReady(ticket, watch->result());
+        if (!stop->load() && ticket == m_fieldTicket) emit fieldsReady(ticket, watch->result());
     });
     if (terrain) {
         wb::TerrainInstance copy;
         for (const auto &instance : m_world.heights.instances)
             if (instance.id == graphId) {copy = instance; break;}
-        watch->setFuture(QtConcurrent::run([copy = std::move(copy),nodeId,stop,sea=m_world.seaLevel]() -> QString {
-            if (!stop->load() && copy.image) {
-                try {return wb::terrainPreview(copy,nodeId,*stop,sea);}
+        watch->setFuture(QtConcurrent::run([copy = std::move(copy),nodeIds,stop,sea=m_world.seaLevel] {
+            QVariantMap result;
+            for (const auto &id : nodeIds) {
+                if (stop->load() || !copy.image) break;
+                try {result.insert(id, wb::terrainPreview(copy,id,*stop,sea));}
                 catch (const std::exception &) {}
             }
-            return {};
+            return result;
         }));
     } else {
-        watch->setFuture(QtConcurrent::run([world=m_world, graphId, nodeId, stop]() -> QString {
+        watch->setFuture(QtConcurrent::run([world=m_world, graphId, nodeIds, stop]() -> QVariantMap {
             if (stop->load()) return {};
-            try {return renderField(world, graphId, nodeId, {}, stop.get());}
+            try {return renderFields(world, graphId, nodeIds, {}, stop.get());}
             catch (const std::exception &) {return {};}
         }));
     }

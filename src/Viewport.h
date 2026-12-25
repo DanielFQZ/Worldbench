@@ -46,10 +46,11 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     Q_PROPERTY(bool uploadFailed READ uploadFailed NOTIFY metricsChanged)
     Q_PROPERTY(QString cameraText READ cameraText NOTIFY cameraChanged)
     Q_PROPERTY(QString hitText READ hitText NOTIFY cameraChanged)
-    Q_PROPERTY(bool rawInput READ rawInput WRITE setRawInput NOTIFY cameraChanged)
+    Q_PROPERTY(Viewport *navigationSource READ navigationSource WRITE setNavigationSource NOTIFY navigationSourceChanged)
+    Q_PROPERTY(bool rawInput READ rawInput WRITE setRawInput NOTIFY navigationSettingsChanged)
     Q_PROPERTY(bool rawActive READ rawActive NOTIFY cameraChanged)
-    Q_PROPERTY(double sensitivity READ sensitivity WRITE setSensitivity NOTIFY cameraChanged)
-    Q_PROPERTY(bool flightInertia READ flightInertia WRITE setFlightInertia NOTIFY cameraChanged)
+    Q_PROPERTY(double sensitivity READ sensitivity WRITE setSensitivity NOTIFY navigationSettingsChanged)
+    Q_PROPERTY(bool flightInertia READ flightInertia WRITE setFlightInertia NOTIFY navigationSettingsChanged)
     Q_PROPERTY(QVariantList creationOverlay READ creationOverlay NOTIFY cameraChanged)
     Q_PROPERTY(QVariantMap gizmoOverlay READ gizmoOverlay NOTIFY cameraChanged)
     Q_PROPERTY(int gizmoMode READ gizmoMode WRITE setGizmoMode NOTIFY cameraChanged)
@@ -104,7 +105,9 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     Q_INVOKABLE bool dropShape(QString type, QPointF point, bool commit = false);
     explicit Viewport(QQuickItem *parent = nullptr);
     ~Viewport() override;
-    bool rawInput() const { return m_rawInput; }
+    Viewport *navigationSource() const { return m_navigationSource; }
+    void setNavigationSource(Viewport *source);
+    bool rawInput() const { return navigation().m_rawInput; }
     bool rawActive() const { return m_rawActive; }
     int rawPackets() const { return m_rawPackets; }
     int textureAnisotropy() const { return m_textureAnisotropy; }
@@ -162,10 +165,10 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     QVector3D ghostMin() const { return m_ghostMin; }
     QVector3D ghostMax() const { return m_ghostMax; }
     QMatrix4x4 ghostTransform() const { return m_ghostTransform; }
-    double sensitivity() const { return m_sensitivity; }
+    double sensitivity() const { return navigation().m_sensitivity; }
     void setRawInput(bool value);
     void setSensitivity(double value);
-    bool flightInertia() const { return m_flightInertia; }
+    bool flightInertia() const { return navigation().m_flightInertia; }
     void setFlightInertia(bool value);
     bool nativeEventFilter(const QByteArray &type, void *message, qintptr *result) override;
     void applyCamera(const QJsonObject &arguments);
@@ -225,6 +228,9 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     void instanceIconOptionsChanged();
     void iconProjectionChanged();
     void cameraChanged();
+    void navigationSourceChanged();
+    void navigationSettingsChanged();
+    void navigationBindingsChanged();
 
   protected:
     QQuickRhiItemRenderer *createRenderer() override;
@@ -465,6 +471,9 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     QVector3D m_camera{80, 65, 100}, m_pivot{0, 20, 0};
     QString m_focusedPlacement;
     QVector3D m_velocity;
+    // Asset viewports share input preferences, while keeping camera and gesture state local.
+    QPointer<Viewport> m_navigationSource;
+    const Viewport &navigation() const { return m_navigationSource ? *m_navigationSource : *this; }
     bool m_flightInertia = true;
     float m_yaw = -38.66f, m_pitch = -19.36f, m_speed = 35;
     QPointF m_pointer, m_anchorGlobal;

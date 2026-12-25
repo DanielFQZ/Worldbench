@@ -974,6 +974,11 @@ void Viewport::focusTarget() {
 void Viewport::refreshNavigationBindings() {
     // Resolve preferences once. Raw packets and the per-frame flight loop must never read QSettings.
     if (m_gesture != Gesture::None || m_builderRightPending) stopInput();
+    if(m_navigationSource) {
+        m_mouseBindings=m_navigationSource->m_mouseBindings;
+        m_flightKeys=m_navigationSource->m_flightKeys;
+        return;
+    }
     m_mouseBindings.clear();
     for (const auto &a : viewportInput::mouseActions) {
         const QString value = m_editor ? m_editor->shortcut(a.id) : QString(a.binding);
@@ -983,6 +988,7 @@ void Viewport::refreshNavigationBindings() {
         const auto &a = viewportInput::flightActions[i];
         m_flightKeys[i] = viewportInput::flightKey(m_editor ? m_editor->shortcut(a.id) : QString(a.binding));
     }
+    emit navigationBindingsChanged();
 }
 Viewport::Gesture Viewport::navigationGesture(Qt::MouseButtons buttons, Qt::KeyboardModifiers mods) const {
     const auto exact = m_mouseBindings.value(viewportInput::mouseSequence(buttons, mods));
@@ -1613,7 +1619,7 @@ void Viewport::advanceNavigation() {
             move -= QVector3D(0, 1, 0);
         const auto target = move.normalized() * m_speed * (m_keys.contains(m_flightKeys[viewportInput::Fast]) ? 3.f : 1.f);
         QVector3D displacement;
-        if (m_flightInertia) {
+        if (flightInertia()) {
             // Exact integration of exponential acceleration/braking, independent of tick rate.
             const float tau = move.isNull() ? .09f : .12f;
             const float decay = std::exp(-dt / tau);
@@ -1683,28 +1689,50 @@ Viewport::~Viewport() {
     endRawInput();
     QCoreApplication::instance()->removeNativeEventFilter(this);
 }
+void Viewport::setNavigationSource(Viewport *source) {
+    if (source == this || source == m_navigationSource || (source && source->navigationSource()))
+        return;
+    if (m_navigationSource)
+        disconnect(m_navigationSource, &Viewport::navigationSettingsChanged, this, &Viewport::navigationSettingsChanged);
+    if (m_navigationSource)
+        disconnect(m_navigationSource, &Viewport::navigationBindingsChanged, this, &Viewport::refreshNavigationBindings);
+    m_navigationSource = source;
+    if (source)
+        connect(source, &Viewport::navigationBindingsChanged, this, &Viewport::refreshNavigationBindings);
+    refreshNavigationBindings();
+    if (source)
+        connect(source, &Viewport::navigationSettingsChanged, this, &Viewport::navigationSettingsChanged);
+    emit navigationSourceChanged();
+    emit navigationSettingsChanged();
+}
 void Viewport::setRawInput(bool value) {
+    if (m_navigationSource)
+        return m_navigationSource->setRawInput(value);
     stopInput();
     m_rawInput = value;
     QSettings().setValue("input/raw", value);
-    emit cameraChanged();
+    emit navigationSettingsChanged();
 }
 void Viewport::setSensitivity(double value) {
+    if (m_navigationSource)
+        return m_navigationSource->setSensitivity(value);
     if (!std::isfinite(value))
         return;
     m_sensitivity = std::clamp(value, .01, 1.0);
     QSettings().setValue("input/sensitivity", m_sensitivity);
-    emit cameraChanged();
+    emit navigationSettingsChanged();
 }
 void Viewport::setFlightInertia(bool value) {
+    if (m_navigationSource)
+        return m_navigationSource->setFlightInertia(value);
     m_flightInertia = value;
     m_velocity = {};
     QSettings().setValue("input/flightInertia", value);
-    emit cameraChanged();
+    emit navigationSettingsChanged();
 }
 void Viewport::beginRawInput() {
 #ifdef Q_OS_WIN
-    if (!m_rawInput || m_rawActive || !window())
+    if (!rawInput() || m_rawActive || !window())
         return;
     RAWINPUTDEVICE device{1, 2, 0, reinterpret_cast<HWND>(window()->winId())};
     if (!RegisterRawInputDevices(&device, 1, sizeof(device)))
@@ -1758,7 +1786,7 @@ void Viewport::navigate(float dx, float dy) {
     if (!std::isfinite(dx) || !std::isfinite(dy) || (dx == 0 && dy == 0))
         return;
     const float radius = std::max(.01f, (m_camera - m_pivot).length());
-    const float distance = std::max(5.f, radius), scale = float(m_sensitivity / .2);
+    const float distance = std::max(5.f, radius), scale = float(sensitivity() / .2);
     if (m_gesture == Gesture::None) return;
     if (m_gesture == Gesture::Pan) {
         QVector3D move = (-right() * dx + QVector3D(0, 1, 0) * dy) * (distance * .0015f * scale);
@@ -1767,8 +1795,8 @@ void Viewport::navigate(float dx, float dy) {
         m_pivot += move;
     } else if (m_gesture == Gesture::OrbitCursor) {
         // Rotate the camera offset with the view so an off-center hit stays under the cursor.
-        const float yawDelta = dx * float(m_sensitivity);
-        const float pitch = std::clamp(m_pitch - dy * float(m_sensitivity), -89.f, 89.f);
+        const float yawDelta = dx * float(sensitivity());
+        const float pitch = std::clamp(m_pitch - dy * float(sensitivity()), -89.f, 89.f);
         const auto rotation = QQuaternion::fromAxisAndAngle(0, 1, 0, -yawDelta) *
                               QQuaternion::fromAxisAndAngle(right(), pitch - m_pitch);
         m_camera = m_pivot + rotation.rotatedVector(m_camera - m_pivot);
@@ -1777,8 +1805,8 @@ void Viewport::navigate(float dx, float dy) {
     } else if (m_gesture == Gesture::Dolly)
         m_camera += forward() * (dx - dy) * distance * .005f * scale;
     else {
-        m_yaw += dx * float(m_sensitivity);
-        m_pitch = std::clamp(m_pitch - dy * float(m_sensitivity), -89.f, 89.f);
+        m_yaw += dx * float(sensitivity());
+        m_pitch = std::clamp(m_pitch - dy * float(sensitivity()), -89.f, 89.f);
         if (m_gesture == Gesture::Orbit)
             m_camera = m_pivot - forward() * radius;
         else

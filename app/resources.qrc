@@ -53,6 +53,7 @@
 <file alias="CreationPanel.qml">qml/CreationPanel.qml</file>
 <file alias="GraphMacros.qml">qml/GraphMacros.qml</file>
 <file alias="PcgCanvas.qml">qml/PcgCanvas.qml</file>
+<file alias="PcgNodeBody.qml">qml/PcgNodeBody.qml</file>
 <file alias="TerrainHandlePad.qml">qml/TerrainHandlePad.qml</file>
 <file alias="PcgGraphEditor.qml">qml/PcgGraphEditor.qml</file>
 <file alias="AssetEditor.qml">qml/AssetEditor.qml</file>

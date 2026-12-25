@@ -6,7 +6,7 @@ import "Theme.js" as Theme
 Canvas {
     id: pad
     required property var host
-    readonly property var item: host.node(host.detailId)
+    required property var item
     readonly property string kind: item?.type||""
     readonly property bool shapes: kind==="shapes"
     readonly property bool remap: kind==="point_curve"
@@ -33,7 +33,7 @@ Canvas {
             host.message=qsTr("每个节点最多 32 个形状，共 256 个控制点")
             return
         }
-        host.patchParam(shapes?"shapes":"points",shapes?a:a[0].points)
+        host.patchParam(item.id,shapes?"shapes":"points",shapes?a:a[0].points)
     }
     function set(key,value) {
         if(current<0)return

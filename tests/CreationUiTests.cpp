@@ -119,8 +119,19 @@ int main(int argc, char **argv) {
             check(QTest::qWaitFor([&]{return window->findChild<QQuickItem *>("pcgGraphEditor")!=nullptr;},6000),"terrain editor ready");
             auto *board=window->findChild<QQuickItem *>("pcgGraphEditor");
             board->setProperty("selected","shore");
-            auto *handles=board->findChild<QQuickItem *>("terrainHandlePad");
-            check(handles && QTest::qWaitFor([&]{return handles->isVisible()&&handles->width()>100;},4000),"shore handles are visible");
+            // Repeater delegates belong to the visual tree. Scope the gestures
+            // to this card, since other nodes can have their own handles.
+            const auto findItem=[](auto &&self,QQuickItem *item,const QString &name)->QQuickItem * {
+                if(item->objectName()==name && item->isVisible())return item;
+                for(auto *child:item->childItems())if(auto *found=self(self,child,name))return found;
+                return nullptr;
+            };
+            QQuickItem *shore=nullptr,*handles=nullptr;
+            check(QTest::qWaitFor([&]{
+                shore=findItem(findItem,board,"pcgNode_shore");
+                handles=shore?findItem(findItem,shore,"terrainHandlePad"):nullptr;
+                return handles && handles->width()>100;
+            },4000),"shore handles are visible on the card");
             QTest::qWait(400);
             check(window->grabWindow().save(out+"/shelf.png"),"shelf preview");
             const auto xy=[&](double x,double z){return handles->mapToScene({x*handles->width(),z*handles->height()}).toPoint();};
@@ -134,14 +145,8 @@ int main(int argc, char **argv) {
             check(editor.terrainGraph(id)==graph,"undo shape edit");
             editor.redo();
             check(editor.terrainGraph(id)==after,"redo shape edit");
-            // Repeater delegates are in the visual tree, not necessarily QObject children.
-            const auto rotationButton=[](auto &&self,QQuickItem *item)->QQuickItem * {
-                if(item->objectName()=="shapeTransform1" && item->isVisible())return item;
-                for(auto *child:item->childItems())if(auto *found=self(self,child))return found;
-                return nullptr;
-            };
             QQuickItem *rotate=nullptr;
-            check(QTest::qWaitFor([&]{rotate=rotationButton(rotationButton,board);return rotate && rotate->width()>0;},3000),
+            check(QTest::qWaitFor([&]{rotate=findItem(findItem,shore,"shapeTransform1");return rotate && rotate->width()>0;},3000),
                   "shape rotation available");
             QTest::mouseClick(window,Qt::LeftButton,{},rotate->mapToScene(rotate->boundingRect().center()).toPoint());
             check(QTest::qWaitFor([&]{return editor.terrainGraph(id)!=after;},3000),"rotate shape as one edit");

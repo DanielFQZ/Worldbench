@@ -302,7 +302,7 @@ class Editor : public QObject {
             m_creationControl->cancelled = true;
     }
     Q_INVOKABLE bool moveGraphNodes(const QString &id, bool terrain, const QVariantList &positions);
-    Q_INVOKABLE int requestField(const QString &graphId, const QString &nodeId, bool terrain);
+    Q_INVOKABLE int requestFields(const QString &graphId, const QStringList &nodeIds, bool terrain);
     Q_INVOKABLE QVariantMap terrainGraph(const QString &id) const;
     Q_INVOKABLE QVariantList terrainTypes() const;
     Q_INVOKABLE bool stageTerrain(const QString &id,const QVariantMap &graph);
@@ -459,7 +459,7 @@ class Editor : public QObject {
     Q_INVOKABLE void cancelFullRender();
   signals:
     void layoutRestored();
-    void fieldReady(int ticket, QString url);
+    void fieldsReady(int ticket, QVariantMap urls);
     void terrainCreated(QString id);
     void generationChanged();
     void terrainBuildProgress(int percent,QString message);
