@@ -559,7 +559,7 @@ void Stroke::changeCell(int x, int y, int z, Block b, int h) {
     // Explicit edits of the structure (e.g. MCP) remain above both layers.
     if (world.generated && world.generated->cells.contains(k) && world.explicitOverride(k))
         return;
-    if (!beforeCells.contains(k)) {
+    if (recordDeltas && !beforeCells.contains(k)) {
         auto it = world.overrides.find(k);
         beforeCells[k] = {it == world.overrides.end() ? -1 : int(it->second),
                           world.terrainOverrideKeys.contains(k)};
@@ -573,12 +573,20 @@ void Stroke::changeCell(int x, int y, int z, Block b, int h) {
     }
     ++changes;
 }
-void Stroke::changeHeight(int i, int h) {
+void Stroke::changeHeight(int i, int h, int previous) {
     h = std::clamp(h, World::MinY + 1, World::MaxY - 2);
-    if (h == world.heights[i])
+    if (h == previous)
         return;
-    beforeHeights.try_emplace(i, world.heights.delta(i));
-    world.heights.set(i, h);
+    if (recordDeltas)
+        beforeHeights.try_emplace(i, world.heights.delta(i));
+    // An interior, unclipped height on the sole local sculpt layer has
+    // already evaluated its source. Reuse it even for procedural instances.
+    if (!recordDeltas && previous > World::MinY + 1 && previous < World::MaxY - 2 &&
+        world.heights.layers.size() == 1 && world.heights.layers.front().enabled &&
+        world.heights.soloTarget.isEmpty())
+        world.heights.restoreDelta(layer, i, world.heights.delta(i) + h - previous);
+    else
+        world.heights.set(i, h);
     ++changes;
 }
 void Stroke::reshapeSurface(int x, int z, int target, const BrushOptions &o) {
@@ -608,7 +616,7 @@ void Stroke::reshapeSurface(int x, int z, int target, const BrushOptions &o) {
         cap = target <= world.seaLevel + 1 ? Sand : Grass;
     if (!pinned[oldHeight - World::MinY])
         cap = world.naturalBlock(x, target, z, target);
-    changeHeight(world.column(x, z), target);
+    changeHeight(world.column(x, z), target, oldHeight);
     const int currentHeight = world.heights[world.column(x, z)];
     for (int y = lower; y <= upper; ++y) {
         if (y == target)
@@ -760,7 +768,7 @@ bool Stroke::stamp(const Hit &hit, int tool, int radius, int strength, Block mat
                 if (tool == 0) {
                     const int next=h+(reverse?-amount:amount);
                     if (bed) updateBed(i,next);
-                    else changeHeight(i,next);
+                    else changeHeight(i,next,h);
                 }
                 else {
                     int target = flattenHeight;

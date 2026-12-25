@@ -79,6 +79,95 @@ int main(int argc, char **argv) {
                   "updated frame renders");
             QTest::qWait(60);
         };
+        if (app.arguments().contains("--brush-burst")) {
+            // Exercise the same editor, mesh scheduler and render presentation
+            // as a far-view sculpt gesture. Keep the timing diagnostic opt-in.
+            settle();
+            const int extent=app.arguments().contains("--8k")?8192:4096;
+            check(editor.createPartitionProject(QUrl::fromLocalFile(temp.path()),"Burst",extent,extent,76,24,16,
+                  {{"nx",2},{"nz",2},{"outside","void"}}),"create burst map");
+            editor.setTool(0);
+            editor.setRadius(16);
+            editor.setStrength(4);
+            editor.setExactPreviewEnabled(false);
+            settle();
+            const auto original=editor.world().heights;
+            const auto startRevision=editor.revision();
+            auto stats=v->renderMetrics();
+            QElapsedTimer timer;
+            timer.start();
+            auto ms=[&]{return timer.nsecsElapsed()/1.e6;};
+            std::vector<double> input,latency,frames;
+            std::vector<std::pair<uint64_t,double>> sent;
+            size_t seen=0;
+            int builds=0,tiles=0;
+            uint64_t samples=0;
+            double lastFrame=0;
+            auto scene=editor.scene();
+            uint64_t lastSeen=stats->renderedSourceRevision.load();
+            auto sample=[&] {
+                QCoreApplication::processEvents(QEventLoop::AllEvents,1);
+                if (scene->revision!=editor.scene()->revision) {
+                    scene=editor.scene();
+                    ++builds;
+                    tiles+=scene->updatedFarTiles;
+                    samples+=scene->updatedSamples;
+                }
+                const auto now=ms();
+                const auto presented=stats->renderedSourceRevision.load();
+                if (presented>lastSeen) {
+                    frames.push_back(now-lastFrame);
+                    lastSeen=presented;
+                    lastFrame=now;
+                    while(seen<sent.size() && sent[seen].first<=presented)
+                        latency.push_back(now-sent[seen++].second);
+                }
+                QThread::msleep(1);
+            };
+            for (int line=0;line<10;++line) {
+                editor.beginStroke();
+                for (int batch=0;batch<24;++batch) {
+                    const auto start=ms();
+                    for (int step=0;step<12;++step) {
+                        const int i=batch*12+step;
+                        const int x=-1152+8*(line%2?287-i:i);
+                        const int z=-288+64*line+int(32*std::sin(.04*x));
+                        const int y=editor.world().brushHeight(x,z);
+                        editor.stamp({true,x,y,z,{x+.5f,y+.5f,z+.5f},{0,1,0}},true);
+                    }
+                    sent.emplace_back(editor.revision(),start);
+                    input.push_back(ms()-start);
+                    do sample();while(ms()<start+8);
+                }
+                editor.endStroke(true);
+            }
+            const auto release=ms();
+            while ((editor.meshBusy() || editor.assetBusy() || seen<sent.size() || stats->renderedMeshRevision.load()!=editor.scene()->revision) && ms()<release+30000) sample();
+            check(seen==sent.size() && !editor.meshBusy() && !editor.assetBusy() && stats->renderedMeshRevision.load()==editor.scene()->revision,"brush presentation catches up");
+            check(editor.scene()->sourceRevision==editor.revision() && !editor.scene()->provisional &&
+                  editor.scene()->surfaceError<=1,"final revision reaches full quality");
+            for (const auto &t:editor.scene()->farTiles)check(!t.mesh->provisional,"no pending brush patch");
+            const auto brushDelta=editor.revision()-startRevision;
+            const auto drain=ms()-release;
+            auto p=[](std::vector<double> t,double percent){std::sort(t.begin(),t.end());return t.at(size_t((t.size()-1)*percent));};
+            std::cout<<"brush stamps="<<brushDelta<<" builds="<<builds<<" tiles="<<tiles<<" samples="<<samples
+                     <<" inputP95="<<p(input,.95)<<" inputP99="<<p(input,.99)
+                     <<" renderedP50="<<p(latency,.50)<<" renderedP95="<<p(latency,.95)<<" renderedP99="<<p(latency,.99)
+                     <<" visibleIntervalP95="<<p(frames,.95)<<" release="<<release<<" settle="<<drain<<std::endl;
+            const auto final=editor.world().heights;
+            check(editor.world().height(-1152,-288+int(32*std::sin(-.04*1152)))<24,"first stroke persisted");
+            for(int i=0;i<10;++i)editor.undo();
+            settle();
+            check(editor.world().heights==original && !editor.canUndo(),"one undo per brush stroke");
+            for(int i=0;i<10;++i)editor.redo();
+            settle();
+            check(editor.world().heights==final,"all brush edits survive redo");
+            check(editor.save() && editor.open(QUrl::fromLocalFile(editor.projectEntry())),"reopen brush map");
+            settle();
+            check(editor.world().heights==final,"all brush edits survive reopen");
+            std::cout<<"PASS "<<checks<<" brush checks"<<std::endl;
+            return 0;
+        }
         if (app.arguments().contains("--lamp-flight")) {
             auto w=wb::World::create({256,42,-30,12,0,true});
             w.environment.enabled=w.environment.night=true;

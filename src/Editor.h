@@ -676,6 +676,8 @@ class Editor : public QObject {
     int m_cursor = 0, m_tool = 0, m_radius = 4, m_strength = 1, m_material = wb::Stone, m_exportProgress = 0;
     uint64_t m_state = 0, m_savedState = 0, m_nextState = 1, m_meshSerial = 0, m_epoch = 0, m_jobEpoch = 0;
     bool m_strokeChanged = false;
+    unsigned m_strokeSamples = 0;
+    bool m_jobBrushPreview = false;
     QString m_path, m_status = "正在准备地形…";
     std::unique_ptr<wb::ProjectSession> m_projectSession;
     QString m_resourceWarning;

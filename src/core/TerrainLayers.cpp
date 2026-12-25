@@ -263,7 +263,9 @@ TerrainStroke::TerrainStroke(World &w, const QString &id) : world(w), target(id)
         for (const auto &[key, block] : before->cells)
             local.terrainOverrideKeys.insert(key);
     }
-    stroke = std::make_unique<Stroke>(local);
+    // A target-local stroke is undone by swapping immutable TerrainEdits
+    // snapshots in finish(). No per-column or per-voxel command is consumed.
+    stroke = std::make_unique<Stroke>(local, false, false);
 }
 bool TerrainStroke::stamp(const Hit &hit, int tool, int radius, int strength, Block material, bool reverse,
                           const BrushOptions &options) {

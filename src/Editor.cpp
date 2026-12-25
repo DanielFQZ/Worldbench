@@ -432,7 +432,10 @@ Editor::Editor(QObject *parent)
         const bool sameRevision = result && result->sourceRevision == m_revision;
         const bool activePreview =
             result && result->provisional && terrainPreviewPending() && m_jobGesture == m_gesture;
-        const bool correctQuality = result && (terrainPreviewPending() ? activePreview : !result->provisional);
+        const bool brushPreview = result && result->provisional && m_jobBrushPreview &&
+                                  m_stroke && m_jobGesture == m_gesture && !terrainPreviewPending();
+        const bool correctQuality = result && (terrainPreviewPending() ? activePreview :
+                                               !result->provisional || brushPreview);
         const bool valid = result && result->error.isEmpty() && m_jobEpoch == m_epoch && m_jobMemoryBudget == terrainMemoryBytes() && correctQuality &&
                            (sameRevision || activePreview || !m_rejectStaleMeshes);
         if (valid) {
@@ -1061,6 +1064,7 @@ void Editor::beginStroke() {
         try { m_stroke = std::make_unique<wb::TerrainStroke>(m_world, m_world.heights.activeTarget); }
         catch (const std::exception &e) { emit failure(QString::fromUtf8(e.what())); return; }
         m_strokeChanged = false;
+        m_strokeSamples = 0;
     }
 }
 void Editor::stamp(const wb::Hit &hit, bool reverse) {
@@ -1084,6 +1088,7 @@ void Editor::stamp(const wb::Hit &hit, bool reverse) {
     if (m_strokeCancel) m_strokeCancel->store(true);
     const bool notify = !m_strokeChanged || !meshBusy();
     m_strokeChanged = true;
+    ++m_strokeSamples;
     m_farDirty = true;
     // Queue every stamp, but never rebuild the whole path for each new sample.
     // The complete projected area is still used at commit, undo and redo.
@@ -1115,6 +1120,15 @@ void Editor::endStroke(bool interactive) {
     // leave its latest bed height available to the next brush sample.
     auto c = m_stroke->finish("雕刻笔划", !m_pendingStrokes.empty());
     m_stroke.reset();
+    // A pending preview is ineligible after release, even if another
+    // gesture starts before this snapshot completes. Final jobs only have
+    // to replace provisional tiles and the last dirty area.
+    if (!terrainPreviewPending() && ((m_meshActive && m_jobBrushPreview) ||
+                                     (m_scene && m_scene->provisional))) {
+        ++m_gesture;
+        m_farDirty = true;
+        queueEditMesh();
+    }
     m_finishingStroke = false;
     m_strokeChanged = false;
     const bool edited = !c.cells.empty() || !c.heights.empty() || c.editsAfter || c.creationAfter;
@@ -2539,6 +2553,17 @@ void Editor::startMesh() {
     auto old = m_scene;
     const auto serial = ++m_meshSerial;
     const bool interactive = terrainPreviewPending();
+    // Use the terrain transform preview only on ordinary heightfield tiles.
+    // Keep exact blocks, hole cutouts, painted cells, channels and imported
+    // fluids on the normal path. Never downgrade a full scene rebuild.
+    const auto &generated = snapshot.generated;
+    const bool brushPreview = m_stroke && m_strokeSamples >= 6 &&
+        (m_tool == 0 || m_tool == 1 || m_tool == 5) && m_radius >= 8 &&
+        std::max(snapshot.width,snapshot.depth) >= 2048 && !snapshot.imported &&
+        !interactive && !allFar && old && !old->farTiles.empty() &&
+        !m_rejectStaleMeshes && snapshot.layerCells.empty() && snapshot.overrides.empty() &&
+        (!generated || (!generated->channels && !generated->excludedSea && generated->surfaceHoles.empty()));
+    m_jobBrushPreview = brushPreview;
     const QPoint previewCenter(m_previewX, m_previewZ);
     const bool inspection = m_inspectionOnly;
     m_jobEpoch = m_epoch;
@@ -2576,14 +2601,14 @@ void Editor::startMesh() {
                                                memoryBudget, allFar, wanted, dirty = std::move(dirty),
                                                regions = std::move(regions), cancel, completed, patchSize,
                                                colorPages = m_jobColorPages, colorColumns = m_jobColorColumns,
-                                               interactive, previewCenter, inspection, surfaceWorkers]() {
+                                               interactive, brushPreview, previewCenter, inspection, surfaceWorkers]() {
         QElapsedTimer timer;
         timer.start();
         auto next = std::make_shared<wb::MeshScene>();
         next->revision = serial;
         next->sourceRevision = sourceRevision;
         next->epoch = sourceEpoch;
-        next->provisional = interactive;
+        next->provisional = interactive || brushPreview;
         next->assets = snapshot.assets;
         next->generated = snapshot.generated;
         next->creation = snapshot.creation;
@@ -2755,18 +2780,33 @@ void Editor::startMesh() {
                         for (int tx=std::max(0,x-2)/patchSize; tx<=(x+1)/patchSize; ++tx)
                             contacts[{snapshot.originX+tx*patchSize,snapshot.originZ+tz*patchSize}].insert(column);
                 }
+            // Map all stamp bounds to the patch grid once. The asymmetric
+            // halo is the inverse of expanding a tile by (-2,-2,+3,+3).
+            // Chunk seams on negative world coordinates use local indices.
+            const int columns = (snapshot.width - 1 + patchSize - 1) / patchSize;
+            const int rows = (snapshot.depth - 1 + patchSize - 1) / patchSize;
+            std::vector<uint8_t> touched(next->farTiles.size());
+            if (!allFar) for (const auto &r : regions) {
+                const auto rect = r.adjusted(-3, -3, 2, 2).intersected(next->worldArea);
+                if (rect.isEmpty()) continue;
+                const int x0 = (rect.left() - snapshot.originX) / patchSize;
+                const int x1 = std::min(columns - 1, (rect.right() - snapshot.originX) / patchSize);
+                const int z0 = (rect.top() - snapshot.originZ) / patchSize;
+                const int z1 = std::min(rows - 1, (rect.bottom() - snapshot.originZ) / patchSize);
+                for (int z = z0; z <= z1; ++z)
+                    for (int x = x0; x <= x1; ++x)
+                        touched[z * columns + x] = 1;
+            }
             std::vector<uint8_t> recolor(next->farTiles.size());
             for (int i = 0; i < int(next->farTiles.size()); ++i) {
                 auto &tile = next->farTiles[i];
                 auto found = cache.find({tile.area.x(), tile.area.y()});
                 const QRect cutout =
                     tile.area.adjusted(0, 0, 1, 1).intersects(next->exactArea) ? next->exactArea : QRect{};
-                const bool changed = std::any_of(regions.begin(), regions.end(), [&](const QRect &r) {
-                    return tile.area.adjusted(-2, -2, 3, 3).intersects(r);
-                });
+                const bool changed = touched[i];
                 if (found != cache.end() && !changed && found->second->surfaceCutout == cutout &&
                     found->second->editCutouts == tileEditAreas(tile.area) &&
-                    (interactive || !found->second->provisional)) {
+                    (interactive || brushPreview || !found->second->provisional)) {
                     tile.mesh = found->second;
                     bool paint = false;
                     const auto r = tile.area.adjusted(-1,-1,2,2).intersected(next->worldArea);
@@ -2792,7 +2832,17 @@ void Editor::startMesh() {
             const auto &inputs = *next->surfaceMaterials;
             std::vector<int> previewStrides(next->farTiles.size());
             std::vector<Qt::Edges> previewEdges;
-            if (interactive) {
+            if (brushPreview) {
+                previewEdges.resize(next->farTiles.size());
+                // Keep edges at full column resolution so a provisional
+                // patch can safely border either a cached tile or a cutout.
+                for (int i : jobs) {
+                    const auto &tile = next->farTiles[i];
+                    if (!recolor[i] && !tile.area.adjusted(0,0,1,1).intersects(next->exactArea) &&
+                        tileEditAreas(tile.area).empty())
+                        previewStrides[i] = 4;
+                }
+            } else if (interactive) {
                 // A 4K instance spans hundreds of tiles. Keep the camera region
                 // detailed, but avoid streaming every distant edge each frame.
                 const QRect nearView(previewCenter - QPoint(160,160), QSize(321,321));
@@ -2803,7 +2853,6 @@ void Editor::startMesh() {
                     else if (tileEditAreas(tile.area).empty())
                         previewStrides[i] = nearView.intersects(tile.area) ? 8 : distantStride;
                 }
-                const int columns = (snapshot.width - 1 + patchSize - 1) / patchSize;
                 previewEdges = wb::matchedPreviewEdges(previewStrides, columns);
                 // A cached neighbour may now border an exact cutout or a
                 // different stride. Replace both sides in the same snapshot.

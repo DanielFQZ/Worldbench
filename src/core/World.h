@@ -271,21 +271,23 @@ class World {
 
 class Stroke {
   public:
-    explicit Stroke(World &world, bool water = false) : world(world), layer(world.heights.activeLayer), bed(water) {}
+    explicit Stroke(World &world, bool water = false, bool logChanges = true)
+        : world(world), layer(world.heights.activeLayer), bed(water), recordDeltas(logChanges) {}
     bool stamp(const Hit &hit, int tool, int radius, int strength, Block material, bool reverse,
                const BrushOptions &options = {});
     Command finish(const QString &label);
 
   private:
     void changeCell(int x, int y, int z, Block block, int columnHeight = -9999);
-    void changeHeight(int index, int height);
+    void changeHeight(int index, int height, int previous);
     void reshapeSurface(int x, int z, int height, const BrushOptions &options);
     World &world;
     QString layer;
     std::map<uint64_t, std::pair<int, bool>> beforeCells;
     std::map<int, int> beforeHeights;
-    bool bed = false;
-    std::map<int, double> m_accumulated;
+    bool bed = false, recordDeltas = true;
+    // The integration order stays the same. Only lookup is required here.
+    std::unordered_map<int, double> m_accumulated;
     std::unordered_map<int, int> m_columnUpper;
     int flattenHeight = -9999;
     uint64_t changes = 0;
