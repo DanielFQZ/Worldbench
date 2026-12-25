@@ -51,14 +51,31 @@ static void runMapWorkflow(Editor &ed,QQuickWindow *window,const QString &fixtur
     auto dragPlane=[&](QString id) {
         ed.setSelectedNode(id);
         view->setGizmoMode(0);
-        QTest::qWait(120);
+        window->requestActivate();
+        check(QTest::qWaitForWindowActive(window),"activate map before dragging height handle");
+        view->forceActiveFocus();
+        const int frame=view->frameCounter()->load();
+        view->update();
+        check(QTest::qWaitFor([&] {
+            return view->hasActiveFocus() && !ed.commandBusy() && !ed.assetBusy() && !ed.meshBusy() &&
+                   view->frameCounter()->load()>frame &&
+                   view->renderMetrics()->renderedMeshRevision.load()==ed.scene()->revision;
+        },15000),"height handle ready on current frame");
+        screenshot(id);
+        // Grabbing a window pumps events, so read the actual handle after the capture.
         const auto overlay=view->gizmoOverlay();
         check(overlay["active"].toBool() && overlay["vertical"].toBool() &&
             overlay["axes"].toList().size()==1,"only Y handle is available");
-        screenshot(id);
         const auto pos=view->mapToScene({overlay["cx"].toDouble(),overlay["cy"].toDouble()}).toPoint();
         QTest::mouseMove(window,pos);
         QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,pos);
+        if(!view->gizmoDragging()) {
+            const auto current=view->gizmoOverlay();
+            std::cerr<<"missed "<<id.toStdString()<<" active="<<window->isActive()
+                     <<" focus="<<view->hasActiveFocus()<<" busy="<<ed.commandBusy()
+                     <<" before="<<overlay["cx"].toDouble()<<","<<overlay["cy"].toDouble()
+                     <<" after="<<current["cx"].toDouble()<<","<<current["cy"].toDouble()<<std::endl;
+        }
         check(view->gizmoDragging(),"vertical handle picked");
         QTest::mouseMove(window,pos-QPoint(0,30),40);
         QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,pos-QPoint(0,30));
