@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.2.0-pre.4",
+      "tag_name": "v1.2.0-pre.5",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.4",
-      "body": "Worldbench 1.2.0-pre.4 是 Windows x64 预览版。升级前请先保存当前场景并备份整个项目目录。\n\n- 圈地、地名和群系区域按地形高度显示边界。多边形可闭合时，起点显示闭合图标。\n- 大纲里的地壳改为基础地面。选中基础地面或海面时显示分区外轮廓，精简的高度箭头跟随靠近相机的角点。\n- 开发测试中新增七种分区尺寸的拼接地图，覆盖地形节点、地表着色、PCG、道路、水体和标记。可按测试单生成。\n\n通过「帮助 → 检查更新」升级，也可以下载下方安装包。便携版请完整解压 ZIP。\n\n[测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.4/TESTING.md) · [开发文档](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.4/DEVELOPMENT.md) · [Wicked Engine](https://github.com/turanszkij/WickedEngine)",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.5",
+      "body": "Worldbench 1.2.0-pre.5 是 Windows x64 预览版。升级前请先保存当前场景并备份整个项目目录。\n\n- 标记区域的轮廓和填色参与场景深度测试，避免穿透山体。缓存贴地几何，降低密集标记随镜头移动时的开销。\n- 地形材质和 PCG 范围支持编辑多边形、插入与移除顶点、调整影响高度，拖动预览在松手后统一应用。\n- 旧矩形范围可直接使用。多边形工程请使用本版或更新版本编辑，旧版本可能把多边形当作外接矩形。\n\n通过「帮助 → 检查更新」升级，也可以下载下方安装包。便携版请完整解压 ZIP。\n\n[测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.5/TESTING.md) · [开发文档](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.5/DEVELOPMENT.md) · [Wicked Engine](https://github.com/turanszkij/WickedEngine)",
       "assets": [
         {
-          "name": "Worldbench-1.2.0-pre.4-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.4/Worldbench-1.2.0-pre.4-setup.exe",
-          "size": 51661200,
-          "digest": "sha256:e687a1d9fe2ef3fbeba2b37221411524cac38752c7e840c6c9ba813efdb0adbd"
+          "name": "Worldbench-1.2.0-pre.5-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.5/Worldbench-1.2.0-pre.5-setup.exe",
+          "size": 51685936,
+          "digest": "sha256:e3bce91e35b0018dbd5510598ea90c077327ab017ddb9a04e234b79292edcd83"
         },
         {
-          "name": "Worldbench-1.2.0-pre.4-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.4/Worldbench-1.2.0-pre.4-win-x64.zip",
-          "size": 65771309,
-          "digest": "sha256:2766dbc355ab30b4fedd72a09f4d7bf05bb937fcbfa72ecaec1c61c788f16e8a"
+          "name": "Worldbench-1.2.0-pre.5-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.5/Worldbench-1.2.0-pre.5-win-x64.zip",
+          "size": 65817554,
+          "digest": "sha256:af4a96c3f5c6de055fad98d75065d9c8b0b21fe415e0b5a8b2ff9bd707435113"
         }
       ]
     }
