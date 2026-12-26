@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.2.0-pre.7",
+      "tag_name": "v1.2.0-pre.8",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.7",
-      "body": "Worldbench 1.2.0-pre.7 是 Windows x64 预览版。本次调整覆盖地形、地表材质和 PCG 节点编辑器。\n\n- 画布恢复紧凑节点。单击节点后，在右侧「节点信息」查看预览、修改参数和编辑形状。可拖动分隔条调整面板宽度。\n- 打开图时沿用保存的布局，不再为了展开预览而把节点向下推。已经手动拉开的间距会保留，可按 Home 显示全部，按 F 聚焦所选。\n- 只为当前节点请求预览。保留端口吸附、改接、右键断线、宏编辑和 3D 预览导航设置。\n\n升级前请先保存并备份完整项目目录。1.1.0 无法读取新的分区格式，早期预览版可能丢失多边形轮廓。通过「帮助 → 检查更新」升级，也可以下载安装器或完整解压便携版 ZIP。\n\n[测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.7/TESTING.md) · [开发文档](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.7/DEVELOPMENT.md) · [Wicked Engine](https://github.com/turanszkij/WickedEngine)",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.8",
+      "body": "Worldbench 1.2.0-pre.8 是 Windows x64 预览版，更新了地形、地表材质和 PCG 节点图。\n\n- 缩小画布时，卡片变为分类色块，名称移到色块下方。继续缩小可只看节点和连线。按 Home 查看全图，按 F 聚焦所选。\n- 将「节点组」拖进画布，或先选择节点再单击「节点组」。拖动组标题移动整组，选中后在右栏编辑标题、说明和颜色。按住 Ctrl 单击组标题可加入选中的节点。分组跟随本机布局保存，解散分组会保留节点和连线。\n- 绿灯表示已参与构建或自动编译的输出，黄灯表示待构建或未参与输出，红灯提示连接或输入问题。已被编辑器拒绝的错误连接短暂提示后恢复。\n- 多输入节点会加宽，每个端口可独立接线。中档保留图标和描边，名称自适应字号。\n- 场景大纲和结构大纲使用更紧凑的行。Ctrl 切换单项，Shift 选择连续行。右键可操作剪贴板，场景大纲还支持实例和雕刻层分组、重命名、解散与定位引用。分组随本机布局保存。\n- 同步更新 [Worldbench.UI](https://github.com/DanielFQZ/Worldbench/tree/v1.2.0-pre.8/app/qml/Worldbench/UI) 和独立示例。\n\n升级前请先保存并备份完整项目目录。1.1.0 无法读取新的分区格式，早期预览版可能丢失多边形轮廓。通过「帮助 → 检查更新」升级，也可以下载安装器或完整解压便携版 ZIP。\n\n[测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.8/TESTING.md) · [开发文档](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.8/DEVELOPMENT.md) · [Wicked Engine](https://github.com/turanszkij/WickedEngine)",
       "assets": [
         {
-          "name": "Worldbench-1.2.0-pre.7-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.7/Worldbench-1.2.0-pre.7-setup.exe",
-          "size": 51709504,
-          "digest": "sha256:ea04f6f0fdee6f6e634619a7215f3d16324929c69806f2694e9edcbc9033e7a2"
+          "name": "Worldbench-1.2.0-pre.8-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.8/Worldbench-1.2.0-pre.8-setup.exe",
+          "size": 51737560,
+          "digest": "sha256:d3fc3b671392825cf0106953455194a12253bbbfc4437075597cbc50888b0502"
         },
         {
-          "name": "Worldbench-1.2.0-pre.7-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.7/Worldbench-1.2.0-pre.7-win-x64.zip",
-          "size": 65846959,
-          "digest": "sha256:abc8848226e4a2e09432538918a215c34278e37aac1816292b90337976acc19d"
+          "name": "Worldbench-1.2.0-pre.8-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.8/Worldbench-1.2.0-pre.8-win-x64.zip",
+          "size": 65880571,
+          "digest": "sha256:e01c6f8fd19624dd7042de016a1e084f20369b58d5d9b2bfa78e1950c86c1229"
         }
       ]
     }
