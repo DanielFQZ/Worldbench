@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.2.0-pre.11",
+      "tag_name": "v1.2.0-pre.12",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.11",
-      "body": "Worldbench 1.2.0-pre.11 · Windows x64 预览版\n\n- 修复整组、多选和单实例拖动预览。结构及 PCG 散布跟随选择移动，地形拖动时优先显示低精度预览。\n- 优化连续编辑和后台网格更新，减少集中上传时的停顿与显存占用。\n- 支持移动后继续操作，保留取消、撤销和重做。\n\n升级前请先保存并备份完整项目目录。1.1.0 无法读取新的分区格式，早期预览版可能丢失多边形轮廓。通过「帮助 → 检查更新」升级，也可以下载安装器或完整解压便携版 ZIP。\n\n[测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.11/TESTING.md) · [开发文档](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.11/DEVELOPMENT.md) · [Wicked Engine](https://github.com/turanszkij/WickedEngine)",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.12",
+      "body": "Worldbench 1.2.0-pre.12 · Windows x64 预览版\n\n- 修复大地图在后台就绪后仍停留在 Qt 临时渲染的问题。保留全图，合并等深水面，阴影和反射不再额外上传水面网格。\n- Wicked 按显卡驱动报告的可用预算管理网格和纹理。状态栏区分资源准备、显存预算和绘制限制，显存释放后自动重试。\n- MCP 的 world_info 可读取实际渲染器、光追状态、预算和当帧未完成的绘制。新增 SeamAtlas-12K 全图及近景回归。\n\n升级前请先保存并备份完整项目目录。1.1.0 无法读取新的分区格式，早期预览版可能丢失多边形轮廓。通过「帮助 → 检查更新」升级，也可以下载安装器或完整解压便携版 ZIP。\n\n[测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.12/TESTING.md) · [开发文档](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.12/DEVELOPMENT.md) · [Wicked Engine](https://github.com/turanszkij/WickedEngine)",
       "assets": [
         {
-          "name": "Worldbench-1.2.0-pre.11-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.11/Worldbench-1.2.0-pre.11-setup.exe",
-          "size": 51772304,
-          "digest": "sha256:b3837ca2ea11f65fb00eca8dd7a65996812fbea5e386c796252fb3f02103eb88"
+          "name": "Worldbench-1.2.0-pre.12-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.12/Worldbench-1.2.0-pre.12-setup.exe",
+          "size": 51776656,
+          "digest": "sha256:b0738a4140daca74c9e8cfc5c9e6418b062a8bb516953ca44f6397f565bae131"
         },
         {
-          "name": "Worldbench-1.2.0-pre.11-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.11/Worldbench-1.2.0-pre.11-win-x64.zip",
-          "size": 65931222,
-          "digest": "sha256:910d80af4b6828384d1d06497ad1edb497864a8b947ef683f78d54996d5d1a9b"
+          "name": "Worldbench-1.2.0-pre.12-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.12/Worldbench-1.2.0-pre.12-win-x64.zip",
+          "size": 67188629,
+          "digest": "sha256:8efa3822b669245515d3ccf001466e8f489bb48d22ff406591dfe6561dcf5674"
         }
       ]
     }
