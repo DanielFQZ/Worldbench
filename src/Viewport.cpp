@@ -432,6 +432,7 @@ void Viewport::setEditor(Editor *e) {
     refreshNavigationBindings();
     m_iconHeights.clear();
     m_iconTerrainCeilings.clear();
+    m_invalidIconScene.reset();
     m_centerRevision=~uint64_t(0);
     if (e) {
         e->setCameraController(this);
@@ -476,6 +477,9 @@ void Viewport::setEditor(Editor *e) {
             m_hit = {};
             m_iconHeights.clear();
             m_iconTerrainCeilings.clear();
+            // worldReset invalidates even a scene whose numeric revision is
+            // unchanged. Until a new mesh is published, use live columns.
+            m_invalidIconScene=m_editor->scene();
             m_mapMarkerHeights.clear();
             m_mapOcclusion.clear();
             m_mapSight.clear();
@@ -2309,7 +2313,7 @@ void Viewport::cacheIconTerrainCeilings(const wb::World &world) const {
     // Exact cutouts retain the full-resolution min/max of each terrain chunk.
     // Reuse them across navigation snapshots. A late or provisional snapshot
     // cannot prove a ray is clear, so edits fall back to exact column queries.
-    if (!scene || scene->provisional || scene->sourceRevision!=m_editor->revision() ||
+    if (!scene || scene==m_invalidIconScene.lock() || scene->provisional || scene->sourceRevision!=m_editor->revision() ||
         scene->generated!=world.generated || scene->partitions!=world.heights.partitions ||
         scene->worldArea!=QRect(world.originX,world.originZ,world.width,world.depth) ||
         scene->farTiles.empty() || world.imported || m_editor->terrainSolo() ||

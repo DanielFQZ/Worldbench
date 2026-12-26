@@ -384,6 +384,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     };
     mutable std::vector<OcclusionCell> m_iconHeights;
     mutable std::vector<int16_t> m_iconTerrainCeilings;
+    std::weak_ptr<const wb::MeshScene> m_invalidIconScene;
     void cacheIconTerrainCeilings(const wb::World &world) const;
     mutable uint64_t m_iconWorldRevision=~uint64_t(0);
     mutable std::weak_ptr<const wb::GeneratedCreation> m_iconGeneration;
