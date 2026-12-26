@@ -102,6 +102,13 @@ WB.WorkbenchWindow {
                 textFormat: Text.PlainText
             }
         }
+        WB.OutlinerRow {
+            Layout.fillWidth: true
+            text: qsTr("地形")
+            glyph: "terrain"
+            onSelectedWith: highlighted = !highlighted
+            onVisibilityRequested: shown = !shown
+        }
         WB.GraphGroupFrame {
             Layout.fillWidth: true
             Layout.preferredHeight: 148

@@ -587,10 +587,10 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     auto secondRow = findTool(window->contentItem(), "builderPart_" + b->asset()->parts.front().id);
     check(secondRow && secondRow->isVisible(), "other part in structure outliner");
     auto otherRowPoint = secondRow->mapToScene({50, secondRow->height()/2}).toPoint();
-    QTest::mouseClick(window, Qt::LeftButton, Qt::ShiftModifier, otherRowPoint);
-    check(b->selected().size() == 2 && b->selected().contains(firstPartId), "Shift appends outliner part");
-    QTest::mouseClick(window, Qt::LeftButton, Qt::ShiftModifier, otherRowPoint);
-    check(b->selected() == QStringList{firstPartId}, "Shift toggles off only the clicked part");
+    QTest::mouseClick(window, Qt::LeftButton, Qt::ControlModifier, otherRowPoint);
+    check(b->selected().size() == 2 && b->selected().contains(firstPartId), "Ctrl appends outliner part");
+    QTest::mouseClick(window, Qt::LeftButton, Qt::ControlModifier, otherRowPoint);
+    check(b->selected() == QStringList{firstPartId}, "Ctrl toggles off only the clicked part");
     clickTool("builderTool_box");
     check(b->selectionBox("add", {{"position", QVariantList{0, 0, 0}}, {"size", QVariantList{2, 3, 2}}}) &&
               b->selectionBox("add", {{"position", QVariantList{3, 0, 3}}, {"size", QVariantList{2, 3, 2}}}),

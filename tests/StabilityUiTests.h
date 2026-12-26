@@ -467,6 +467,42 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
             const auto &connections = editor.world().creation.graphs.front().connections;
             check(connections.size()==3 && connections.back().toNode==multiply && connections.back().toPort=="b" &&
                   pin(multiply+":a")==centerA, "release uses final snap target and resets attraction");
+            {
+                const auto savedZoom=canvas->property("zoom");
+                canvas->setProperty("zoom",.5);
+                auto *single=named("pcgBlock_surface"), *multi=named("pcgBlock_"+multiply);
+                auto *pathA=named("pcgWire_"+multiply+"_a"), *pathB=named("pcgWire_"+multiply+"_b");
+                auto *socketA=named("pcgPin_"+multiply+":a"), *socketB=named("pcgPin_"+multiply+":b");
+                check(single && multi && single->isVisible() && multi->isVisible() &&
+                      multi->width()>single->width() && multi->height()>single->height() &&
+                      multi->x()>=0 && multi->x()+multi->width()<=multi->parentItem()->width(),
+                      "compact two-input block grows across and down inside the original card");
+                const auto smallA=pin(multiply+":a"),smallB=pin(multiply+":b");
+                const auto wireEnd=[](QQuickItem *line){
+                    return line->mapToScene(line->property("b").toPointF()).toPoint();
+                };
+                check(pathA && pathB && socketA && socketB && smallA.x()==smallB.x() &&
+                      smallA.y()<smallB.y() && wireEnd(pathA)==smallA && wireEnd(pathB)==smallB &&
+                      smallA.x()==multi->mapToScene({0,0}).toPoint().x() &&
+                      pin(multiply+":out").x()==multi->mapToScene({multi->width(),0}).toPoint().x(),
+                      "both compact input rows have separate wires and pins on the widened edges");
+                evidence("pcg-compact-multi-input");
+                const auto revision=editor.revision();
+                QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,smallB);
+                check(!pathB->isVisible() && pathA->isVisible() && socketB->property("hot").toBool(),
+                      "compact input B lifts only its own connection");
+                QTest::mouseMove(window,smallA,20);
+                check(QTest::qWaitFor([&]{
+                    return socketA->property("hot").toBool() && !socketB->property("hot").toBool() &&
+                           canvas->property("snapped").toBool() && wireEnd(preview)==center(socketA);
+                },1000),"compact input A attracts the preview independently of B");
+                QTest::keyClick(window,Qt::Key_Escape);
+                QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,smallA);
+                check(pathA->isVisible() && pathB->isVisible() && wireEnd(pathA)==smallA &&
+                      wireEnd(pathB)==smallB && editor.revision()==revision,
+                      "cancelling compact reroute restores both input rows without editing");
+                canvas->setProperty("zoom",savedZoom);
+            }
             editor.undo();
             check(editor.world().creation == branched, "one undo restores both original branches");
             const auto rowB = named("pcgNode_"+multiply)->mapToScene({172,79}).toPoint();

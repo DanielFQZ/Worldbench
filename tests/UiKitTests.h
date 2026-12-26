@@ -21,7 +21,7 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                 property bool valid: heading.height === WB.Theme.headingHeight + 1 &&
                     spin.implicitHeight === WB.Theme.controlHeight &&
                     card.implicitHeight === WB.Theme.placementHeight &&
-                    node.buildLight.buildState === "built" && group.description === notes.text &&
+                    row.implicitHeight === WB.Theme.outlinerHeight && node.buildLight.buildState === "built" && group.description === notes.text &&
                     light.buildState === "pending" && spin.value === 24 && WB.Arithmetic.calculate("(32+4)/3") === 12
                 WB.ToolHeading {
                     id: heading
@@ -37,6 +37,7 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                         dropTarget: parent
                     }
                     WB.WorkbenchSpinBox { id: spin; value: WB.Arithmetic.calculate("3*8") }
+                    WB.OutlinerRow { id: row; text: "Terrain"; glyph: "terrain"; width: 240 }
                     WB.WorkbenchTextField {}
                     WB.WorkbenchTextArea { id: notes; text: "Line one\nLine two" }
                     WB.GraphGroupFrame {

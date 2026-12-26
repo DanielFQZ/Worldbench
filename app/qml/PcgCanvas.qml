@@ -19,7 +19,7 @@ Rectangle {
     // the same inset within it, including when dragging from the add menu.
     readonly property bool compact: zoom < .65
     readonly property bool overview: zoom < .32
-    readonly property int blockInset: compact ? 26 : 0
+    function blockInset(row) { return compact ? row.compactInset : 0 }
     readonly property int pinY: compact ? 18 : 53
     function blockHeight(r) { return compact ? r.portHeight - 36 : r.portHeight }
     readonly property int rowStep: 26
@@ -43,6 +43,7 @@ Rectangle {
         // Cap even user-defined macro labels inside the original 256-unit column pitch.
         const width = Math.min(232, Math.ceil(Math.max(minCardWidth, titleMetrics.advanceWidth(title)+64, content+2*cardPadding+2)))
         return {width:width, title:title, labels:labels, inputs:spec.inputs, output:output,
+                compactInset:blockPreview.insetForInputs(spec.inputs.length),
                 outLabel:outLabel, summary:summary,
                 portHeight:72 + rowStep * Math.max(0, spec.inputs.length - 1)}
     }
@@ -157,8 +158,8 @@ Rectangle {
         return Qt.point(row.x + (moving ? delta.x : 0), row.y + (moving ? delta.y : 0))
     }
     function pin(id, output, index) {
-        const p = position(id)
-        return Qt.point(p.x + (output ? table[id].width-blockInset : blockInset), p.y + pinY + index * rowStep)
+        const p = position(id), row = table[id], inset = blockInset(row)
+        return Qt.point(p.x + (output ? row.width-inset : inset), p.y + pinY + index * rowStep)
     }
     function socket(id, output, port) {
         return {id:id, output:output, port:port, key:id+":"+(output ? "out" : port)}
@@ -184,12 +185,13 @@ Rectangle {
                         return {id:row.id}
                     continue
                 }
-                if (!overview && row.output && Math.abs(x-row.width+blockInset) <= margin && Math.abs(y-pinY) <= margin)
+                const inset = blockInset(row)
+                if (!overview && row.output && Math.abs(x-row.width+inset) <= margin && Math.abs(y-pinY) <= margin)
                     return {pin:socket(row.id,true,"value"), id:row.id}
                 const k = Math.round((y-pinY)/rowStep)
-                if (!overview && Math.abs(x-blockInset) <= margin && k >= 0 && k < row.inputs.length && Math.abs(y-pinY-k*rowStep) <= margin)
+                if (!overview && Math.abs(x-inset) <= margin && k >= 0 && k < row.inputs.length && Math.abs(y-pinY-k*rowStep) <= margin)
                     return {pin:socket(row.id,false,row.inputs[k]), id:row.id}
-                if (x >= blockInset && x <= row.width-blockInset) return {id:row.id}
+                if (x >= inset && x <= row.width-inset) return {id:row.id}
             }
         }
         return {}
@@ -204,7 +206,8 @@ Rectangle {
         for (const n of nodes) {
             const r = table[n.id]
             if (blocked.has(r.id) || !(sourcePin.output ? r.inputs.length : r.output)) continue
-            const dx = Math.max(0,r.x+blockInset-q.x,q.x-r.x-r.width+blockInset)
+            const inset = blockInset(r)
+            const dx = Math.max(0,r.x+inset-q.x,q.x-r.x-r.width+inset)
             if (dx*dx > best) continue
             const dy = Math.max(0,r.y-q.y,q.y-r.y-blockHeight(r))
             const distance = dx*dx+dy*dy
@@ -380,9 +383,10 @@ Rectangle {
     function add(spec,drop) {
         if (!spec) return
         const g = host.clone(), id = newId(), origin = menu.origin
-        let x = menu.where.x-blockInset, y = menu.where.y
+        const layout = cardLayout(spec), inset = blockInset(layout)
+        let x = menu.where.x-inset, y = menu.where.y
         if (origin) {
-            if (!origin.output) x -= cardLayout(spec).width-2*blockInset
+            if (!origin.output) x -= layout.width-2*inset
             y -= pinY
             link(g,origin,socket(id,!origin.output,origin.output ? spec.inputs[0] : "value"),menu.previous)
         }
@@ -449,8 +453,8 @@ Rectangle {
         } else if (mode === "box") {
             const a = world(start), b = world(cursor)
             const ids = nodes.filter(n=>{
-                const r = table[n.id]
-                return r.x+blockInset <= Math.max(a.x,b.x) && r.x+r.width-blockInset >= Math.min(a.x,b.x) &&
+                const r = table[n.id], inset = blockInset(r)
+                return r.x+inset <= Math.max(a.x,b.x) && r.x+r.width-inset >= Math.min(a.x,b.x) &&
                        r.y <= Math.max(a.y,b.y) && r.y+blockHeight(r) >= Math.min(a.y,b.y)
             }).map(n=>n.id)
             if (m.modifiers & Qt.ControlModifier) choose(beforeBox.filter(id=>!ids.includes(id)).concat(ids.filter(id=>!beforeBox.includes(id))))
@@ -626,14 +630,15 @@ Rectangle {
         readonly property bool live: !!board.occupied[socketData.key]
         readonly property bool valid: board.compatible(socketData)
         readonly property point offset: hot && valid ? board.pull : Qt.point(0,0)
-        x: (socketData.output ? parent.width-board.blockInset : board.blockInset) - width/2
+        required property real inset
+        x: (socketData.output ? parent.width-inset : inset) - width/2
         transform: Translate { x: dot.offset.x; y: dot.offset.y }
         width: board.compact ? Math.min(19, 8/board.zoom) : 12
         height: width
         radius: width/2
         border.width: board.compact ? Math.round(1.5/board.zoom) : 2
         border.color: hot && board.sourcePin ? (valid ? Theme.success : "#ee7777")
-                       : hot ? "white" : board.compact ? "#dedede" : "#94bdec"
+                       : hot ? "white" : Theme.nodeSocket
         color: live || hot ? border.color : Theme.field
         scale: hot ? 1.25 : 1
         opacity: board.sourcePin && !valid && !hot && board.sourcePin.key !== socketData.key ? .4 : 1
@@ -675,9 +680,10 @@ Rectangle {
                 ToolTip.delay:450
                 ToolTip.visible:!board.mode && !menu.visible && titleHover.hovered && ToolTip.text.length>0
                 ToolTip.text:[titleText.truncated ? row.title : "", board.host.nodeSpec(modelData).description].filter(Boolean).join("\n")
-                readonly property var row: board.table[modelData.id] || {inputs:[],portHeight:72,width:board.minCardWidth,
+                readonly property var row: board.table[modelData.id] || {inputs:[],portHeight:72,width:board.minCardWidth,compactInset:0,
                     labels:[],title:"",outLabel:"",summary:""}
                 readonly property point spot: board.position(modelData.id)
+                readonly property real inset: board.blockInset(row)
                 readonly property bool chosen: board.picked.includes(modelData.id)
                 readonly property color accent: board.tone(modelData.type)
                 readonly property string buildState: (board.host.buildStates || {})[modelData.id] || "pending"
@@ -687,18 +693,19 @@ Rectangle {
                 width: row.width
                 height: row.portHeight
                 radius: 6
-                color: board.compact ? "transparent" : "#292b2f"
-                border.color: chosen ? Theme.accent : "#484b50"
+                color: board.compact ? "transparent" : Theme.nodeBody
+                border.color: chosen ? Theme.accent : Qt.tint(Theme.nodeBorder, Qt.rgba(accent.r,accent.g,accent.b,.80))
                 border.width: board.compact ? 0 : chosen ? 2 : 1
                 GraphNodeBlock {
                     objectName: "pcgBlock_"+card.modelData.id
                     buildLight.objectName: "pcgBlockLight_"+card.modelData.id
                     label.objectName: "pcgBlockLabel_"+card.modelData.id
                     visible: board.compact
-                    x: board.blockInset
-                    width: card.width - 2*x
-                    height: board.blockHeight(card.row)
-                    captionWidth: card.width
+                    x: card.inset
+                    footprintWidth: card.width
+                    inputCount: card.row.inputs.length
+                    captionWidth: Math.max(240,card.width)
+                    nodeKind: card.modelData.type
                     title: card.row.title
                     accent: card.accent
                     selected: card.chosen
@@ -710,7 +717,7 @@ Rectangle {
                 }
                 Rectangle {
                     visible: board.snapped && board.over.id === card.modelData.id
-                    x: board.blockInset + 3
+                    x: card.inset + 3
                     y: visible ? board.anchor(board.over).y-card.y-height/2 : 0
                     width: card.width-2*x
                     height: board.rowStep-2
@@ -745,6 +752,7 @@ Rectangle {
                 }
                 Socket {
                     id: outputDot
+                    inset: card.inset
                     visible: !board.overview && !!card.row.output
                     label: card.row.outLabel
                     y: board.pinY-height/2
@@ -778,6 +786,7 @@ Rectangle {
                         y: board.pinY + index*board.rowStep
                         Socket {
                             id:inputDot
+                            inset: card.inset
                             visible: !board.overview
                             y:-height/2
                             socketData:board.socket(card.modelData.id,false,modelData)
@@ -891,10 +900,13 @@ Rectangle {
         NodeGlyph {visible:!board.compact;x:7;y:6;kind:menu.dragSpec?.type||"";ink:board.tone(kind)}
         Label {visible:!board.compact;x:33;y:8;text:menu.dragSpec?.name||"";color:Theme.text}
         GraphNodeBlock {
+            id: blockPreview
             visible: board.compact
-            x: board.blockInset
-            width: parent.width-2*x
-            height: parent.height-36
+            inputCount: menu.dragSpec?.inputs.length || 0
+            footprintWidth: parent.width
+            captionWidth: Math.max(240,footprintWidth)
+            nodeKind: menu.dragSpec?.type || ""
+            x: (footprintWidth-width)/2
             selected: true
             showLabel: !board.overview
             title: menu.dragSpec?.name || ""

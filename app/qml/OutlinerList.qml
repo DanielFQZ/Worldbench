@@ -3,6 +3,18 @@ import QtQuick.Controls
 
 ListView {
     id: list
+    property string anchorId: ""
+    // Resolve a stable ID against the current, visible order after folding or sorting.
+    function rangeTo(order, id, fallback) {
+        let a=order.indexOf(anchorId)
+        if (a<0) {
+            anchorId=order.includes(fallback) ? fallback : id
+            a=order.indexOf(anchorId)
+        }
+        const b=order.indexOf(id)
+        if(a<0 || b<0)return [id]
+        return a<=b ? order.slice(a,b+1) : order.slice(b,a+1).reverse()
+    }
     clip: true
     interactive: false
     boundsBehavior: Flickable.StopAtBounds

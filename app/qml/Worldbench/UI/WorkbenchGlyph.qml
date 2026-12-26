@@ -22,6 +22,10 @@ Canvas {
         function ring(x,y,r){c.moveTo(x+r,y);c.arc(x,y,r,0,Math.PI*2)}
         c.beginPath()
         switch(kind){
+        case "part":case "partSubtract":
+            c.rect(3,3,18,18);line([3,9,21,9])
+            if(kind==="partSubtract")line([8,15,16,15])
+            break
         case "graphGroup":
             c.rect(2,3,20,18);line([2,8,22,8])
             c.rect(5,11,5,4);c.rect(14,14,5,4);line([10,13,12,13,12,16,14,16]);break
@@ -71,6 +75,14 @@ Canvas {
             if(kind!=="down")line([6,9,12,3,18,9])
             if(kind!=="up")line([6,15,12,21,18,15])
             break
+        case "sun":case "environment":
+            ring(12,12,5)
+            for(let i=0;i<8;i++){
+                const x=Math.cos(i*Math.PI/4),y=Math.sin(i*Math.PI/4)
+                line([12+x*8,12+y*8,12+x*10,12+y*10])
+            }
+            break
+        case "hidden":line([3,3,21,21])
         case "solo":c.moveTo(2,12);c.bezierCurveTo(8,2,16,2,22,12);c.bezierCurveTo(16,22,8,22,2,12);ring(12,12,3);break
         case "check":line([4,12,10,18,21,6]);break
         case "info":ring(12,12,9);line([12,11,12,17]);ring(12,7,0.6);break

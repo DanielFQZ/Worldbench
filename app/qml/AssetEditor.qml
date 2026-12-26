@@ -1362,75 +1362,49 @@ Item {
                         clip: true
                         readonly property var rows: root.viewState.parts || []
                         model: rows.length
-                        delegate: ItemDelegate {
+                        onRowsChanged: if (!rows.some(p=>p.id===anchorId))anchorId=""
+                        function choose(id,mods) {
+                            const ctrl=!!(mods & Qt.ControlModifier)
+                            const order=rows.map(p=>p.id)
+                            const active=root.viewState.selection || []
+                            const target=root.builder
+                            target.tool="select"
+                            if(mods & Qt.ShiftModifier) {
+                                target.selectParts(rangeTo(order,id,active[active.length-1]),ctrl)
+                            }else{
+                                anchorId=id
+                                target.select(id,ctrl)
+                            }
+                            root.buildingViewport.forceActiveFocus()
+                        }
+                        delegate: OutlinerRow {
                             id: partRow
                             required property int index
-                            readonly property var modelData: partList.rows[index] || ({})
+                            readonly property var part: partList.rows[index] || ({})
                             width: partList.rowWidth
-                            implicitHeight: 30
-                            rightPadding: 38
-                            highlighted: modelData.selected
-                            objectName: "builderPart_" + modelData.id
-                            background: Rectangle {
-                                color: parent.highlighted ? Theme.selection : parent.hovered ? Theme.hover : "transparent"
+                            highlighted: !!part.selected
+                            objectName: "builderPart_" + part.id
+                            text: part.name || ""
+                            glyph: part.subtract ? "partSubtract" : "part"
+                            ink: Theme.secondary
+                            shown: !!part.visible
+                            eyeName: "partVisible_" + part.id
+                            eyeHint: shown ? qsTr("隐藏部件") : qsTr("显示部件")
+                            onSelectedWith: mods=>partList.choose(part.id,mods)
+                            onVisibilityRequested: root.builder.command("visible",{id:part.id,visible:!shown})
+                            onMenuRequested: {
+                                const id=part.id
+                                if(!highlighted)partList.choose(id,0)
+                                partMenu.hasPaste=root.builder.canPasteParts()
+                                partMenu.popup()
                             }
-                            contentItem: RowLayout {
-                                spacing: 8
-                                Canvas {
-                                    Layout.preferredWidth: 16
-                                    Layout.preferredHeight: 16
-                                    onPaint: {
-                                        let c = getContext("2d");
-                                        c.reset();
-                                        c.strokeStyle = Theme.secondary;
-                                        c.lineWidth = 1.2;
-                                        c.strokeRect(2, 2, 12, 12);
-                                        c.beginPath();
-                                        c.moveTo(2, 6);
-                                        c.lineTo(14, 6);
-                                        if (partRow.modelData.subtract) {
-                                            c.moveTo(5, 10);
-                                            c.lineTo(11, 10);
-                                        }
-                                        c.stroke();
-                                    }
-                                }
-                                Text {
-                                    text: partRow.modelData.name
-                                    Layout.fillWidth: true
-                                    elide: Text.ElideRight
-                                    color: partRow.modelData.visible ? Theme.text : Theme.muted
-                                    font.pixelSize: 12
-                                }
-                            }
-                            function choose(toggle) {
-                                const targetId = modelData.id
-                                const targetBuilder = root.builder
-                                const targetViewport = root.buildingViewport
-                                targetBuilder.tool = "select"
-                                targetBuilder.select(targetId, toggle)
-                                targetViewport.forceActiveFocus()
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                anchors.rightMargin: 32
-                                onPressed: partList.cancelFlick()
-                                onClicked: mouse => partRow.choose(!!(mouse.modifiers & Qt.ShiftModifier))
-                            }
-                            onClicked: choose(false)
-                            ViewportIconButton {
-                                objectName: "partVisible_" + partRow.modelData.id
-                                anchors.right: parent.right
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 30
-                                height: 28
-                                glyph: partRow.modelData.visible ? "eye" : "eyeOff"
-                                hint: partRow.modelData.visible ? qsTr("隐藏部件") : qsTr("显示部件")
-                                onClicked: builder.command("visible", {
-                                    id: partRow.modelData.id,
-                                    visible: !partRow.modelData.visible
-                                })
-                            }
+                        }
+                        WorkbenchMenu {
+                            id: partMenu
+                            property bool hasPaste: false
+                            ContextAction {glyph:"copy";text:qsTr("复制");shortcutText:root.shortcut("copyObjects");onTriggered:root.builder.copyParts(false)}
+                            ContextAction {glyph:"cut";text:qsTr("剪切");shortcutText:root.shortcut("cutObjects");onTriggered:root.builder.copyParts(true)}
+                            ContextAction {glyph:"paste";text:qsTr("粘贴");shortcutText:root.shortcut("pasteObjects");enabled:partMenu.hasPaste;onTriggered:root.builder.pasteParts()}
                         }
                     }
                     Rectangle {

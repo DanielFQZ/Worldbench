@@ -33,6 +33,7 @@ class StructureEditor : public QObject {
     Q_INVOKABLE bool command(const QString &action, const QVariantMap &data = QVariantMap());
     Q_INVOKABLE bool copyParts(bool cut);
     Q_INVOKABLE bool pasteParts();
+    Q_INVOKABLE bool canPasteParts() const { return !m_parts.parts.empty() || !m_parts.markers.empty(); }
     void clearPartClipboard() { m_parts = {}; }
     Q_INVOKABLE bool save();
     Q_INVOKABLE QVariantList unsavedAssets() const;
@@ -79,7 +80,7 @@ class StructureEditor : public QObject {
     Q_INVOKABLE void endBoxGesture(bool cancel = false);
     bool resizePart(const QString &id, QVector3D position, QVector3D size);
     bool editBlock(QVector3D point, bool remove);
-    void selectParts(const QStringList &ids, bool append);
+    Q_INVOKABLE void selectParts(const QStringList &ids, bool append);
     const std::vector<wb::StructureBlock> &selectedCells() const { return m_cells; }
     QVector3D selectionNormal() const { return m_normal; }
     void setSelectionNormal(QVector3D normal) { m_normal = normal; }

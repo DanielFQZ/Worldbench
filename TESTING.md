@@ -13,13 +13,17 @@
 | EM-05 | 保存、关闭并在本机重开，按 Home、选中组再按 F，切换资产 | 已保存布局可恢复，视图能定位组，其他资产的组互不影响。组保存在本机，跨设备复制资产不带组 |
 | EM-06 | 构建地形，改一条支路的参数，再构建。断开高度输出并重新接好 | 参与输出的已构建节点亮绿，改动节点和下游变黄，未受影响的支路保留绿色。缺少必需输入时亮红 |
 | EM-07 | 在材质和 PCG 图创建孤立节点，再把它接到有效输出，移动组并切换语言 | 孤立节点亮黄，自动编译后参与输出的节点亮绿。移动布局不改变灯色。检查中英文工具栏和右栏 |
+| EM-08 | 在 32% 和 50% 检查多输入节点，分别提起 A、B 两条线，按 Esc。查看长名称 | 多接口节点更宽，连线逐个吸附，其他输入保持连接。缩小后保留功能图标、描边和端口样式，长名称可悬停查看 |
+| EM-09 | 场景大纲 Ctrl 点选和取消不相邻行，再从下向上 Shift 连选。检查结构大纲和显隐 | 行高紧凑，图标与资产类型一致。Shift 选中连续可见项，点击眼睛不改变选择 |
+| EM-10 | 在选中的多个实例上右键复制、粘贴、剪切并撤销。在有引用的实例上右键定位 | 右键保留多选，剪贴板和快捷键行为一致，浏览器展开并选中对应资产 |
+| EM-11 | 右键将实例或雕刻层分组，折叠、重命名、移出、撤销，重开本机场景 | 分组可恢复，解散后实例仍在。水系与路网层级不变 |
 
 ## 自动回归
 
 配置 Qt 环境后在仓库根目录串行运行。可将 `WB_CHROME_EVIDENCE` 设为已有目录保留截图。
 
 ```powershell
-ctest --test-dir build --output-on-failure -R "^worldbench_(terrain|terrain_editing_ui|creation_ui|terrain_design_ui|stability_ui|ui_kit|water_macros|updates|release_gate)$"
+ctest --test-dir build --output-on-failure -R "^worldbench_(ui|builder_ui|terrain|terrain_editing_ui|creation_ui|terrain_design_ui|stability_ui|ui_kit|water_macros|updates|release_gate)$"
 ```
 
 反馈请附编号、图类型、缩放百分比、窗口尺寸和截图。1.2.0 正式版等待手测确认。

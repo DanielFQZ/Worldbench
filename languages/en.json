@@ -2,6 +2,11 @@
   "code": "en",
   "name": "English",
   "translations": {
+    "分组": "Group",
+    "分组 %1": "Group %1",
+    "重命名分组…": "Rename group\u2026",
+    "移出分组": "Remove from group",
+    "粘贴": "Paste",
     "标题": "Title",
     "输入分组说明…": "Enter a group description\u2026",
     "分组颜色 %1": "Group color %1",

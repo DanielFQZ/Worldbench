@@ -2389,6 +2389,30 @@ bool validFrames(const QJsonArray &frames) {
     }
     return true;
 }
+
+bool validOutlineGroups(const QJsonArray &groups) {
+    if (groups.size() > 1024) return false;
+    QSet<QString> ids, assigned;
+    for (const auto value : groups) {
+        const auto group = value.toObject();
+        const auto id = group.value("id").toString();
+        const auto name = group.value("name").toString();
+        if (group.size() != 3 || !id.startsWith("outline-group-") || id.size() <= 14 ||
+            id.size() > 128 || ids.contains(id) || name.size() > 128 || name.trimmed().isEmpty() ||
+            !group.value("members").isArray()) return false;
+        ids.insert(id);
+        for (const auto member : group.value("members").toArray()) {
+            const auto node = member.toString();
+            if (!validLayoutId(node) || node.startsWith("outline-group-") ||
+                node.startsWith("water-system:") || node.startsWith("road-network:") ||
+                node == "environment" || node.startsWith("environment-") || node == "scene-sea" ||
+                node == "terrain-foundation" || assigned.contains(node) || assigned.size() >= 16384)
+                return false;
+            assigned.insert(node);
+        }
+    }
+    return true;
+}
 } // namespace
 
 // A graph's local arrangement is independent of its generation and library revisions.
@@ -2402,9 +2426,72 @@ QJsonObject Editor::graphLayout(const QString &key) const {
         const auto groups = layout.value(frameKey);
         if (!groups.isUndefined() && (!groups.isArray() || !validFrames(groups.toArray())))
             layout.remove(frameKey);
+        if (key.startsWith("outline/") && !validOutlineGroups(layout.value("groups").toArray()))
+            layout = {};
         m_positions.insert(key, layout);
     }
     return m_positions.value(key);
+}
+QString Editor::outlineLayoutKey() const {
+    if (m_path.isEmpty()) return "outline/session";
+    auto entry = QDir::cleanPath(projectEntry());
+#ifdef Q_OS_WIN
+    entry = entry.toCaseFolded();
+#endif
+    const auto identity = entry.toUtf8() + '\0' + activeSceneId().toUtf8();
+    return "outline/" + QString::fromLatin1(QCryptographicHash::hash(identity, QCryptographicHash::Sha256).toHex());
+}
+QVariantList Editor::outlineGroups() const {
+    return graphLayout(outlineLayoutKey()).value("groups").toArray().toVariantList();
+}
+void Editor::trackOutlinePath() {
+    if (m_outlinePathConnection) return;
+    // First save and Save As keep this document's history. Opening another
+    // scene clears history and must never copy the old document's groups.
+    m_outlinePathConnection = connect(this, &Editor::changed, this,
+        [this, path = m_path, key = outlineLayoutKey()]() mutable {
+            if (path == m_path || m_path.isEmpty() || m_readingProject) return;
+            path = m_path;
+            const auto next = outlineLayoutKey();
+            if (key == next) return;
+            // resetHistory may already have cleared this document before
+            // worldReset arrives. Never migrate into a freshly opened scene.
+            bool found = false;
+            for (auto &entry : m_history)
+                if (entry.layoutKey == key) {
+                    entry.layoutKey = next;
+                    found = true;
+                }
+            if (!found) return;
+            storePositions(next, m_positions.value(key));
+            key = next;
+            emit layoutRestored();
+        });
+    connect(this, &Editor::worldReset, this, [this] {
+        disconnect(m_outlinePathConnection);
+        m_outlinePathConnection = {};
+        m_positions.remove("outline/session");
+    }, Qt::SingleShotConnection);
+}
+bool Editor::setOutlineGroups(const QVariantList &groups) {
+    if (commandBusy() || groups.size() > 1024) return false;
+    const auto rows = QJsonArray::fromVariantList(groups);
+    if (!validOutlineGroups(rows)) return false;
+    // Retain missing members across delete/undo, but native hierarchies
+    // (water systems and road networks) keep their own grouping.
+    QSet<QString> native;
+    for (const auto &node : m_world.creation.waterNodes) native.insert(node.id);
+    for (const auto &node : m_world.creation.roadNodes) native.insert(node.id);
+    if (!native.isEmpty())
+        for (const auto group : rows)
+            for (const auto member : group.toObject().value("members").toArray())
+                if (native.contains(member.toString())) return false;
+    const auto key = outlineLayoutKey();
+    const auto previous = graphLayout(key);
+    const auto next = rows.isEmpty() ? QJsonObject{} : QJsonObject{{"groups", rows}};
+    if (previous == next) return true;
+    trackOutlinePath();
+    return commitLocalLayout(key, previous, next);
 }
 QVariantList Editor::graphFrames(const QString &id, bool terrain) const {
     if (!validLayoutId(id)) return {};
@@ -2428,6 +2515,7 @@ QVariantMap Editor::positionedGraph(QJsonObject graph,bool terrain) const {
 }
 void Editor::storePositions(const QString &key,const QJsonObject &positions) {
     m_positions[key]=positions;
+    if (key == "outline/session") return;
     m_pendingPositions.insert(key);
     m_layoutTimer.start(900);
 }
@@ -2467,6 +2555,9 @@ bool Editor::commitGraphLayout(const QString &id, bool terrain, const QVariantLi
         next[node] = QJsonArray{row["x"], row["y"]};
         moved.insert(node);
     }
+    return commitLocalLayout(key, previous, next);
+}
+bool Editor::commitLocalLayout(const QString &key, const QJsonObject &previous, const QJsonObject &next) {
     if (previous == next) return true;
     m_history.erase(m_history.begin() + m_cursor, m_history.end());
     m_history.push_back({{}, m_state, m_state, key, previous, next});

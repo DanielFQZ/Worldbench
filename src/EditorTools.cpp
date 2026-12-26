@@ -51,11 +51,28 @@ QString Editor::resourceDiagnostics() const {
 }
 QVariantList Editor::sceneNodes() const {
     QVariantList nodes;
+    const auto &state = m_world.creation;
+    const auto entries = m_sharedCatalog.value("entries").toObject();
+    // locateReferenceAsset can switch back to project assets while the shared
+    // shelf is open. Never scan a second catalog from a live outliner refresh.
+    const bool projectElsewhere = !m_projectContentPath.isEmpty() && libraryScope() == "shared";
+    auto locate = [&](const QString &id) {
+        return (projectElsewhere || entries.contains(id)) ? id : QString{};
+    };
+    QHash<QString, QString> glyphs;
+    for (const auto &asset : state.assets)
+        glyphs.insert(asset.id, asset.isOpen() ? "open" : "closed");
+    for (const auto &graph : state.graphs)
+        glyphs.insert(graph.id, graph.surfaceMaterial ? "material" : "graph");
+    for (const auto &preset : state.pcgAssets)
+        glyphs.insert(preset.id, glyphs.value(preset.volume.graphId) == "material" ? "materialRange" : "range");
     for (auto it = m_world.heights.instances.rbegin(); it != m_world.heights.instances.rend(); ++it)
         if (!it->libraryOnly)
             nodes << QVariantMap{{"id", it->id},
                              {"name", it->name + (it->enabled ? "" : "（隐藏）")},
                              {"kind", "heightmap"},
+                             {"glyph", "terrain"},
+                             {"assetId", locate(it->librarySourceId.isEmpty() ? it->id : it->librarySourceId)},
                              {"librarySourceId", it->librarySourceId.isEmpty() ? it->id : it->librarySourceId},
                              {"visible", it->enabled},
                              {"active", it->id == m_world.heights.activeTarget}};
@@ -63,25 +80,30 @@ QVariantList Editor::sceneNodes() const {
         nodes << QVariantMap{{"id", it->id},
                              {"name", it->id == "terrain-base-1" ? QString("兼容全局雕刻层") : it->name},
                              {"kind", "terrain"},
+                             {"glyph", "tool0"}, {"assetId", QString{}},
                              {"visible", it->enabled},
                              {"active", it->id == m_world.heights.activeTarget}};
     nodes << QVariantMap{{"id", "terrain-foundation"}, {"name", tr("基础地面")}, {"kind", "terrain"},
+                         {"glyph", "terrain"}, {"assetId", QString{}},
                          {"visible", true}, {"active", m_world.heights.activeTarget == "terrain-foundation"}};
     for (auto it = m_world.creation.volumes.rbegin(); it != m_world.creation.volumes.rend(); ++it)
         nodes << QVariantMap{{"id", it->id},
                              {"name", it->name},
                              {"kind", "pcg-volume"},
+                             {"glyph", glyphs.value(it->graphId, "graph")}, {"assetId", locate(it->graphId)},
                              {"visible", it->visible},
                              {"active", it->enabled}};
     for (auto it = m_world.creation.presets.rbegin(); it != m_world.creation.presets.rend(); ++it)
         nodes << QVariantMap{
-            {"id", it->id}, {"name", it->name}, {"kind", "asset-instance"}, {"visible", it->enabled}};
+            {"id", it->id}, {"name", it->name}, {"kind", "asset-instance"}, {"visible", it->enabled},
+            {"glyph", glyphs.value(it->assetId, "closed")}, {"assetId", locate(it->assetId)}};
     QHash<QString,const wb::WaterNode *> water;
     for (const auto &n:m_world.creation.waterNodes) water.insert(n.id,&n);
     const auto groups=wb::waterSystems(m_world.creation);
     for (const auto &n:m_world.creation.waterNodes) {
         if (n.excludeSea) {
             nodes << QVariantMap{{"id",n.id},{"name",n.name},{"kind","water-node"},
+                                 {"glyph","excludeSea"},{"assetId",QString{}},
                                  {"excludeSea",true},{"visible",n.enabled}};
             continue;
         }
@@ -89,18 +111,36 @@ QVariantList Editor::sceneNodes() const {
         if (group==groups.cend()) continue;
         const QString parent="water-system:"+n.id;
         const bool visible=std::any_of(group->begin(),group->end(),[&](const auto &id){const auto *child=water.value(id);return child && child->enabled;});
+        QString sharedProfile;
+        for (const auto &id : *group) {
+            const auto *child = water.value(id);
+            if (!child || child->basin) continue;
+            if (child->individual) {
+                if (child->alternate.value("useProfile").toBool())
+                    sharedProfile = child->alternate.value("profileId").toString();
+            } else if (child->useProfile) sharedProfile = child->profileId;
+            break;
+        }
         nodes << QVariantMap{{"id",parent},{"kind","water-system"},{"visible",visible},
+            {"glyph","river"},{"assetId",locate(sharedProfile)},
             {"name",QString("水系 · %1  (%2)").arg(n.name).arg(group->size())}};
         for (const auto &id:*group) {
             const auto *child=water.value(id);
             if (!child) continue;
+            const bool profiled = !child->basin && child->useProfile && !child->profileId.isEmpty();
             nodes << QVariantMap{{"id",id},{"parent",parent},{"name",child->name},{"kind","water-node"},
+                                 {"glyph",child->basin ? "lake" : profiled ? "riverProfile" : "river"},
+                                 {"assetId",profiled ? locate(child->profileId) : QString{}},
                                  {"basin",child->basin},{"visible",child->enabled}};
         }
     }
     QHash<QString, std::vector<const wb::RoadNode *>> networks;
+    auto roadAsset = [&](const wb::RoadSettings &settings) {
+        return settings.assets.size() == 1 ? locate(settings.assets.front().assetId) : QString{};
+    };
     auto appendRoad = [&](const wb::RoadNode &n, const QString &parent){
         nodes << QVariantMap{{"id",n.id},{"name",n.name},{"kind","road-node"},
+                             {"glyph","road"},{"assetId",roadAsset(n.style())},
                              {"visible",n.enabled},{"parent",parent}};
     };
     for (const auto &n : m_world.creation.roadNodes)
@@ -113,13 +153,16 @@ QVariantList Editor::sceneNodes() const {
         const QString parent="road-network:"+n.network;
         const bool visible=std::any_of(it->begin(),it->end(),[](auto *child){return child->enabled;});
         nodes << QVariantMap{{"id",parent},{"kind","road-network"},{"visible",visible},
+                             {"glyph","road"},{"assetId",roadAsset(n.common)},
                              {"name",QString("路网 · %1  (%2)").arg(n.name).arg(it->size())}};
         for (const auto *child : *it) appendRoad(*child,parent);
     }
-    nodes << QVariantMap{{"id","scene-sea"},{"name","海平面"},{"kind","sea"},{"visible",true}};
+    nodes << QVariantMap{{"id","scene-sea"},{"name","海平面"},{"kind","sea"},{"visible",true},
+                         {"glyph","water"},{"assetId",QString{}}};
     const auto e = environmentDetails();
     nodes << QVariantMap{
-        {"id", "environment"}, {"name", "环境"}, {"kind", "environment"}, {"visible", e["enabled"]}};
+        {"id", "environment"}, {"name", "环境"}, {"kind", "environment"}, {"visible", e["enabled"]},
+        {"glyph","environment"},{"assetId",QString{}}};
     for (auto pair : {std::pair{"sky", "天光 / 天空"},
                       {"sun", "太阳 · 平行光"},
                       {"atmosphere", "大气"},
@@ -128,6 +171,8 @@ QVariantList Editor::sceneNodes() const {
                              {"parent", "environment"},
                              {"name", QString("    ") + pair.second},
                              {"kind", "environment"},
+                             {"glyph",QString::fromLatin1(pair.first) == "water" ? "water" : "sun"},
+                             {"assetId",QString{}},
                              {"visible", e[pair.first]}};
     return nodes;
 }

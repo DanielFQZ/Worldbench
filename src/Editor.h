@@ -223,6 +223,8 @@ class Editor : public QObject {
     QVariantList sceneNodes() const;
     // A sequence read through a QML property can re-run its getter for each index.
     Q_INVOKABLE QVariantList sceneNodesSnapshot() const { return sceneNodes(); }
+    Q_INVOKABLE QVariantList outlineGroups() const;
+    Q_INVOKABLE bool setOutlineGroups(const QVariantList &groups);
     QVariantMap environmentDetails() const;
     Q_INVOKABLE bool setEnvironment(const QVariantMap &changes);
     Q_INVOKABLE void beginEnvironmentEdit();
@@ -272,10 +274,13 @@ class Editor : public QObject {
     void setSelectedNode(const QString &node);
     QStringList selectedNodes() const;
     Q_INVOKABLE bool copyInstances(bool cut);
+    Q_PROPERTY(bool canPasteInstances READ canPasteInstances NOTIFY placementChanged)
+    bool canPasteInstances() const { return !m_instances.empty(); }
     Q_INVOKABLE bool pasteInstances();
     bool beginInstanceDuplicate();
     void finishInstanceDuplicate(QVector3D delta);
     Q_INVOKABLE void selectSceneNode(const QString &id, bool toggle);
+    Q_INVOKABLE bool selectSceneNodes(const QStringList &ids);
     Q_INVOKABLE void deleteSceneNode();
     QObject *cameraController() const { return m_cameraController; }
     Q_PROPERTY(int terrainMemoryPercent READ terrainMemoryPercent WRITE setTerrainMemoryPercent NOTIFY changed)
@@ -660,6 +665,11 @@ class Editor : public QObject {
     bool flushTerrainDrafts();
     bool applyTerrainDraft(const Entry &entry, bool forward);
     QString layoutKey(const QString &id,bool terrain) const;
+    QString outlineLayoutKey() const;
+    void trackOutlinePath();
+    QMetaObject::Connection m_outlinePathConnection;
+    bool applySceneSelection(QStringList ids);
+    bool commitLocalLayout(const QString &key, const QJsonObject &previous, const QJsonObject &next);
     QJsonObject graphLayout(const QString &key) const;
     bool commitGraphLayout(const QString &id, bool terrain, const QVariantList &positions,
                            const QVariantList *frames);

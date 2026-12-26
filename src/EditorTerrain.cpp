@@ -7,6 +7,7 @@
 #include <QSaveFile>
 #include <QImage>
 #include <QPointer>
+#include <QSet>
 #include <QCoreApplication>
 #include <QtConcurrent>
 #include <algorithm>
@@ -49,23 +50,38 @@ void Editor::selectSceneNode(const QString &clicked, bool toggle) {
     auto ids = toggle ? selectedNodes() : QStringList{};
     if (!clicked.isEmpty() && !ids.removeAll(clicked))
         ids.append(clicked);
+    if (ids.isEmpty() || ids.last() == m_selectedNode || ids.last().startsWith("environment"))
+        applySceneSelection(std::move(ids));
+    else
+        selectSceneNodes(ids);
+}
+bool Editor::selectSceneNodes(const QStringList &selection) {
+    if (regionBusy() || m_creationBusy) return false;
+    if (!selection.isEmpty()) {
+        // Validate the complete request before touching gestures, the active
+        // sculpt target or the previous selection. Never select row by row.
+        QSet<QString> remaining(selection.cbegin(), selection.cend());
+        if (remaining.size() != selection.size() || remaining.contains(QString{})) return false;
+        for (const auto &row : sceneNodes())
+            remaining.remove(row.toMap().value("id").toString());
+        // Library-only terrains can be selected by their editor, even though
+        // they are absent from the scene outliner.
+        if (!remaining.isEmpty()) {
+            for (const auto &instance : m_world.heights.instances) remaining.remove(instance.id);
+            if (!remaining.isEmpty()) return false;
+        }
+    }
+    return applySceneSelection(selection);
+}
+bool Editor::applySceneSelection(QStringList ids) {
     const QString id = ids.isEmpty() ? QString{} : ids.takeLast();
     if (id == m_selectedNode) {
         if (ids != m_secondaryNodes) {
             m_secondaryNodes = ids;
             emit changed();
         }
-        return;
+        return true;
     }
-    bool creationNode = false;
-    for (auto value : sceneNodes())
-        if (value.toMap()["id"].toString() == id)
-            creationNode = true;
-    if (!id.isEmpty() && id != "terrain-foundation" && !creationNode && !id.startsWith("environment") &&
-        m_world.heights.layerIndex(id) < 0 &&
-        std::none_of(m_world.heights.instances.begin(), m_world.heights.instances.end(),
-                     [&](const auto &i) { return i.id == id; }))
-        return;
     endCreationParameterEdit(true);
     endCreationTransform(true);
     endTerrainEdit();
@@ -84,6 +100,7 @@ void Editor::selectSceneNode(const QString &clicked, bool toggle) {
         ++m_revision; // A pending implicit-layer MCP sculpt must not silently change its target.
     }
     emit changed();
+    return true;
 }
 void Editor::setTerrainSolo(bool enabled) {
     if (enabled == m_terrainSolo || assetBusy()) return;

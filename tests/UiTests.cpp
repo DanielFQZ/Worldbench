@@ -112,6 +112,7 @@ static void checkNavigation(Viewport *scene, Viewport *view) {
 #include "TerrainPerformance.h"
 #include "EditLatency.h"
 #include "RoadLatency.h"
+#include "OutlineTests.h"
 // clang-format on
 class UpdateServiceTests {
   public:
@@ -548,6 +549,13 @@ int main(int argc, char **argv) {
         v->setRawInput(false);
         check(QTest::qWaitFor([&] { return !editor.meshBusy() && v->frameCounter()->load() > 0; }, 15000),
               "initial GPU render");
+        if (app.arguments().contains("--outline-only")) {
+            win->setProperty("projectHubOpen", false);
+            check(QDir().mkpath("test-output"), "outline evidence directory");
+            checkSceneOutliner(editor, win, visualItem);
+            std::cout << "PASS " << checks << " outline checks" << std::endl;
+            return 0;
+        }
         auto verifyWarnings = [&](const QString &folder) {
             auto *button=visualItem(win->contentItem(),"sceneWarningsButton");
             auto *loader=visualItem(win->contentItem(),"assetWorkspaceLoader");
@@ -4238,54 +4246,7 @@ int main(int argc, char **argv) {
         check(editor.brushOptions()["flattenMode"].toInt()==1,"raise-only icon applies flatten direction");
         editor.setBrushOption("flattenMode",0);
         check(win->grabWindow().save("test-output/flatten-controls.png"), "capture flatten controls");
-        // A long real outliner, scrolled to an actual eye button. Visibility,
-        // undo/redo and asynchronous scene notifications must retain that row.
-        check(editor.createWorld(32, 42, 24, 0, -60, true), "outliner fixture");
-        for (int i = 0; i < 22; ++i)
-            editor.addSculptLayer();
-        QTest::qWait(100);
-        auto *list = win->findChild<QQuickItem *>("sceneNodeList");
-        check(list && list->property("count").toInt() == 30, "stable model contains all scene nodes");
-        list->setProperty("contentY", 360);
-        QTest::qWait(80);
-        const auto nodeId = editor.sceneNodes()[12].toMap()["id"].toString();
-        editor.setSelectedNode(nodeId);
-        auto *scrolledEye = visualItem(list, "eye_" + nodeId);
-        check(scrolledEye && scrolledEye->isVisible(), "scrolled eye delegate exists");
-        const qreal scrollBefore = list->property("contentY").toReal();
-        const auto eyePoint =
-            scrolledEye->mapToScene({scrolledEye->width() / 2, scrolledEye->height() / 2}).toPoint();
-        QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier, eyePoint);
-        check(QTest::qWaitFor([&] { return !editor.meshBusy(); }, 10000), "visibility refresh settles");
-        check(!editor.layerDetails()["enabled"].toBool() && editor.selectedNode() == nodeId &&
-                  std::abs(list->property("contentY").toReal() - scrollBefore) < 1,
-              "eye toggles actual layer without resetting outliner scroll or selection");
-        editor.undo();
-        editor.redo();
-        editor.setEnvironment({{"haze", 80}});
-        QTest::qWait(100);
-        check(std::abs(list->property("contentY").toReal() - scrollBefore) < 1,
-              "history and unrelated notifications retain outliner scroll");
-        check(win->grabWindow().save("test-output/outliner-stable-0.13.0.png"), "capture scrolled outliner");
-        const auto listPoint = list->mapToScene({55, 45}).toPoint();
-        for (int i = 0; i < 30; ++i) {
-            QWheelEvent wheel(listPoint, win->mapToGlobal(listPoint), {}, {0,-120}, Qt::NoButton,
-                              Qt::NoModifier, Qt::ScrollUpdate, false);
-            QCoreApplication::sendEvent(win, &wheel);
-        }
-        QTest::qWait(100);
-        const auto bottom = list->property("originY").toReal() +
-                            list->property("contentHeight").toReal() - list->height();
-        check(std::abs(list->property("contentY").toReal() - bottom) < 1, "wheel stops at last scene row");
-        auto oldCount = editor.world().heights.layers.size();
-        editor.addSculptLayer();
-        const auto layerId = editor.selectedNode();
-        QTest::qWait(80);
-        QTest::keyClick(win, Qt::Key_Delete);
-        check(editor.world().heights.layers.size() == oldCount &&
-                  editor.world().heights.layerIndex(layerId) < 0, "Delete removes selected sculpt layer");
-        editor.undo();
-        check(editor.world().heights.layerIndex(layerId) > 0, "undo restores deleted layer");
+        checkSceneOutliner(editor, win, visualItem);
         std::cout << "PASS " << checks << " UI integration checks; mesh settle " << elapsed.elapsed()
                   << " ms\n";
         win->hide();

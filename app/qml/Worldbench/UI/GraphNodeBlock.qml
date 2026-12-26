@@ -11,17 +11,31 @@ Rectangle {
     property bool selected: false
     property bool showLabel: true
     property real zoom: 1
+    property int inputCount: 1
+    property real footprintWidth: 202
+    // Reclaim the side gutters as inputs are added. Even large macros stay
+    // inside the full card footprint, keeping neighbouring columns clear.
+    function insetForInputs(count) { return 26 / Math.max(1, count) }
     property real captionWidth: width + 80
     property string hint: ""
     property alias buildState: light.buildState
     property alias tipsEnabled: light.tipsEnabled
     property alias buildLight: light
     property alias label: caption
-    implicitWidth: 122
-    implicitHeight: 36
-    radius: 6
-    color: Qt.tint(Theme.panel, Qt.rgba(accent.r, accent.g, accent.b, .84))
-    border.color: selected ? "#ffffff" : Theme.field
+    implicitWidth: footprintWidth - 2 * insetForInputs(inputCount)
+    implicitHeight: 36 + 26 * Math.max(0, inputCount - 1)
+    property string nodeKind: ""
+    readonly property real unit: 1 / Math.max(.15, zoom)
+    radius: Math.min(height/3, 4 * unit)
+    color: Qt.tint(Theme.nodeBody, Qt.rgba(accent.r, accent.g, accent.b, showLabel ? .23 : .50))
+    border.color: selected ? Theme.accent : Qt.tint(Theme.nodeBorder, Qt.rgba(accent.r, accent.g, accent.b, .80))
+    NodeGlyph {
+        visible: block.showLabel && !!kind
+        kind: block.nodeKind
+        ink: Qt.lighter(block.accent,1.25)
+        anchors.centerIn: parent
+        scale: Math.min((block.height - 2*block.border.width-2)/height, 15*block.unit/height)
+    }
     border.width: Math.max(1, Math.min(Math.floor(height / 4), Math.round((selected ? 2 : 1.3) / zoom)))
     Accessible.name: title
     Item {
@@ -29,19 +43,25 @@ Rectangle {
         anchors.top: parent.bottom
         anchors.horizontalCenter: parent.horizontalCenter
         transformOrigin: Item.Top
-        scale: 1 / block.zoom
-        width: light.width + 3 + caption.width
+        scale: block.unit
+        width: caption.width
         height: 16
         NodeBuildLight {
             id: light
-            anchors.verticalCenter: parent.verticalCenter
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.top
+            anchors.bottomMargin: Math.max(1,block.height*block.zoom/2 - height/2)
+            anchors.horizontalCenterOffset: -block.width*block.zoom/2 + 14
+            width: 9
+            height: width
         }
         Text {
             id: caption
-            anchors.left: light.right
-            anchors.leftMargin: 3
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.max(0, Math.min(implicitWidth, block.captionWidth * block.zoom - light.width - 3))
+            width: Math.min(implicitWidth+2, Math.max(1,block.captionWidth*block.zoom))
+            horizontalAlignment: Text.AlignHCenter
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: 10
             text: block.title
             textFormat: Text.PlainText
             font.pixelSize: Theme.smallFontSize
@@ -49,7 +69,7 @@ Rectangle {
             style: Text.Outline
             styleColor: Theme.field
             elide: Text.ElideRight
-            ToolTip.text: [truncated ? text : "", block.hint].filter(Boolean).join("\n")
+            ToolTip.text: [text, block.hint].filter(Boolean).join("\n")
             ToolTip.visible: block.tipsEnabled && visible && captionHover.hovered && ToolTip.text.length > 0
             ToolTip.delay: Theme.helpDelay
             HoverHandler { id: captionHover }

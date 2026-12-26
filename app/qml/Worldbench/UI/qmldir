@@ -31,3 +31,4 @@ WorkbenchTextField 1.0 WorkbenchTextField.qml
 WorkbenchWindow 1.0 WorkbenchWindow.qml
 GraphGroupFrame 1.0 GraphGroupFrame.qml
 WorkbenchTextArea 1.0 WorkbenchTextArea.qml
+OutlinerRow 1.0 OutlinerRow.qml
