@@ -544,6 +544,17 @@ struct GeneratedCreation {
     uint64_t evaluatedSurfaceColumns = 0, sampledScatterColumns = 0;
     size_t reusedScatterObjects = 0;
     std::vector<Object> objects;
+    // Coordinates that produced the published geometry. During an edit
+    // several newer transforms may be waiting for one background rebuild.
+    struct VolumePose {
+        QVector3D center, extent, rotation;
+        bool operator==(const VolumePose &) const = default;
+        static VolumePose from(const PcgVolume &v) {
+            return {(v.min+v.max)*.5f, v.max-v.min, v.rotation};
+        }
+    };
+    QHash<QString, VolumePose> volumePoses;
+    QHash<QString, QVector3D> nodePositions;
     // Ownership is derived only. Export still uses the complete cells map.
     VoxelPages<size_t> objectCells;
     VoxelPages<uint32_t> cells;

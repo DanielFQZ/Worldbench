@@ -146,7 +146,7 @@ int Viewport::gizmoMode() const {
     return auxiliaryGizmo() && m_auxiliaryTool != m_builder->tool() ? -1 : m_gizmoMode;
 }
 void Viewport::setGizmoMode(int mode) {
-    if (!m_builder && m_editor && mode>0 && m_editor->hasMultipleSelection()) mode=0;
+    if (!m_builder && m_editor && mode>0 && (m_editor->hasMultipleSelection() || m_editor->canMoveInstanceGroup())) mode=0;
     if (m_builder && (m_gizmoDragging || m_builder->gestureActive() || m_builder->drawing() ||
                       m_builderBox || m_builderHandleDrag))
         return;
@@ -270,7 +270,7 @@ bool Viewport::creationGizmo(wb::TerrainInstance &t, QVector3D &anchor, QString 
         t.scaleY = int(std::abs(p->scale.y()) * 100);
         t.scaleZ = int(std::abs(p->scale.z()) * 100);
     }
-    if (m_editor->placementAsset() == "@water") {
+    if (m_editor->placementAsset() == "@water" || m_editor->canMoveInstanceGroup()) {
         if (const auto *n = gizmoTarget(state.waterNodes, id, m_gizmoIndices.water); n && n->enabled) {
             kind = n->basin ? "water" : "river";
             t.name = n->name;
@@ -281,6 +281,53 @@ bool Viewport::creationGizmo(wb::TerrainInstance &t, QVector3D &anchor, QString 
         kind = "road";
         t.name = n->name;
         anchor = roadAnchor(*n);
+    }
+    if (m_editor->canMoveInstanceGroup()) {
+        // Keep the active leaf as the pivot whenever possible. A network
+        // parent has no physical position, and a distant primary may be
+        // outside the view. Resolve the same visible member on press and draw.
+        const auto visible = [&](QVector3D p) {
+            bool inFront;
+            const auto q = projectPoint(p, &inFront);
+            return inFront && q.x() > 16 && q.x() < width()-16 && q.y() > 55 && q.y() < height()-65;
+        };
+        if (m_groupMove) {
+            t = m_gizmoInitial;
+            anchor = m_gizmoCenter;
+            kind = m_gizmoKind;
+            return true;
+        }
+        if (kind.isEmpty()) {
+            if (const auto *i = gizmoTarget(m_editor->world().heights.instances,id,m_gizmoIndices.terrain);
+                i && !i->libraryOnly && visible(gizmoAnchor(*i)))
+                return false; // use the terrain's normal pivot
+        }
+        if (kind.isEmpty() || !visible(anchor)) {
+            const auto members = m_editor->instanceMoveIds();
+            auto accept = [&](const auto &node, QVector3D p) {
+                if (!visible(p)) return false;
+                anchor = p;
+                t.id = node.id;
+                t.name = node.name;
+                kind = "group";
+                return true;
+            };
+            auto findPivot = [&] {
+                for (const auto &n : state.roadNodes)
+                    if (n.enabled && members.contains(n.id) && accept(n,roadAnchor(n))) return true;
+                for (const auto &n : state.waterNodes)
+                    if (n.enabled && members.contains(n.id) && accept(n,{n.position.x()+.5f,
+                        float(wb::waterLevel(m_editor->world(),n)+1),n.position.z()+.5f})) return true;
+                for (const auto &p : state.presets)
+                    if (p.enabled && members.contains(p.id) && accept(p,p.position)) return true;
+                for (const auto &v : state.volumes)
+                    if (v.visible && members.contains(v.id) && accept(v,(v.min+v.max)*.5f)) return true;
+                for (const auto &i : m_editor->world().heights.instances)
+                    if (!i.libraryOnly && members.contains(i.id) && accept(i,gizmoAnchor(i))) return true;
+                return false;
+            };
+            if (!findPivot()) return false;
+        }
     }
     if (kind.isEmpty())
         return false;
@@ -328,7 +375,7 @@ QVariantMap Viewport::gizmoOverlay() const {
     // reads this exact list, so suppressed icons never intercept a click.
     QVariantMap result{{"markers", creationOverlay()}, {"axes", axes}, {"mode", m_gizmoMode}};
     // A batch only exposes transformations that can apply to the whole selection.
-    if (!m_builder && m_editor->hasMultipleSelection() &&
+    if (!m_builder && (m_editor->hasMultipleSelection() || m_editor->canMoveInstanceGroup()) &&
         (m_gizmoMode!=0 || !m_editor->canMoveInstanceGroup())) return result;
     const bool vertical=kind=="crust" || kind=="sea";
     result["vertical"]=vertical;
@@ -568,7 +615,7 @@ bool Viewport::pressGizmo(QPointF p, bool duplicate) {
         m_builder->beginGesture();
     else if (duplicate) {
         if (!m_editor->beginInstanceDuplicate()) return false;
-    } else if (m_editor->hasMultipleSelection()) {
+    } else if (m_editor->hasMultipleSelection() || m_editor->canMoveInstanceGroup()) {
         if (m_gizmoMode != 0 || !m_editor->beginInstanceGroupMove()) return false;
         m_groupMove = true;
     } else if (m_gizmoKind.isEmpty())

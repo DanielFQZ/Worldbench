@@ -81,7 +81,7 @@ Item {
         width:host.browser?825:1060;height:host.browser?420:715
         color:Theme.panel
         onClosing:function(close){close.accepted=false;host.place("home")}
-        Shortcut {sequence:host.shortcut("undo");enabled:host.floatingActive&&!host.browser&&!editor.commandBusy&&!host.typing
+        Shortcut {sequence:host.shortcut("undo");enabled:host.floatingActive&&!host.browser&&(!editor.commandBusy||(!host.building&&editor.canUndoPendingTransform))&&!host.typing
             onActivated:host.building?editor.structureEditor.undo():editor.undo()}
         Shortcut {sequences:[host.shortcut("redo"),host.shortcut("redoAlternate")];enabled:host.floatingActive&&!host.browser&&!editor.commandBusy&&!host.typing
             onActivated:host.building?editor.structureEditor.redo():editor.redo()}

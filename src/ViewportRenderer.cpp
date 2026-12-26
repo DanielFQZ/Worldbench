@@ -8,6 +8,7 @@
 #include "MapOverlayMesh.h"
 #include "OverlayPolygon.h"
 #include "VolumeContact.h"
+#include "SurfaceMotion.h"
 #include "core/RenderSupport.h"
 #include "core/LiquidSurface.h"
 #include "core/SkyImage.h"
@@ -63,7 +64,7 @@ struct WaterFootprint {
     float y, x0, x1, z0, z1, area;
 };
 struct GpuChunk {
-    uint64_t retainedFrame = 0;
+    uint64_t retainedFrame = 0, cachedFrame = 0;
     std::vector<WaterFootprint> pools;
     void cachePools(const std::vector<wb::Vertex> &water) {
         for (size_t i=0; i+2<water.size(); i+=3) {
@@ -402,7 +403,7 @@ class Renderer final : public QQuickRhiItemRenderer {
     wb::Environment m_environment, m_reflectedEnvironment;
     std::shared_ptr<RenderMetrics> m_metrics;
     std::shared_ptr<const wb::MeshScene> m_scene, m_shadowScene, m_reflectedScene;
-    std::shared_ptr<const wb::MeshScene> m_requestedScene, m_stagingScene, m_failedScene;
+    std::shared_ptr<const wb::MeshScene> m_requestedScene, m_stagingScene;
     std::shared_ptr<const char> m_residentObjects;
     std::set<wb::MeshPtr, std::owner_less<wb::MeshPtr>> m_sceneMeshes;
     std::vector<wb::MeshPtr> m_stageMeshes;
@@ -411,6 +412,15 @@ class Renderer final : public QQuickRhiItemRenderer {
 #endif
     size_t m_stageCursor = 0;
     uint64_t m_residencyFrame = 0;
+    // When two complete snapshots (including unused LODs) cannot coexist,
+    // stage only the meshes needed by the current draw and effects passes.
+    bool m_streamVisible = false, m_allocationFailed = false;
+    uint64_t m_meshBudget = 0, m_residentBytes = 0;
+    std::weak_ptr<const wb::ChunkMesh> m_failedUpload;
+    uint64_t m_failedBytes = 0;
+    std::set<wb::MeshPtr, std::owner_less<wb::MeshPtr>> m_stagePins;
+    std::set<wb::MeshPtr, std::owner_less<wb::MeshPtr>> m_missing;
+    static constexpr size_t UploadBatch = 8ull * 1024 * 1024;
     unsigned m_uploadRetry = 0;
     std::shared_ptr<std::atomic_int> m_frames;
     QMatrix4x4 m_matrix, m_skyRays, m_reflectedView, m_reflectionSample;
@@ -448,7 +458,9 @@ class Renderer final : public QQuickRhiItemRenderer {
     std::vector<QPointF> m_capPoints;
     std::vector<std::array<int, 3>> m_capTriangles;
     QVector3D m_duplicateOffset;
-    bool m_groupMove = false;
+    wb::SceneMotion m_motion;
+    uint64_t m_previewSource = 0;
+    bool m_editingSurface = false, m_comparePoses = false;
     wb::MeshPtr m_buildingMesh;
     QMatrix4x4 m_buildingMatrix;
     std::vector<wb::MeshPtr> m_buildingTiles;
@@ -459,17 +471,21 @@ class Renderer final : public QQuickRhiItemRenderer {
     std::map<wb::MeshPtr, QMatrix4x4, std::owner_less<wb::MeshPtr>> m_objectTransforms,
         m_lastObjectTransforms;
     QMatrix4x4 objectTransform(const wb::MeshScene::Object &object) const {
-        const auto it = m_presetIndex.constFind(object.ownerId);
-        if (it != m_presetIndex.cend()) {
-            const auto &p = m_presets[*it];
-            if (p.position == object.placement.position && p.scale == object.placement.scale &&
-                p.rotation == object.placement.rotation)
-                return {};
-            return placementMatrix(p) * placementMatrix(object.placement).inverted();
+        QMatrix4x4 pose;
+        if (object.ownerId != object.placement.id) {
+            pose.translate(m_motion.offset(object));
+            return pose;
         }
-        // PCG bounds preview independently. Keep published scatter meshes in place
-        // until generation publishes their new placements, including while busy.
-        return {};
+        const auto it = m_presetIndex.constFind(object.ownerId);
+        if (it == m_presetIndex.cend()) return {};
+        const auto &p = m_presets[*it];
+        const auto shift = m_motion.shift(object.ownerId);
+        if (p.scale == object.placement.scale && p.rotation == object.placement.rotation) {
+            pose.translate(p.position - object.placement.position + shift);
+            return pose;
+        }
+        pose.translate(shift);
+        return pose * placementMatrix(p) * placementMatrix(object.placement).inverted();
     }
     void bindWater() {
         m_copyDraws.clear();
@@ -837,8 +853,9 @@ class Renderer final : public QQuickRhiItemRenderer {
             const bool duplicate = selected && !m_duplicateOffset.isNull() && !m_builderActive;
             // Transition controls generation strength, not a second selectable volume.
             const auto ring=v.polygonPoints();
-            if (!m_groupMove || !duplicate)
-                prism(ring, v.min.y(), v.max.y(), pose, selected, active, material);
+            QMatrix4x4 move;
+            move.translate(m_motion.shift(v.id));
+            prism(ring, v.min.y(), v.max.y(), move*pose, selected, active, material);
             if (active)
                 m_contact.append(vertices,v,material ? QVector3D(1.f,.78f,.42f) : QVector3D(.44f,.89f,.74f),
                                  viewport.editor()->world(),m_requestedScene,viewport.editor()->revision());
@@ -848,9 +865,9 @@ class Renderer final : public QQuickRhiItemRenderer {
                 prism(ring, v.min.y(), v.max.y(), shift*pose, true, false, material);
             }
         }
-        if (!m_duplicateOffset.isNull() && !m_builderActive) {
+        if ((!m_duplicateOffset.isNull() || !m_motion.group.isNull()) && !m_builderActive) {
             QMatrix4x4 shift;
-            shift.translate(m_duplicateOffset);
+            shift.translate(m_duplicateOffset + m_motion.group);
             for (const auto &t : viewport.editor()->world().heights.instances)
                 if (!t.libraryOnly && m_selectedIds.contains(t.id))
                     box({0, float(t.low), 0}, {float(t.width), float(t.high), float(t.depth)},
@@ -864,6 +881,13 @@ class Renderer final : public QQuickRhiItemRenderer {
                       viewport.ghostBoundsPose(), true, false, false);
         }
         if (m_builderActive) viewport.builderOverlayGeometry(&vertices,&fills);
+        else if (m_comparePoses && !m_inspection) {
+            const auto *editor=viewport.editor();
+            wb::SurfaceMotion surface(fills);
+            m_previewSource=surface.brush(editor->pickWorld(),editor->recentStamps(),m_scene->sourceRevision);
+            if (surface.append(editor->pickWorld(),creation,*m_scene,m_motion))
+                m_previewSource=editor->revision();
+        }
         const auto saved=viewport.mapOverlayMesh(false), draft=viewport.mapOverlayMesh(true);
         if (saved || draft) {
             // Retain the combined GPU buffer while navigating. Compare just
@@ -976,6 +1000,11 @@ class Renderer final : public QQuickRhiItemRenderer {
         m_metrics = v->renderMetrics();
         if (v->editor()) {
             m_inspection = v->editor()->inspectionOnly();
+            m_previewSource = 0;
+            m_editingSurface = v->editor()->interactiveSurface();
+#ifdef Q_OS_WIN
+            m_navigatingRays |= m_editingSurface && v->rendererMode()==2;
+#endif
             m_requestedScene = v->editor()->scene();
             const auto &ground=v->editor()->world();
             const int eyeX=qFloor(m_camera.x()),eyeZ=qFloor(m_camera.z());
@@ -988,6 +1017,9 @@ class Renderer final : public QQuickRhiItemRenderer {
             if (!m_scene || m_scene->assets != m_requestedScene->assets) {
                 m_scene = m_requestedScene;
                 m_stagingScene.reset();
+                m_stagePins.clear();
+                m_streamVisible = false;
+                m_failedUpload.reset();
                 m_stageMeshes.clear();
             }
             m_selectedId = v->editor()->selectedNode();
@@ -1011,6 +1043,12 @@ class Renderer final : public QQuickRhiItemRenderer {
                         m_presetIndex.insert(m_presets[i].id, i);
                 }
             }
+            m_duplicateOffset = v->duplicateOffset();
+            // No per-node hash allocation or preview sampling during ordinary flight.
+            m_comparePoses = !m_builderActive && m_scene && m_scene->epoch==m_requestedScene->epoch &&
+                (m_editingSurface || v->editor()->assetBusy() || m_scene->provisional || m_scene->sourceRevision!=v->editor()->revision() ||
+                 m_scene->generated!=ground.generated || &creation!=&ground.creation || m_stagingScene);
+            m_motion.synchronize(creation, v->editor()->instanceMoveIds(),v->groupMoveOffset(),m_comparePoses);
             m_proxy = v->selectionProxy();
             m_proxyTransform.reset();
             const auto proxy = m_presetIndex.constFind(m_selectedId);
@@ -1018,13 +1056,13 @@ class Renderer final : public QQuickRhiItemRenderer {
                 const auto &p = m_presets[*proxy];
                 if (p.enabled) for (const auto &a : creation.assets)
                     if (a.id == p.assetId && a.placement == "carve") {
-                        m_proxyTransform = placementMatrix(p);
+                        QMatrix4x4 move;
+                        move.translate(m_motion.shift(p.id));
+                        m_proxyTransform = move * placementMatrix(p);
                         m_proxyTransform->translate(-a.pivot);
                         break;
                     }
             }
-            m_groupMove = !v->groupMoveOffset().isNull();
-            m_duplicateOffset = m_groupMove ? v->groupMoveOffset() : v->duplicateOffset();
             updateBounds(*v);
             m_environment = v->editor()->world().environment.lighting();
             m_desiredSea = wb::liquidSurface(v->editor()->seaLevel());
@@ -1273,13 +1311,37 @@ class Renderer final : public QQuickRhiItemRenderer {
     }
     // Repainted pages can share immutable vertex and index buffers with the
     // displayed scene while their new color texture is staged independently.
-    std::map<std::shared_ptr<const char>, std::weak_ptr<const wb::ChunkMesh>> m_surfaceSources;
+    // The map's value addresses stay stable until their individual eviction.
+    // Multiple recolors can own one buffer. Keep it chargeable and reusable
+    // even when the most recently uploaded recolor is superseded.
+    std::map<const char *, std::vector<const GpuChunk *>> m_surfaceSources;
     const GpuChunk *residentGeometry(const wb::MeshPtr &src) const {
         if (!src->surfaceGeometry) return nullptr;
-        const auto it = m_surfaceSources.find(src->surfaceGeometry);
-        if (it == m_surfaceSources.end()) return nullptr;
-        const auto gpu = m_chunks.find(it->second.lock());
-        return gpu == m_chunks.end() ? nullptr : &gpu->second;
+        const auto it = m_surfaceSources.find(src->surfaceGeometry.get());
+        return it == m_surfaceSources.end() ? nullptr : it->second.back();
+    }
+    void clearResidents() {
+        m_surfaceSources.clear();
+        m_chunks.clear();
+        m_residentBytes = 0;
+        m_failedUpload.reset();
+        m_streamVisible = false;
+    }
+    template<class Predicate>
+    void evictMeshes(Predicate evict) {
+        std::erase_if(m_chunks, [&](const auto &entry) {
+            if (!evict(entry)) return false;
+            const auto &mesh = entry.first;
+            bool lastOwner = true;
+            if (mesh->surfaceGeometry) {
+                auto it = m_surfaceSources.find(mesh->surfaceGeometry.get());
+                std::erase(it->second, &entry.second);
+                lastOwner = it->second.empty();
+                if (lastOwner) m_surfaceSources.erase(it);
+            }
+            m_residentBytes -= lastOwner ? meshGpuBytes(*mesh) : mesh->surfaceColorBytes();
+            return true;
+        });
     }
     uint64_t uploadCost(const wb::MeshPtr &src) const {
         return residentGeometry(src) ? src->surfaceColorBytes() : meshGpuBytes(*src);
@@ -1293,6 +1355,16 @@ class Renderer final : public QQuickRhiItemRenderer {
         return true;
     }
     bool upload(const wb::MeshPtr &src, QRhiResourceUpdateBatch *updates) {
+        if (m_streamVisible) {
+            if (!retain(src)) m_missing.insert(src);
+            return true; // Resolved before drawing or looking up buffers.
+        }
+        if (m_allocationFailed) return false;
+        if (uploadNow(src, updates)) return true;
+        m_allocationFailed = true;
+        return false;
+    }
+    bool uploadNow(const wb::MeshPtr &src, QRhiResourceUpdateBatch *updates) {
         if (retain(src))
             return true;
         GpuChunk dst;
@@ -1367,23 +1439,120 @@ class Renderer final : public QQuickRhiItemRenderer {
                 updates->generateMips(dst.colors.get());
             m_uploadBytes += src->surfaceColors.sizeInBytes();
         }
-        m_chunks.emplace(src, std::move(dst));
-        if (src->surfaceGeometry) m_surfaceSources[src->surfaceGeometry] = src;
+        auto it = m_chunks.emplace(src, std::move(dst)).first;
+        m_residentBytes += geometry ? src->surfaceColorBytes() : meshGpuBytes(*src);
+        if (src->surfaceGeometry)
+            m_surfaceSources[src->surfaceGeometry.get()].push_back(&it->second);
         return true;
     }
+    // Both ranges contain unique, non-resident meshes.
+    template<class MeshRange>
+    uint64_t peakMeshBytes(const MeshRange &incoming) const {
+        uint64_t peak = m_residentBytes;
+        std::set<const char *> geometry;
+        for (const auto &mesh : incoming) {
+            const bool shared = mesh->surfaceGeometry &&
+                (residentGeometry(mesh) || !geometry.insert(mesh->surfaceGeometry.get()).second);
+            peak += shared ? mesh->surfaceColorBytes() : meshGpuBytes(*mesh);
+        }
+        return peak;
+    }
+    // Do not start any render pass for a partial view. Qt retains the last
+    // complete color while we transfer the requested working set in batches.
+    void holdFrame(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *updates, bool failed) {
+        // Queued resources are already in m_chunks. Discarding the batch here
+        // would leave those buffers uninitialized on retry.
+        cb->resourceUpdate(updates);
+        m_shadowReady = m_reflectionReady = false;
+        if (m_metrics) {
+            m_metrics->uploadFailed = failed;
+            m_metrics->uploadPending = !failed;
+            m_metrics->uploadKiB = int(m_uploadBytes / 1024);
+        }
+        if (!failed) update();
+    }
+    bool resolveUploads(QRhiCommandBuffer *cb, QRhiResourceUpdateBatch *updates) {
+        if (m_allocationFailed) {
+            // Drop speculative uploads and try again with the visible set.
+            m_stagingScene.reset();
+            m_stageMeshes.clear();
+            m_stagePins.clear();
+            m_streamVisible = true;
+            holdFrame(cb, updates, false);
+            return false;
+        }
+        if (!m_streamVisible || m_missing.empty()) return true;
+        auto peak = peakMeshBytes(m_missing);
+        if (peak > m_meshBudget || !m_failedUpload.expired()) {
+            // No pending writes target these old buffers. Preserve off-camera
+            // meshes for the return flight whenever the working set fits.
+            evictMeshes([&](const auto &entry) {
+                return entry.second.retainedFrame != m_residencyFrame;
+            });
+            peak = peakMeshBytes(m_missing);
+        }
+        if (peak > m_meshBudget) {
+            if (m_metrics) m_metrics->uploadPeakBytes = peak;
+            holdFrame(cb, updates, true);
+            return false;
+        }
+        QElapsedTimer elapsed;
+        elapsed.start();
+        const auto start = m_uploadBytes;
+        for (const auto &mesh : m_missing) {
+            if (m_uploadBytes > start &&
+                (m_uploadBytes - start + uploadCost(mesh) > UploadBatch || elapsed.elapsed() >= 4)) {
+                holdFrame(cb, updates, false);
+                return false;
+            }
+            if ((mesh == m_failedUpload.lock() && m_residentBytes >= m_failedBytes) ||
+                !uploadNow(mesh, updates)) {
+                m_failedUpload = mesh;
+                m_failedBytes = m_residentBytes;
+                holdFrame(cb, updates, true);
+                return false;
+            }
+        }
+        m_missing.clear();
+        m_failedUpload.reset();
+        return true;
+    }
+    uint64_t meshBudget() {
+        void *device = nullptr;
+#ifdef Q_OS_WIN
+        if (rhi()->backend() == QRhi::D3D11)
+            device = static_cast<const QRhiD3D11NativeHandles *>(rhi()->nativeHandles())->dev;
+#endif
+        const uint64_t budget = wb::graphicsMemoryBudget(device);
+        // Only lower the actual adapter limit for the pressure regression.
+        const int testLimit = qEnvironmentVariableIntValue("WB_TEST_MESH_BUDGET_MIB");
+        return testLimit > 0 ? std::min(budget, uint64_t(testLimit) << 20) : budget;
+    }
     void stageScene(QRhiResourceUpdateBatch *updates) {
-        if (m_stagingScene && m_requestedScene && m_stagingScene->epoch != m_requestedScene->epoch) {
+        m_missing.clear();
+        m_allocationFailed = false;
+        // An editor commit supersedes a provisional drag. Let camera-only
+        // cutouts and continuous brush previews finish to avoid starvation.
+        if (m_stagingScene && (!m_requestedScene || m_requestedScene == m_scene ||
+            m_stagingScene->epoch != m_requestedScene->epoch ||
+            (m_stagingScene->provisional && !m_requestedScene->provisional))) {
             m_stagingScene.reset();
             m_stageMeshes.clear();
         }
-        if (m_failedScene != m_requestedScene) m_failedScene.reset();
         if (m_metrics && m_uploadRetry != m_metrics->uploadRetry.load()) {
             m_uploadRetry = m_metrics->uploadRetry.load();
-            m_failedScene.reset();
+            m_failedUpload.reset();
+            m_meshBudget = meshBudget();
+            m_metrics->gpuBudgetBytes = m_meshBudget;
         }
-        if (!m_stagingScene && m_requestedScene != m_scene && m_requestedScene != m_failedScene) {
-            m_failedScene.reset();
+        if (!m_meshBudget) {
+            m_meshBudget = meshBudget();
+            if (m_metrics) m_metrics->gpuBudgetBytes = m_meshBudget;
+        }
+        if (!m_stagingScene && m_requestedScene && m_requestedScene != m_scene) {
             m_stagingScene = m_requestedScene;
+            m_failedUpload.reset();
+            m_stagePins.clear();
             m_stageCursor = 0;
             m_stageMeshes.clear();
 #ifdef Q_OS_WIN
@@ -1392,9 +1561,8 @@ class Renderer final : public QQuickRhiItemRenderer {
                 m_scene->epoch == m_stagingScene->epoch &&
                 m_scene->sourceRevision == m_stagingScene->sourceRevision && m_interop.stats().completeCopies;
 #endif
-            std::set<wb::MeshPtr, std::owner_less<wb::MeshPtr>> unique;
             auto add = [&](const wb::MeshPtr &mesh) {
-                if (mesh && unique.insert(mesh).second)
+                if (mesh && m_stagePins.insert(mesh).second && !m_chunks.contains(mesh))
                     m_stageMeshes.push_back(mesh);
             };
             for (const auto &mesh : m_stagingScene->chunks)
@@ -1404,7 +1572,6 @@ class Renderer final : public QQuickRhiItemRenderer {
 #ifdef Q_OS_WIN
             if (preload) {
                 for (const auto &mesh : m_stageMeshes) {
-                    if (m_chunks.contains(mesh)) continue;
                     if (m_upcoming.size() == 96) {
                         m_upcoming.clear();
                         break;
@@ -1425,48 +1592,38 @@ class Renderer final : public QQuickRhiItemRenderer {
                 }
                 for (const auto &cluster : m_stagingScene->clusters)add(cluster.mesh);
             }
-            uint64_t peak = 0;
-            std::set<const char *> geometrySeen;
-            std::erase_if(m_surfaceSources, [](const auto &entry) { return entry.second.expired(); });
-            for (const auto &[mesh, gpu] : m_chunks)
-                peak += mesh->surfaceGeometry && !geometrySeen.insert(mesh->surfaceGeometry.get()).second ?
-                            mesh->surfaceColorBytes() : meshGpuBytes(*mesh);
-            for (const auto &mesh : m_stageMeshes)
-                if (!m_chunks.contains(mesh))
-                    peak += uploadCost(mesh);
-            void *device = nullptr;
-#ifdef Q_OS_WIN
-            if (rhi()->backend() == QRhi::D3D11)
-                device = static_cast<const QRhiD3D11NativeHandles *>(rhi()->nativeHandles())->dev;
-#endif
-            const uint64_t gpuBudget = wb::graphicsMemoryBudget(device);
+            const auto peak = peakMeshBytes(m_stageMeshes);
+            m_meshBudget = meshBudget();
             if (m_metrics) {
-                m_metrics->gpuBudgetBytes = gpuBudget;
+                m_metrics->gpuBudgetBytes = m_meshBudget;
                 m_metrics->uploadPeakBytes = peak;
             }
-            if (peak > gpuBudget) {
-                m_failedScene = m_stagingScene;
-                m_stagingScene.reset();
+            m_streamVisible = peak > m_meshBudget;
+            if (m_streamVisible) {
+                m_scene = std::move(m_stagingScene);
                 m_stageMeshes.clear();
+                m_shadowReady = m_reflectionReady = false;
             }
         }
         if (m_stagingScene) {
             QElapsedTimer elapsed;
             elapsed.start();
             const size_t startBytes = m_uploadBytes;
-            size_t batchLimit = 8ull * 1024 * 1024;
+            size_t batchLimit = UploadBatch;
 #ifdef Q_OS_WIN
             if (m_enablePresentation && !m_upcoming.empty()) batchLimit /= 2;
 #endif
             while (m_stageCursor < m_stageMeshes.size()) {
                 const auto &mesh = m_stageMeshes[m_stageCursor];
-                if (!m_chunks.contains(mesh) && m_uploadBytes > startBytes &&
+                if (m_uploadBytes > startBytes &&
                     (m_uploadBytes - startBytes + uploadCost(mesh) > batchLimit ||
                      elapsed.elapsed() >= 4))
                     break;
-                if (!upload(mesh, updates)) {
-                    m_failedScene = m_stagingScene;
-                    m_stagingScene.reset();
+                if (!uploadNow(mesh, updates)) {
+                    // This may be an unused LOD. Submit the batch before
+                    // evicting anything and retry with only the current view.
+                    m_allocationFailed = true;
+                    m_scene = std::move(m_stagingScene);
                     m_stageMeshes.clear();
                     break;
                 }
@@ -1478,18 +1635,14 @@ class Renderer final : public QQuickRhiItemRenderer {
                 m_scene = m_stagingScene;
                 m_stagingScene.reset();
                 m_stageMeshes.clear();
-                m_failedScene.reset();
             }
         }
 #ifdef Q_OS_WIN
         if (!m_stagingScene) m_upcoming.clear();
 #endif
-        if (m_metrics) {
-            m_metrics->uploadFailed = m_failedScene == m_requestedScene;
-            m_metrics->uploadPending = m_scene != m_requestedScene && m_failedScene != m_requestedScene;
-        }
-        if (m_scene != m_requestedScene && m_failedScene != m_requestedScene)
-            update();
+        if (!m_stagingScene) m_stagePins.clear();
+        if (m_metrics && m_scene != m_requestedScene) m_metrics->uploadPending = true;
+        if (m_requestedScene && m_scene != m_requestedScene) update();
     }
     void draw(QRhiCommandBuffer *cb, QRhiBuffer *v, int count, QRhiBuffer *indices = nullptr,
               int indexCount = 0, InstanceRange instances = {0, 1}) {
@@ -1561,7 +1714,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                                             QRhiTexture::MipMapped | QRhiTexture::UsedWithGenerateMips));
             if (!m_atlas->create())
                 qFatal("Unable to allocate atlas");
-            m_chunks.clear();
+            clearResidents();
             atlasBindings();
             updates->uploadTexture(m_atlas.get(), image);
             if (image.width() > 1)
@@ -1571,7 +1724,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         }
         const std::array<int, 2> sizes{1024 << m_shadowQuality, 512 << m_shadowQuality};
         if (sizes != m_shadowSizes) {
-            m_chunks.clear();
+            clearResidents();
             m_stagingScene.reset();
             m_stageMeshes.clear();
             m_shadowReady = m_reflectionReady = false;
@@ -1633,9 +1786,10 @@ class Renderer final : public QQuickRhiItemRenderer {
                 if (p.enabled && !published.contains(p.id) && sources.contains(p.assetId))
                     pending.insert(sources.value(p.assetId), p);
         }
+        const bool samplesMoved = m_motion.resolve(m_scene.get());
         m_objectTransforms.swap(m_lastObjectTransforms);
         m_objectTransforms.clear();
-        bool livePlacement = m_builderActive || m_buildingMesh || m_ghost ||
+        bool livePlacement = m_builderActive || m_buildingMesh || m_ghost || m_motion.active() ||
                              !m_duplicateOffset.isNull() || !pending.isEmpty();
         int objectTriangles = 0, objectLods = 0;
         int batches = 0;
@@ -1650,7 +1804,13 @@ class Renderer final : public QQuickRhiItemRenderer {
                 if (grouped[cluster.members.front()])
                     continue;
                 const auto &mesh = cluster.mesh;
-                auto transform = objectTransform(m_scene->objects[cluster.members.front()]);
+                const auto &first = m_scene->objects[cluster.members.front()];
+                if ((!m_duplicateOffset.isNull() && m_selectedIds.contains(first.ownerId)) ||
+                    (m_motion.active() && first.ownerId != first.placement.id &&
+                     std::any_of(cluster.members.begin(), cluster.members.end(), [&](auto i) {
+                         return !m_motion.offset(m_scene->objects[i]).isNull();
+                     }))) continue;
+                auto transform = objectTransform(first);
                 if (!transform.isIdentity())
                     continue; // Direct structure transforms use individual meshes.
                 const QRectF footprint(mesh->lower.x(), mesh->lower.z(), mesh->upper.x() - mesh->lower.x(),
@@ -1679,6 +1839,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                 if (!grouped.empty() && grouped[i])
                     continue;
                 const auto &object = m_scene->objects[i];
+                const auto offset = object.instanced ? object.meshOffset + m_motion.offset(object) : object.meshOffset;
                 QMatrix4x4 transform = object.instanced ? QMatrix4x4{} : objectTransform(object);
                 // The common case is a pure mesh offset. Test before adding
                 // the offset so QMatrix4x4 can use its identity flag.
@@ -1689,7 +1850,6 @@ class Renderer final : public QQuickRhiItemRenderer {
                 const auto &original = object.mesh;
                 QVector3D lo, hi;
                 if (translated) {
-                    const auto &offset = object.meshOffset;
                     lo = original->lower + offset;
                     hi = original->upper + offset;
                 } else {
@@ -1731,17 +1891,19 @@ class Renderer final : public QQuickRhiItemRenderer {
                 if (object.instanced) {
                     auto &batch = scatter[mesh.get()];
                     if (!batch.mesh) batch.mesh = mesh;
-                    batch.offsets.push_back(object.meshOffset);
+                    batch.offsets.push_back(offset);
+                    if (!m_duplicateOffset.isNull() && m_selectedIds.contains(object.ownerId))
+                        batch.offsets.push_back(offset + m_duplicateOffset);
                     continue;
                 }
                 // Submit the same vertex/index buffers twice, with independent transforms.
                 QMatrix4x4 outline;
                 outline.translate(m_duplicateOffset);
                 outline *= transform;
+                if (!m_duplicateOffset.isNull() && m_selectedIds.contains(object.ownerId) &&
+                    wb::visibleMesh(*mesh, m_matrix * outline))
+                    copies.emplace_back(mesh, outline);
                 if (object.ownerId == object.placement.id) {
-                    if (!m_duplicateOffset.isNull() && m_selectedIds.contains(object.ownerId) &&
-                        wb::visibleMesh(*mesh, m_matrix * outline))
-                        copies.emplace_back(mesh, outline);
                     const auto range = pending.equal_range(object.ownerId);
                     for (auto it = range.first; it != range.second; ++it) {
                         const auto pose = placementMatrix(it.value()) * placementMatrix(object.placement).inverted();
@@ -1791,7 +1953,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         }
         if (m_ghost)
             m_objectTransforms[m_ghost] = m_ghostMatrix;
-        const bool movedObjects = m_objectTransforms != m_lastObjectTransforms;
+        const bool movedObjects = samplesMoved || m_objectTransforms != m_lastObjectTransforms;
         m_lastObjectTransforms.clear();
         const bool shadows = m_scene && m_environment.enabled && m_environment.sun && m_environment.shadows &&
                              m_environment.sunIntensity > 0;
@@ -1857,6 +2019,13 @@ class Renderer final : public QQuickRhiItemRenderer {
             // the camera cutout and switching object LODs do not move casters.
             // Keep the near pass exact and reconcile the far pass once at rest.
             const bool geometryChanged = movedObjects || m_shadowScene != m_scene;
+            // Keep the previous far cascade while manipulating a large
+            // scene. Reconcile it on the first settled frame.
+            const bool deferEdit = (m_editingSurface || m_scene->provisional) &&
+                !m_builderActive && !m_inspection && m_shadowScene &&
+                std::max(m_scene->worldArea.width(),m_scene->worldArea.height())>=2048 &&
+                m_shadowScene->epoch==m_scene->epoch && m_shadowScene->worldArea==m_scene->worldArea &&
+                m_shadowScene->partitions==m_scene->partitions && m_shadowScene->assets==m_scene->assets;
             const bool canDeferFar = m_navigating && !editingPlacement && !m_inspection &&
                 std::max(m_scene->worldArea.width(), m_scene->worldArea.height()) >= 2048 &&
                 m_shadowScene && !m_shadowScene->provisional && !m_scene->provisional &&
@@ -1870,7 +2039,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             const bool lightChanged = !m_shadowReady || m_shadowSun != m_environment.sunDirection();
             for (int i = 0; i < 2; ++i) {
                 const bool refresh = i == 0 ? geometryChanged
-                                            : !canDeferFar && (geometryChanged || m_deferredFarShadow);
+                                            : !deferEdit && !canDeferFar && (geometryChanged || m_deferredFarShadow);
                 updateCascades[i] = lightChanged || refresh || m_shadowView[i] != shadowViews[i].view;
                 updateShadow |= updateCascades[i];
                 m_shadowView[i] = shadowViews[i].view;
@@ -1972,12 +2141,10 @@ class Renderer final : public QQuickRhiItemRenderer {
                     casts[i]=(sharedEffects || m_qtShadowStale[i] || updateCascades[i]) && isVisible(mesh,m_shadowView[i]);
                     needed |= casts[i];
                 }
-            if (!needed) retain(mesh); // Preserve off-camera buffers for the return flight.
-            else if (!upload(mesh, updates)) {
-                if (m_metrics)
-                    m_metrics->uploadFailed = true;
-                return;
-            }
+            if (!needed) {
+                const auto it = m_chunks.find(mesh);
+                if (it != m_chunks.end()) it->second.cachedFrame = m_residencyFrame;
+            } else if (!upload(mesh, updates)) return;
             if (mainVisible)
                 visible.push_back(mesh);
             else if (traceExtras && !casts[0] && (!mesh->opaque.empty() || !mesh->transparent.empty()) &&
@@ -2040,30 +2207,35 @@ class Renderer final : public QQuickRhiItemRenderer {
                     pose.translate(offset);
                     m_lights.add(*mesh,m_camera,pose);
                 }
-            if (!upload(mesh, updates)) {
-                if (m_metrics) m_metrics->uploadFailed = true;
-                continue;
-            }
+            const auto firstOffset = offsets.size();
             gather(mesh, positions, m_matrix, mainRuns, visible);
             if (traceExtras && (!mesh->opaque.empty() || !mesh->transparent.empty()))
                 gather(mesh, positions, rayVolume, rayRuns, rayObjects);
             if (collectMirror) gather(mesh, positions, reflectedView, mirrorRuns, reflected);
             for (int i = 0; i < 2; ++i)
                 if (collectShadow && (sharedEffects || m_qtShadowStale[i] || updateCascades[i])) gather(mesh, positions, m_shadowView[i], shadowRuns[i], casters[i]);
+            if (offsets.size() != firstOffset) upload(mesh, updates);
         }
         batches += int(mainRuns.size());
+        if (offsets.size() > size_t(std::numeric_limits<int>::max()) / 12) {
+            holdFrame(cb, updates, true);
+            return;
+        }
         const int instanceBytes = int(offsets.size() * 12);
         if (!m_instances || m_instances->size() < instanceBytes) {
             auto buffer = std::unique_ptr<QRhiBuffer>(rhi()->newBuffer(
-                QRhiBuffer::Dynamic, QRhiBuffer::VertexBuffer, std::max(4096, instanceBytes * 2)));
+                QRhiBuffer::Dynamic, QRhiBuffer::VertexBuffer,
+                std::max(4096u, quint32(instanceBytes) * 2u)));
             if (!buffer->create()) {
-                if (m_metrics) m_metrics->uploadFailed = true;
-                updates->release();
-                return;
+                // Growth headroom is optional. Try the exact size first.
+                buffer->setSize(quint32(instanceBytes));
+                if (!buffer->create()) {
+                    holdFrame(cb, updates, true);
+                    return;
+                }
             }
             m_instances = std::move(buffer);
         }
-        updates->updateDynamicBuffer(m_instances.get(), 0, instanceBytes, offsets.data());
         auto runFor = [](const Ranges &runs, const wb::MeshPtr &mesh) {
             auto it = runs.find(mesh);
             return it == runs.end() ? InstanceRange{} : it->second;
@@ -2075,6 +2247,14 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (!selected) m_extraMasks.clear();
         if (selected) {
             std::erase_if(extraSelections, [&](const auto &entry) { return !upload(entry.first, updates); });
+        }
+        if (!resolveUploads(cb, updates)) return;
+        updates->updateDynamicBuffer(m_instances.get(), 0, instanceBytes, offsets.data());
+        if (m_metrics) {
+            m_metrics->uploadPending = m_scene != m_requestedScene;
+            m_metrics->uploadFailed = false;
+        }
+        if (selected) {
             m_extraMasks.resize(extraSelections.size());
             for (size_t i = 0; i < extraSelections.size(); ++i) {
                 const auto &[mesh, transform] = extraSelections[i];
@@ -2116,9 +2296,10 @@ class Renderer final : public QQuickRhiItemRenderer {
                 updates->updateDynamicBuffer(m_occlusionUniform.get(), 0, 64, occlusionMvp.constData());
             }
         }
-        for (const auto &mesh : m_stageMeshes) retain(mesh);
-        std::erase_if(m_chunks, [&](const auto &pair) {
-            return pair.second.retainedFrame != m_residencyFrame && !m_sceneMeshes.contains(pair.first);
+        evictMeshes([&](const auto &entry) {
+            return entry.second.retainedFrame != m_residencyFrame &&
+                   entry.second.cachedFrame != m_residencyFrame &&
+                   !m_sceneMeshes.contains(entry.first) && !m_stagePins.contains(entry.first);
         });
         rebuildPipelines();
         if (m_lights.count) m_lights.project(m_matrix,m_environment.haze/100.f);
@@ -2581,10 +2762,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             m_metrics->seaSurface = seaSurface();
             m_metrics->renderedMeshRevision = m_scene ? m_scene->revision : 0;
             m_metrics->renderedSourceRevision = m_scene ? m_scene->sourceRevision : 0;
-            size_t bytes = 0;
-            for (const auto &[src, c] : m_chunks)
-                bytes += (c.opaque ? c.opaque->size() : 0) + (c.transparent ? c.transparent->size() : 0) +
-                         (c.water ? c.water->size() : 0) + (c.indices ? c.indices->size() : 0) + c.colorBytes;
+            m_metrics->previewSourceRevision = std::max(m_metrics->renderedSourceRevision.load(),m_previewSource);
             const auto size = m_reflection.color->pixelSize();
             int mipPixels = 0;
             for (QSize mip = size;;
@@ -2606,7 +2784,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             m_metrics->objectLods = objectLods;
             m_metrics->submitMicros = int(timer.nsecsElapsed() / 1000);
             m_metrics->uploadKiB = int(m_uploadBytes / 1024);
-            m_metrics->residentKiB = int(bytes / 1024);
+            m_metrics->residentKiB = int(m_residentBytes / 1024);
             m_metrics->draws = m_draws;
             m_metrics->effectKiB = effectBytes / 1024;
             m_metrics->visibleWater = visibleWater;

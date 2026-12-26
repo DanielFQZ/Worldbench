@@ -418,7 +418,10 @@ Editor::Editor(QObject *parent)
         // A discarded or superseded mesh may otherwise pin an entire generation
         // through this long-lived watcher after the editor has swapped scenes.
         const auto result = m_meshWatcher.future().takeResult();
-        if (result && !result->error.isEmpty() && m_jobEpoch == m_epoch &&
+        const bool cancelled = m_meshCancel && m_meshCancel->load();
+        // Budget failures also stop sibling tile tasks. Report the error on
+        // the current gesture instead of treating it as a retryable cancel.
+        if (result && !result->error.isEmpty() && m_jobEpoch == m_epoch && m_jobGesture == m_gesture &&
             result->sourceRevision == m_revision && m_jobMemoryBudget == terrainMemoryBytes()) {
             m_surfaceFailure = result->error;
             m_dirty.clear();
@@ -439,7 +442,7 @@ Editor::Editor(QObject *parent)
                                   m_stroke && m_jobGesture == m_gesture && !terrainPreviewPending();
         const bool correctQuality = result && (terrainPreviewPending() ? activePreview :
                                                !result->provisional || brushPreview);
-        const bool valid = result && result->error.isEmpty() && m_jobEpoch == m_epoch && m_jobMemoryBudget == terrainMemoryBytes() && correctQuality &&
+        const bool valid = !cancelled && result && result->error.isEmpty() && m_jobEpoch == m_epoch && m_jobMemoryBudget == terrainMemoryBytes() && correctQuality &&
                            (sameRevision || activePreview || !m_rejectStaleMeshes);
         if (valid) {
             m_scene = result;
@@ -1113,6 +1116,10 @@ void Editor::stamp(const wb::Hit &hit, bool reverse) {
     if (!projected.isValid() || !projected.adjusted(-1, -1, 1, 1).contains(brush))
         m_farRegions.push_back(brush);
     ++m_revision;
+    if (m_tool==0 || m_tool==1 || m_tool==5) {
+        m_recentStamps[m_stampCursor++ % m_recentStamps.size()] = {m_revision,hit.x,hit.z,m_radius};
+        emit brushPreviewChanged();
+    }
     const int n = m_world.chunksX();
     for (int z = wb::floorDiv(hit.z - m_radius - 2 - m_world.originZ, 16);
          z <= wb::floorDiv(hit.z + m_radius + 2 - m_world.originZ, 16); ++z)
@@ -1231,10 +1238,11 @@ void Editor::compareGeneration(const std::shared_ptr<const wb::GeneratedCreation
 // Keep at most one outstanding snapshot. New samples cancel it cooperatively;
 // the next job covers every uncommitted stroke, including cancelled work.
 void Editor::startStrokeGeneration() {
-    if (m_pendingStrokes.empty() || m_stroke || m_terrainStart || m_creationStart || m_strokeCancel) return;
+    if (m_pendingStrokes.empty() || m_stroke || m_terrainStart || m_creationStart || m_instanceGroupMove ||
+        m_instanceParameterEdit || m_strokeCancel) return;
     QRect area;
     for (const auto &command : m_pendingStrokes) {
-        const auto next = command.creationBefore && command.creationAfter &&
+        const auto next = !command.terrainAfter && command.creationBefore && command.creationAfter &&
                           (command.creationBefore->roadNodes != command.creationAfter->roadNodes ||
                            command.creationBefore->waterNodes != command.creationAfter->waterNodes)
             ? generationEditArea(*command.creationBefore, *command.creationAfter)
@@ -1245,13 +1253,20 @@ void Editor::startStrokeGeneration() {
     auto snapshot = std::make_shared<wb::World>(m_world);
     snapshot->bedPreview.clear(); // Rebuild channels from committed bed edits only.
     auto stop = m_strokeCancel = std::make_shared<std::atomic_bool>(false);
-    m_strokeWatcher.setFuture(QtConcurrent::run([snapshot, area, stop, revision = m_revision] {
+    // A single rigid structure edit may retain the scatter and material prefix.
+    // Check the reservation witness on the worker, never in the input handler.
+    const auto prior = m_pendingTransforms && m_pendingStrokes.size() == 1 &&
+                       !m_pendingStrokes.front().terrainAfter ? m_pendingStrokes.front().creationBefore : nullptr;
+    m_strokeWatcher.setFuture(QtConcurrent::run([snapshot, area, prior, stop, revision = m_revision] {
         StrokeResult result{snapshot, {}, revision, snapshot->palette.size(), {}};
         try {
             const auto before = snapshot->generated;
+            const bool reuse = prior && prior->presets != snapshot->creation.presets &&
+                               independentTransform(*snapshot, *prior, snapshot->creation, false);
+            if (reuse && !wb::validateCreation(snapshot->creation, result.error)) return result;
             if (!snapshot->rebuildCreation(result.error, [stop](int, const QString &) {
                     return !stop->load();
-                }, false, false, area)) {
+                }, reuse, reuse, area)) {
                 if (result.error.isEmpty()) result.error = "无法更新地形关联的创作内容";
                 return result;
             }
@@ -1265,17 +1280,20 @@ void Editor::startStrokeGeneration() {
 void Editor::finishStrokeGeneration() {
     auto result = m_strokeWatcher.future().takeResult();
     // Tool changes may intern a new material without incrementing the revision.
-    const bool stale = m_strokeCancel->load() || result.revision != m_revision || m_stroke || m_terrainStart || m_creationStart ||
-                       m_world.palette.size() != result.basePaletteSize;
+    const bool stale = m_strokeCancel->load() || result.revision != m_revision || m_stroke || m_terrainStart || m_creationStart || m_instanceGroupMove ||
+                       m_instanceParameterEdit || m_world.palette.size() != result.basePaletteSize;
     m_strokeCancel.reset();
     if (stale) {
         QThreadPool::globalInstance()->start([discard = std::move(result)] {});
-        if (!m_stroke && !m_terrainStart && !m_creationStart && !m_strokeTimer.isActive()) m_strokeTimer.start();
+        if (!m_pendingStrokes.empty() && !m_stroke && !m_terrainStart && !m_creationStart &&
+            !m_instanceGroupMove && !m_instanceParameterEdit && !m_strokeTimer.isActive()) m_strokeTimer.start();
         return;
     }
     auto commands = std::exchange(m_pendingStrokes, {});
+    const auto transformCount = std::exchange(m_pendingTransforms, 0);
     m_world.bedPreview.clear();
     if (!result.error.isEmpty()) {
+        m_pendingTransformRedo.clear();
         for (auto it = commands.rbegin(); it != commands.rend(); ++it)
             m_world.apply(*it, false);
         ++m_revision;
@@ -1293,33 +1311,46 @@ void Editor::finishStrokeGeneration() {
     m_world.generated = std::move(result.world->generated);
     m_world.palette = std::move(result.world->palette);
     m_world.models = std::move(result.world->models);
-    ++m_revision;
+    // Pose changes are versioned at release. A matching derived result belongs
+    // to that same edit. Strokes retain the separate generation revision.
+    if (transformCount != commands.size()) ++m_revision;
     // The previous mesh still references the old generated layer. Its result
     // is ineligible after this commit; the watcher restores its dirty regions.
-    if (m_meshActive && m_meshCancel) m_meshCancel->store(true);
+    if (m_meshActive && m_meshCancel) {
+        ++m_gesture; // Also reject errors from an obsolete same-revision preview.
+        m_meshCancel->store(true);
+    }
     dirtyCreation(previous, &result.delta);
-    for (auto &command : commands) pushCommand(std::move(command), false);
+    for (auto &command : commands) appendCommand(std::move(command));
+    trimHistory();
+    if (transformCount == commands.size()) publishTransformRedo();
+    else m_pendingTransformRedo.clear();
     emit changed();
 }
 void Editor::pushCommand(wb::Command c, bool notify) {
+    const auto before = m_state;
+    appendCommand(std::move(c));
+    if (before != m_state) trimHistory();
+    if (notify) emit changed();
+}
+void Editor::appendCommand(wb::Command c) {
     if (!c.cells.empty() || !c.heights.empty() || c.editsAfter || c.terrainAfter || c.layersAfter || c.themeAfter ||
         c.environmentAfter || c.seaAfter || c.deltaAfter || c.creationAfter) {
         m_history.erase(m_history.begin() + m_cursor, m_history.end());
         const auto next = m_nextState++;
         m_history.push_back({std::move(c), m_state, next});
         m_state = next;
-        trimHistory();
+        m_cursor = int(m_history.size());
         m_status = "笔划已应用 · Ctrl+Z 撤销";
     }
-    if (notify)
-        emit changed();
 }
 void Editor::trimHistory() {
     // Bound history by both stroke count and delta payload size.
-    auto bytes = [&] {
-        size_t b = 0;
+    auto retainedCount = [&] {
+        size_t b = 0, keep = 0;
         std::set<const wb::HeightmapData *> images;
-        std::set<const void *> layerMaps, structureData;
+        std::set<const void *> layerMaps, structureData, snapshots;
+        const auto bytes = [](const auto &v) { return v.capacity() * sizeof(v.front()); };
         for (const auto &a : m_world.creation.assets)
             structureData.insert(a.blocks.identity());
         // Only charge history for retained data beyond the live world.
@@ -1329,19 +1360,33 @@ void Editor::trimHistory() {
             for (const auto &image : instance.rasters())
                 if (image)
                     images.insert(image.get());
-        for (const auto &e : m_history) {
+        // Walk newest first once. Adjacent moves share immutable snapshots,
+        // so charge each pose and source payload once across the retained tail.
+        for (auto it = m_history.rbegin(); it != m_history.rend() && keep < 64; ++it) {
+            const auto &e = *it;
             b += e.retainedBytes;
             for (const auto &edits : {e.command.editsBefore, e.command.editsAfter})
-                if (edits) b += edits->heights.uniqueBytes(layerMaps) + edits->cells.size() * 48;
+                if (edits && snapshots.insert(edits.get()).second)
+                    b += edits->heights.uniqueBytes(layerMaps) + edits->cells.size() * 48;
             for (const auto &state : {e.command.creationBefore, e.command.creationAfter})
-                if (state) {
-                    b += state->graphs.size() * 1024 + state->volumes.size() * 256 +
-                         state->presets.size() * 256;
+                if (state && snapshots.insert(state.get()).second) {
+                    b += sizeof(*state) + bytes(state->graphs) + bytes(state->volumes) + bytes(state->presets) +
+                         bytes(state->assets) + bytes(state->pcgAssets) + bytes(state->caveMarkers) +
+                         bytes(state->roadNodes) + bytes(state->roadEdges) + bytes(state->riverProfiles) +
+                         bytes(state->waterNodes) + bytes(state->waterEdges);
+                    for (const auto &graph : state->graphs) b += bytes(graph.nodes) + bytes(graph.connections);
+                    for (const auto &volume : state->volumes) b += bytes(volume.polygon);
+                    for (const auto &asset : state->pcgAssets) b += bytes(asset.volume.polygon);
+                    for (const auto &n : state->roadNodes) b += bytes(n.settings.assets) + bytes(n.common.assets);
+                    for (const auto &profile : state->riverProfiles) b += bytes(profile.depths);
                     if (!state->bedEdits.isEmpty() && layerMaps.insert(&state->bedEdits.cbegin().value()).second)
                         b += state->bedEdits.size() * (sizeof(wb::BedEdit) + 64);
-                    for (const auto &a : state->assets)
+                    for (const auto &a : state->assets) {
+                        b += bytes(a.parts);
+                        for (const auto &part : a.parts) b += bytes(part.shapeVertices) + bytes(part.modifiers);
                         if (structureData.insert(a.blocks.identity()).second)
                             b += a.blocks.size() * 80;
+                    }
                 }
             for (const auto &theme : {e.command.themeBefore, e.command.themeAfter})
                 if (theme)
@@ -1356,21 +1401,82 @@ void Editor::trimHistory() {
                     for (const auto &l : *list)
                         b += l.deltas->uniqueBytes(layerMaps);
             for (const auto &list : {e.command.terrainBefore, e.command.terrainAfter})
-                if (list)
+                if (list && snapshots.insert(list.get()).second) {
+                    b += bytes(*list);
                     for (const auto &instance : *list)
                         for (const auto &image : instance.rasters())
                             if (image && images.insert(image.get()).second)
                                 b += image->values.size() * 2 +
                                      image->bounds.size() * sizeof(wb::HeightmapData::Bounds);
+                }
+            if (keep && b > 32 * 1024 * 1024) break;
+            ++keep;
         }
-        return b;
+        return keep;
     };
-    while (m_history.size() > 64 || (m_history.size() > 1 && bytes() > 32 * 1024 * 1024))
-        m_history.erase(m_history.begin());
+    const auto keep = retainedCount();
+    m_history.erase(m_history.begin(), m_history.end() - keep);
     m_cursor = int(m_history.size());
+}
+bool Editor::canUndoPendingTransform() const {
+    // Never undo across an open brush stroke or an unpublished mixed batch.
+    return m_pendingTransforms && m_pendingTransforms == m_pendingStrokes.size() &&
+           !paintBlocked() && !exportBusy() && !generatingTerrain() && !m_stroke &&
+           !m_terrainStart && !m_creationStart && !m_instanceGroupMove && !m_parameterStart &&
+           !m_environmentStart && !m_seaStart && m_dragInstances.empty() &&
+           !(m_structureEditor && m_structureEditor->gestureActive());
+}
+void Editor::publishTransformRedo() {
+    if (m_pendingTransformRedo.empty()) return;
+    // Append the undone suffix only once the retained prefix has been
+    // published. Reuse the normal history accounting and restore its cursor.
+    const auto state = m_state;
+    const auto status = m_status;
+    for (auto it = m_pendingTransformRedo.rbegin(); it != m_pendingTransformRedo.rend(); ++it)
+        appendCommand(std::move(*it));
+    trimHistory();
+    m_cursor = std::max(0, m_cursor - int(m_pendingTransformRedo.size()));
+    m_state = state;
+    m_status = status;
+    if (m_cursor < int(m_history.size()) && m_history[m_cursor].before != state) {
+        // The history byte budget dropped a prerequisite. Never expose a
+        // later redo that assumes that prerequisite was already applied.
+        m_history.erase(m_history.begin() + m_cursor, m_history.end());
+    }
+    m_pendingTransformRedo.clear();
 }
 void Editor::undo() {
     if (m_instanceGroupMove) { endInstanceGroupMove(true); return; }
+    if (canUndoPendingTransform()) {
+        const auto &move = m_pendingStrokes.back();
+        m_world.apply(move, false);
+        m_strokeTimer.stop();
+        if (m_strokeCancel) m_strokeCancel->store(true);
+        if (m_meshCancel) m_meshCancel->store(true);
+        ++m_gesture;
+        ++m_revision;
+        m_rejectStaleMeshes = true;
+        if (move.terrainAfter) {
+            refreshTerrainSolo();
+            QRectF bounds;
+            for (size_t i = 0; i < move.terrainAfter->size(); ++i) {
+                const auto &a = (*move.terrainBefore)[i], &b = (*move.terrainAfter)[i];
+                if (a == b) continue;
+                bounds |= a.bounds();
+                bounds |= b.bounds();
+            }
+            if (bounds.isValid()) invalidateTerrainBounds(bounds);
+        }
+        m_pendingTransformRedo.push_back(std::move(m_pendingStrokes.back()));
+        m_pendingStrokes.pop_back();
+        --m_pendingTransforms;
+        if (m_pendingStrokes.empty()) publishTransformRedo();
+        else m_strokeTimer.start();
+        m_farDirty = true;
+        queueEditMesh();
+        emit changed();
+        return;
+    }
     if (assetBusy())
         return;
     endCreationParameterEdit();
@@ -1460,6 +1566,9 @@ void Editor::resetHistory() {
     m_instanceGroupMove.reset();
     m_groupMoveSecondary.clear();
     m_groupMovePrimary.clear();
+    m_groupMoveIds.clear();
+    m_recentStamps = {};
+    m_pendingTransformRedo.clear();
     m_interactiveMesh = false;
     m_farRegions.clear();
     m_colorPages.clear();
@@ -1472,6 +1581,7 @@ void Editor::resetHistory() {
     m_caveAsset = {};
     m_caveMarkers.clear();
     m_parameterStart.reset();
+    m_instanceParameterEdit = false;
     m_parameterPending.reset();
     m_creationStart.reset();
     // A same-path reopen is also a different document generation.
@@ -2174,6 +2284,7 @@ QString Editor::meshUpdateSummary() const {
         .arg(m_scene->colorBytes / 1048576., 0, 'f', 1);
 }
 QString Editor::terrainUpdateStatus() const {
+    if (m_pendingTransforms) return "正在后台更新创作内容 · 可继续移动或绘制";
     if (!m_pendingStrokes.empty()) return "正在后台更新创作内容 · 可继续绘制";
     if (m_seaStart) return "海平面实时预览 · 松手后更新水体、岸边材质与散布";
     if (m_creationStart)
@@ -2601,6 +2712,8 @@ void Editor::startMesh() {
     auto snapshot = pickWorld();
     if (m_creationStart)
         snapshot.creation = *m_creationStart;
+    const auto terrainIds = m_instanceGroupMove ? m_instanceGroupMove->terrainIds : QSet<QString>{};
+    const auto moveOffset = m_instanceGroupMove ? m_instanceGroupMove->delta : QVector3D{};
     auto old = m_scene;
     const auto serial = ++m_meshSerial;
     const bool interactive = terrainPreviewPending();
@@ -2652,7 +2765,8 @@ void Editor::startMesh() {
                                                memoryBudget, allFar, wanted, dirty = std::move(dirty),
                                                regions = std::move(regions), cancel, completed, patchSize,
                                                colorPages = m_jobColorPages, colorColumns = m_jobColorColumns,
-                                               interactive, brushPreview, previewCenter, inspection, surfaceWorkers]() {
+                                               interactive, brushPreview, previewCenter, inspection, surfaceWorkers,
+                                               terrainIds, moveOffset]() mutable {
         QElapsedTimer timer;
         timer.start();
         auto next = std::make_shared<wb::MeshScene>();
@@ -2660,9 +2774,14 @@ void Editor::startMesh() {
         next->sourceRevision = sourceRevision;
         next->epoch = sourceEpoch;
         next->provisional = interactive || brushPreview;
+        if (cancel->load()) return std::shared_ptr<wb::MeshScene>{};
+        if (!terrainIds.isEmpty() && !moveOffset.isNull() &&
+            !Editor::translateInstancePreview(snapshot, terrainIds, moveOffset, next->error)) return next;
         next->assets = snapshot.assets;
         next->generated = snapshot.generated;
         next->creation = snapshot.creation;
+        for (const auto &t : snapshot.heights.instances)
+            if (!t.libraryOnly && t.enabled) next->terrainPoses.insert(t.id,t.localToWorld());
         next->editedCells = snapshot.overrides;
         next->instanceCells = snapshot.layerCells;
         if (old->editedCells == snapshot.overrides && old->instanceCells == snapshot.layerCells &&
@@ -3014,7 +3133,7 @@ void Editor::startMesh() {
             return next;
         }
     }));
-    if (m_streamingJob) emit meshStatusChanged();
+    if (m_streamingJob || m_interactiveMesh || !m_pendingStrokes.empty()) emit meshStatusChanged();
     else if (m_stroke) emit placementChanged();
     else emit changed();
 }

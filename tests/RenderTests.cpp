@@ -770,7 +770,7 @@ int main(int argc, char **argv) {
                 QTest::qWait(250); settle();
                 // The first frames use the Qt fallback while D3D12 pipelines
                 // compile. Compare the same renderer and antialiasing on both
-                // sides of the edit, with no tolerance for moving geometry.
+                // sides of the edit so only the preview can change the pixels.
                 const auto metrics = v->renderMetrics();
                 const bool shared = v->rendererMode() != 0 || qEnvironmentVariableIntValue("WB_DX12_PRESENT") == 1;
                 if (shared) {
@@ -818,7 +818,7 @@ int main(int argc, char **argv) {
                 std::cout << "Scatter preview changed pixels=" << previewDifference << std::endl;
                 check(editor.world().generated==generated && editor.revision()==revision && editor.renderCreation()!=baseline,
                       "bounds change with published scatter retained");
-                check(previewDifference==0, "PCG move rotate scale leave all scatter pixels fixed during drag");
+                check(previewDifference>100, "PCG move rotate scale update visible scatter during drag");
                 previewPatch({{"visible",true}});
                 editor.endCreationParameterEdit(); settle();
                 check(editor.beginCreationParameterEdit(), "isolate regenerated pixels");

@@ -18,7 +18,7 @@ struct RenderMetrics {
     // 0 Qt, 1 loading, 2 Wicked, 3 Wicked DXR, 4 Qt fallback,
     // 5 Wicked without requested DXR, 6 temporary Qt, 7 distant view, 8 no active ray effect.
     std::atomic<int> rendererStatus{0};
-    std::atomic_uint64_t renderedSourceRevision{0}, renderedMeshRevision{0};
+    std::atomic_uint64_t renderedSourceRevision{0}, renderedMeshRevision{0}, previewSourceRevision{0};
     std::atomic_int previewCopies{0}, blurFrames{0}, giFrames{0};
     std::atomic<uint64_t> sharedCopies{0}, sharedUploads{0}, sharedReuses{0}, sharedBusy{0}, sharedSkipped{0};
     std::atomic<uint64_t> sharedComplete{0}, sharedPresented{0}, sharedPending{0}, sharedFrameDropped{0},

@@ -12,6 +12,10 @@ SpinBox {
  property Item returnFocusTarget: null
  signal scrubStarted()
  signal scrubFinished(bool cancelled)
+ // Only user input emits this. Programmatic changes never queue an edit.
+ // A preview is finalized by scrubFinished, including Escape/capture loss.
+ signal valueEdited(int nextValue, bool preview)
+ onValueModified:control.valueEdited(control.value,control.scrubbing)
  property bool scrubbing:false
  Shortcut {
   sequence:"Escape";context:Qt.WindowShortcut;enabled:control.scrubbing

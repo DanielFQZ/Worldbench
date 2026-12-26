@@ -122,6 +122,7 @@ struct MeshScene {
     std::vector<Object> objects;
     std::shared_ptr<const GeneratedCreation> generated;
     CreationState creation;
+    QHash<QString, QMatrix4x4> terrainPoses;
     VoxelPages<uint32_t> editedCells{128, 128}, instanceCells{128, 128};
     std::set<int> editedChunkIds, overlayChunkIds;
     std::shared_ptr<const SurfaceMaterials> surfaceMaterials;

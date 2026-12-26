@@ -474,6 +474,7 @@ void Viewport::setEditor(Editor *e) {
             }
         });
         connect(e, &Editor::shortcutsChanged, this, &Viewport::refreshNavigationBindings);
+        connect(e, &Editor::brushPreviewChanged, this, [this] { update(); });
         connect(e, &Editor::strokeFinishing, this, [this] {
             // Selection/tool changes finish the captured target before switching.
             // A stamp failure can arrive while draining: discard remaining input.
@@ -2295,15 +2296,8 @@ void Viewport::rebuildMarkerGroups() const {
     QSet<QString> selected(selection.cbegin(), selection.cend());
     const auto primary = m_editor->selectedNode();
     const bool water = m_editor->placementAsset() == "@water";
-    if (water && primary.startsWith("water-system:")) {
-        const auto members = wb::waterSystems(creation).value(primary.sliced(13));
-        for (const auto &id : members) selected.insert(id);
-    }
+    if (m_editor->canMoveInstanceGroup()) selected.unite(m_editor->instanceMoveIds());
     const bool road=m_editor->placementAsset()=="@road";
-    if (primary.startsWith("road-network:")) {
-        const QString network=primary.sliced(13);
-        for (const auto &n:creation.roadNodes) if (n.network==network) selected.insert(n.id);
-    }
     const int opts = m_instanceIconOptions;
     // 256-block cells let the camera reject whole groups in a single clip
     // test. Group zero is reserved for terrain and selected or sparse items.
@@ -2366,7 +2360,8 @@ void Viewport::rebuildMarkerGroups() const {
     }
     if (!water && (opts & RoadIcons)) for (const auto &n : creation.roadNodes)
         if (n.enabled) add(n.id,n.name,roadAnchor(n),"road",RoadIcons);
-    if (water) for (const auto &n : creation.waterNodes) {
+    if (water || m_editor->canMoveInstanceGroup()) for (const auto &n : creation.waterNodes) {
+        if (!water && !selected.contains(n.id)) continue;
         const int category = n.excludeSea ? SeaExclusionIcons : n.lava ? LavaIcons : WaterIcons;
         if (n.enabled && (opts & category))
             add(n.id, n.name, {n.position.x()+.5f, float(wb::waterLevel(world,n)+1), n.position.z()+.5f},
@@ -2566,12 +2561,14 @@ QVariantList Viewport::creationOverlay() const {
             const float scale=compact && networkNode && item.priority!=0
                 ? std::min(1.f,1.f-(distance-28.f)*(.69f/220.f)) : 1.f;
             if (scale<.01f) continue;
-            if (moving || item.testedRevision!=m_iconWorldRevision || item.testedFrom!=m_camera) {
+            // While translating the previous depth field can occlude a
+            // handle with its own source geometry. Re-test on release.
+            if (!moving && (item.testedRevision!=m_iconWorldRevision || item.testedFrom!=m_camera)) {
                 item.occluded=(item.priority!=0 || networkNode) && hidden(sight,item);
                 item.testedFrom=m_camera;
                 item.testedRevision=m_iconWorldRevision;
             }
-            if (item.occluded) continue;
+            if (!moving && item.occluded) continue;
             candidates.push_back({&item,c,distance,scale});
         }
     }

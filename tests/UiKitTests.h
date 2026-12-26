@@ -49,7 +49,11 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                         title: "Place"; hint: "Drag"; glyph: "marker_spawn"
                         dropTarget: parent
                     }
-                    WB.WorkbenchSpinBox { id: spin; value: WB.Arithmetic.calculate("3*8") }
+                    WB.WorkbenchSpinBox {
+                        id: spin; objectName: "spin"; value: WB.Arithmetic.calculate("3*8")
+                        property int lastEdit: 0
+                        onValueEdited: function(nextValue, preview) { lastEdit = preview ? -nextValue : nextValue }
+                    }
                     WB.OutlinerRow { id: row; text: "Terrain"; glyph: "terrain"; width: 240 }
                     WB.WorkbenchTextField {}
                     WB.WorkbenchTextArea { id: notes; text: "Line one\nLine two" }
@@ -84,6 +88,13 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
         check(standalone->property("labelsShown").toBool(), "group and node names remain at 20 percent");
         standalone->setProperty("graphZoom",.19);
         check(standalone->property("overview").toBool(), "overview hides both group and node labels");
+        auto *spin=standalone->findChild<QObject *>("spin");
+        check(spin && spin->property("lastEdit").toInt()==0, "binding a number does not emit an edit");
+        for (bool preview : {true,false}) {
+            spin->setProperty("scrubbing",preview);
+            check(QMetaObject::invokeMethod(spin,"valueModified") &&
+                  spin->property("lastEdit").toInt()==(preview?-24:24), "numeric previews and final input are distinct");
+        }
         standalone.reset();
         check(warnings.isEmpty(), "standalone UI module has no context or binding warnings");
     }

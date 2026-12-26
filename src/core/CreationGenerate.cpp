@@ -531,6 +531,14 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
     if (!reuseScatter && !validateCreation(w.creation, error))
         return {};
     auto out = std::make_shared<GeneratedCreation>(w.width, w.depth);
+    auto recordPoses = [&](GeneratedCreation &target) {
+        target.volumePoses.clear();
+        target.nodePositions.clear();
+        for (const auto &v : w.creation.volumes)
+            target.volumePoses.insert(v.id, GeneratedCreation::VolumePose::from(v));
+        for (const auto &n : w.creation.roadNodes) target.nodePositions.insert(n.id,n.position);
+        for (const auto &n : w.creation.waterNodes) target.nodePositions.insert(n.id,n.position);
+    };
     const bool repaintOnly = reuseScatter && !reuseMaterials;
     if (repaintOnly) reuseScatter = false;
     bool placingManual = false;
@@ -1804,6 +1812,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 };
                 if (!shifted) {
                     auto result = replacePaint(old);
+                    recordPoses(*result);
                     result->procedural = replacePaint(old->procedural);
                     checkpoint(100, "已复用结构与植被");
                     return result;
@@ -1834,6 +1843,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
     });
     for (const int id : out->placementPages)
         collectHoles(w, *out, id);
+    recordPoses(*out);
     if (progress)
         progress(100, "创作结果完成");
     return out;

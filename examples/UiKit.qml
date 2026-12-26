@@ -49,17 +49,24 @@ WB.WorkbenchWindow {
             placeholderText: qsTr("出生点")
         }
         RowLayout {
-            Label { text: qsTr("大小") }
+            Label { text: qsTr("大小") + "  " + size.committedSize }
             WB.WorkbenchSlider {
                 Layout.fillWidth: true
                 from: size.from
                 to: size.to
                 value: size.value
                 stepSize: 1
-                onMoved: size.value = Math.round(value)
+                onMoved: size.committedSize = size.value = Math.round(value)
             }
             WB.WorkbenchSpinBox {
                 id: size
+                property int committedSize: 28
+                onValueEdited: function(nextValue, preview) {
+                    if (!preview) committedSize = nextValue
+                }
+                onScrubFinished: function(cancelled) {
+                    if (!cancelled) committedSize = value
+                }
                 from: 16
                 to: 60
                 value: 28

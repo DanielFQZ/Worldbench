@@ -25,7 +25,10 @@ ColumnLayout {
      compact:true;Layout.fillWidth:true;Layout.minimumWidth:60
      axisColor:["#ba5050","#4b9c60","#4b78b5"][index]
      from:row.minimums.length?row.minimums[index]:row.minimum;to:row.maximums.length?row.maximums[index]:row.maximum;value:row.values[index]||0
-     onValueModified:editor.setTerrainOption(row.keys[index],value)
+     onValueEdited:function(nextValue,preview){
+      if(preview || editor.terrainDetails.libraryOnly)editor.setTerrainOption(row.keys[index],nextValue)
+      else editor.setTerrainAxis(row.keys[index],nextValue)
+     }
      onScrubStarted:editor.beginTerrainEdit()
      onScrubFinished:function(cancelled){editor.endTerrainEdit(cancelled)}
     }

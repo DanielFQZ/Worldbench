@@ -882,7 +882,7 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
         img.save(&buffer, "PNG");
         return {{"png", QString::fromLatin1(data.toBase64())}};
     }
-    if (commandBusy() || generatingTerrain())
+    if ((commandBusy() && !(name == "undo" && canUndoPendingTransform())) || generatingTerrain())
         throw std::runtime_error("用户正在编辑或加载资源，请稍后重试");
     if (!args["expected_revision"].isDouble() || args["expected_revision"].toDouble() != double(m_revision))
         throw std::runtime_error("revision 已过期；请先读取 world_info，不得盲目重试写入");

@@ -1,6 +1,220 @@
 #pragma once
 #include <QSignalSpy>
 
+// Verify pixels rendered by the viewport itself. Overlay icons and the handle
+// can follow the pointer even if the scene geometry is completely stationary.
+static void checkLargeInstancePreview(Editor &editor, Viewport *view, QQuickWindow *window, QQuickItem *list) {
+    QTemporaryDir files;
+    wb::WorldOptions options;
+    options.width = options.depth = 256;
+    options.flat = true;
+    options.baseHeight = 10;
+    options.seaLevel = -60;
+    auto world = wb::World::create(options);
+    world.environment.enabled = false;
+    wb::StructureAsset pillar;
+    pillar.id = pillar.name = "probe-pillar";
+    pillar.category = "open";
+    pillar.width = pillar.depth = 4;
+    pillar.height = 10;
+    for (int y = 0; y < pillar.height; ++y)
+        for (int z = 0; z < pillar.depth; ++z)
+            for (int x = 0; x < pillar.width; ++x)
+                pillar.blocks.push_back({x,y,z,"minecraft:stone"});
+    world.creation.assets.push_back(pillar);
+    wb::PcgGraph graph;
+    graph.id = graph.name = "probe-graph";
+    graph.nodes = {{"out","output_scatter",{{"assetId",pillar.id},{"spacing",8},{"density",1}}}};
+    world.creation.graphs.push_back(graph);
+    wb::PcgVolume volume;
+    volume.id = volume.name = "probe-volume";
+    volume.graphId = graph.id;
+    volume.min = {-20,0,-48};
+    volume.max = {20,44,-20};
+    world.creation.volumes.push_back(volume);
+    auto image = std::make_shared<wb::HeightmapData>();
+    image->width = image->depth = 16;
+    image->values.assign(256,65535);
+    image->buildBounds();
+    wb::TerrainInstance terrain;
+    terrain.id = terrain.name = "probe-hill";
+    terrain.image = image;
+    terrain.x = 23;
+    terrain.z = -24;
+    terrain.width = terrain.depth = 16;
+    terrain.low = 10;
+    terrain.high = 22;
+    terrain.feather = 0;
+    world.heights.instances.push_back(terrain);
+    QStringList ids{volume.id,terrain.id};
+    auto place = [&](int x, int z, bool selected = true) {
+        wb::AssetPreset p;
+        p.id = p.name = QString("probe-%1-%2").arg(x).arg(z);
+        p.position = QVector3D(x,11,z);
+        p.assetId = pillar.id;
+        world.creation.presets.push_back(p);
+        if (selected) ids << p.id;
+    };
+    place(-6,23,false);
+    for (int n = 0; n < 256; ++n) place(-100 + n%32*6,-114 + n/32*6);
+    place(-18,8);
+    place(3,8);
+    const auto path = files.filePath("mixed.wbench");
+    QString error;
+    check(files.isValid() && world.rebuildCreation(error) && wb::saveProject(path,world,error),
+          "write a project with a large mixed selection");
+    QSignalSpy failures(&editor,&Editor::failure);
+    const auto metrics = view->renderMetrics();
+    auto settle = [&] {
+        check(QTest::qWaitFor([&] {
+            return !editor.assetBusy() && !editor.meshBusy() && !metrics->uploadPending.load() &&
+                   metrics->renderedMeshRevision.load() == editor.scene()->revision;
+        },30000), "mixed preview mesh reaches the viewport");
+        check(failures.isEmpty() && !view->uploadFailed(), "mixed preview has no error banner or upload failure");
+    };
+    check(editor.open(QUrl::fromLocalFile(path)), "open mixed selection project");
+    settle();
+    check(!editor.world().generated->scatterPoints.empty(), "mixed preview fixture includes generated geometry");
+    editor.setTool(-1);
+    view->setGizmoMode(0);
+    view->setShowInstanceIcons(false);
+    view->setMotionBlur(false);
+    view->setScreenGI(false);
+    view->setBlockGrid(false);
+    view->setNavigationScale(false);
+    view->setSnapEnabled(false);
+    view->applyCamera({{"position",QJsonArray{0,45,62}},{"yaw",0},{"pitch",-27}});
+    auto capture = [&](const QString &name) {
+        auto grab = view->grabToImage();
+        check(grab && QTest::qWaitFor([&] { return !grab->image().isNull(); }), "capture mixed preview pixels");
+        auto frame = grab->image().convertToFormat(QImage::Format_RGB32);
+        if (qEnvironmentVariableIsSet("WB_CHROME_EVIDENCE"))
+            frame.save(qEnvironmentVariable("WB_CHROME_EVIDENCE") + "/mixed-" + name + ".png");
+        return frame;
+    };
+    auto sample = [&](const QImage &frame, QVector3D position) {
+        const auto clip = (view->viewProjection()*QVector4D(position,1)).toVector3DAffine();
+        const int px = qRound((1+clip.x())*frame.width()/2);
+        const int py = qRound((1-clip.y())*frame.height()/2);
+        check(frame.rect().contains(QRect(px-2,py-2,5,5)), "pillar probe lies inside viewport");
+        QVector3D rgb;
+        for (int y = py-2; y <= py+2; ++y)
+            for (int x = px-2; x <= px+2; ++x) {
+                const auto color = frame.pixel(x,y);
+                rgb += QVector3D(qRed(color),qGreen(color),qBlue(color));
+            }
+        return rgb/25;
+    };
+    const auto initial = editor.world().creation;
+    const auto hill = editor.world().heights.instances.front();
+    auto moved = [&](int dx) {
+        auto expected = initial;
+        const QVector3D offset(dx,0,0);
+        for (auto &p : expected.presets)
+            if (p.id != initial.presets.front().id) p.position += offset;
+        expected.volumes.front().min += offset;
+        expected.volumes.front().max += offset;
+        auto movedHill = hill;
+        movedHill.x += dx;
+        return editor.world().creation == expected && editor.world().heights.instances.front() == movedHill;
+    };
+    check(editor.selectSceneNodes(ids), "select ungrouped mixed instances");
+    QImage ungrouped;
+    for (bool grouped : {false,true}) {
+        if (grouped) {
+            const QString folder = "outline-group-mixed";
+            editor.setSelectedNode({});
+            check(editor.setOutlineGroups({QVariantMap{{"id",folder},{"name","Mixed"},{"members",ids}}}) &&
+                  QMetaObject::invokeMethod(list,"refreshNodes") &&
+                  QMetaObject::invokeMethod(list,"selectRow",Q_ARG(QVariant,folder),Q_ARG(QVariant,0)),
+                  "select the mixed group in the actual outliner");
+        }
+        settle();
+        check(editor.selectedNodes() == ids, "select every mixed instance in order");
+        view->forceActiveFocus();
+        const auto before = capture(grouped ? "group-before" : "selection-before");
+        const auto gizmo = view->gizmoOverlay();
+        check(gizmo["active"].toBool() && gizmo["length"].toDouble() > 0, "large selection has a gizmo");
+        const auto from = view->mapToScene({gizmo["cx"].toDouble(),gizmo["cy"].toDouble()}).toPoint();
+        const auto to = from + QPoint(qRound(900/gizmo["length"].toDouble()),0);
+        const auto revision = editor.revision();
+        const auto generated = editor.world().generated;
+        const QVector3D shift(10,0,0);
+        QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,from);
+        QTest::mouseMove(window,to,25);
+        check(QTest::qWaitFor([&] { return view->groupMoveOffset() == shift; },2000),
+              "move the whole mixed selection ten blocks");
+        const auto held = capture(grouped ? "group-held" : "selection-held");
+        check(view->gizmoDragging() && !editor.assetBusy() && editor.revision() == revision &&
+              editor.world().creation == initial && editor.world().generated == generated &&
+              editor.world().heights.instances.front() == hill && !view->uploadFailed(),
+              "dragging leaves authoritative geometry and history untouched");
+        if (!grouped) QTest::keyClick(window,Qt::Key_Escape);
+        QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,to);
+        if (grouped) {
+            // Press again before the first deferred rebuild starts. The second
+            // gesture must pick up the newly committed pose, never the old mesh.
+            check(editor.revision() == revision+1 && moved(10) && editor.canResumeNetworkDrag(),
+                  "first release moves every member and allows immediate continuation");
+            const auto next = view->gizmoOverlay();
+            check(next["active"].toBool() && next["length"].toDouble() > 0, "second handle available immediately");
+            const auto start = view->mapToScene({next["cx"].toDouble(),next["cy"].toDouble()}).toPoint();
+            const auto finish = start + QPoint(qRound(360/next["length"].toDouble()),0);
+            QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,start);
+            QTest::mouseMove(window,finish,15);
+            check(QTest::qWaitFor([&] { return view->groupMoveOffset() == QVector3D(4,0,0); },2000) &&
+                  moved(10) && editor.revision() == revision+1, "second drag previews relative to the first");
+            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,finish);
+            check(editor.revision() == revision+2 && moved(14) && editor.property("canUndoPendingTransform").toBool(),
+                  "second release accumulates exactly once before generation");
+            editor.undo();
+            check(editor.revision() == revision+3 && moved(10) && editor.world().generated == generated,
+                  "immediate undo removes only the second pending transform");
+        }
+        settle();
+        const auto result = capture(grouped ? "group-committed" : "selection-cancelled");
+        const QVector3D fixed(-4,16,27);
+        check((sample(before,fixed)-sample(held,fixed)).length() < 15 &&
+              (sample(before,fixed)-sample(result,fixed)).length() < 15, "unselected pillar stays in place");
+        for (const QVector3D face : {QVector3D(-16,16,12),QVector3D(5,16,12)}) {
+            for (const auto point : {face,face+shift}) {
+                const auto a = sample(before,point), b = sample(held,point), c = sample(result,point);
+                const float change = (a-b).length();
+                if (change < 15 || ((grouped ? b : a)-c).length() > change*.5f)
+                    qWarning() << "Pillar" << point << "grouped" << grouped << "before, held, result" << a << b << c;
+                check(change >= 15, "drag visibly vacates the source and fills the destination before release");
+                check(((grouped ? b : a)-c).length() <= change*.5f, "cancel restores or release preserves pillar pixels");
+                if (grouped)
+                    check((sample(ungrouped,point)-b).length() <= change*.5f, "multi-select and group render the same preview");
+            }
+        }
+        if (!grouped) {
+            ungrouped = held;
+            check(editor.revision() == revision && editor.world().creation == initial &&
+                  editor.world().heights.instances.front() == hill && !editor.commandBusy(),
+                  "escape rolls back the entire ungrouped drag");
+            continue;
+        }
+        check(moved(10) && editor.canRedo(), "publishing the first group move retains the second redo");
+        editor.undo();
+        settle();
+        check(editor.world().creation == initial && editor.world().heights.instances.front() == hill,
+              "one undo restores every mixed member");
+        editor.redo();
+        settle();
+        check(moved(10) && editor.canRedo(), "redo restores the first move and keeps the second");
+        editor.redo();
+        settle();
+        check(moved(14) && !editor.canRedo(), "redo restores the cancelled pending move exactly once");
+        const auto scatter = editor.world().generated->scatterPoints;
+        const auto saved = QUrl::fromLocalFile(files.filePath("moved.wbench"));
+        check(editor.save(saved) && editor.open(saved), "save and reopen the moved group");
+        settle();
+        check(moved(14) && editor.world().generated->scatterPoints == scatter,
+              "reopened scene retains both moves and regenerated scatter");
+    }
+}
+
 static void runInstanceGestureChecks(Editor &editor, QQmlApplicationEngine &engine, QQuickWindow *window) {
     auto settle = [&] {
         check(QTest::qWaitFor([&] { return !editor.assetBusy() && !editor.meshBusy(); }, 30000), "instance scene settles");
@@ -322,4 +536,5 @@ static void runInstanceGestureChecks(Editor &editor, QQmlApplicationEngine &engi
     check(editor.world().heights.instances.front()==hillAfter && editor.world().creation==groupAfter,
           "terrain group redo is atomic");
     editor.setMcpEnabled(false);
+    checkLargeInstancePreview(editor,viewport,window,list);
 }

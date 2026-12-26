@@ -36,6 +36,8 @@ class Editor : public QObject {
     Q_PROPERTY(int material READ material WRITE setMaterial NOTIFY changed)
     Q_PROPERTY(bool modified READ modified NOTIFY placementChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY placementChanged)
+    Q_PROPERTY(bool canUndoPendingTransform READ canUndoPendingTransform NOTIFY placementChanged)
+    Q_PROPERTY(bool canResumeTerrainTransform READ canResumeTerrainTransform NOTIFY placementChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY placementChanged)
     Q_PROPERTY(bool meshBusy READ meshBusy NOTIFY meshStatusChanged)
     Q_PROPERTY(QString terrainUpdateStatus READ terrainUpdateStatus NOTIFY meshStatusChanged)
@@ -257,11 +259,15 @@ class Editor : public QObject {
     Q_INVOKABLE void renameSculptLayer(const QString &name);
     Q_INVOKABLE void setActiveSculptLayer(const QString &id);
     bool canDragTerrain() const {
-        if (paintBlocked() || m_stroke || m_terrainStart) return false;
+        if (paintBlocked() || m_stroke || m_terrainStart || m_creationStart || m_instanceGroupMove) return false;
         const int i=selectedTerrainIndex();
         return i>=0 && (!assetBusy() || !m_world.heights.instances[i].libraryOnly);
     }
     bool terrainEditing() const { return bool(m_terrainStart); }
+    bool canResumeTerrainTransform() const {
+        return !paintBlocked() && (terrainEditing() || canResumeNetworkDrag());
+    }
+    Q_INVOKABLE void setTerrainAxis(const QString &key, int value);
     QString structureMaterial() const { return m_world.palette[m_material].label(); }
     QString materialLabel() const;
     QVariantList materialProperties() const;
@@ -282,6 +288,9 @@ class Editor : public QObject {
     void finishInstanceDuplicate(QVector3D delta);
     bool hasMultipleSelection() const { return !m_secondaryNodes.isEmpty() && !m_selectedNode.isEmpty(); }
     bool canMoveInstanceGroup() const;
+    QSet<QString> instanceMoveIds() const;
+    static bool translateInstancePreview(wb::World &snapshot, const QSet<QString> &ids,
+                                         QVector3D delta, QString &error);
     bool beginInstanceGroupMove();
     void previewInstanceGroupMove(QVector3D delta);
     void endInstanceGroupMove(bool cancel);
@@ -338,7 +347,7 @@ class Editor : public QObject {
     QVariantMap creationDetails() const;
     QVariantList pcgNodeTypes() const { return wb::pcgNodeCatalog().toVariantList(); }
     Q_INVOKABLE bool creationEdit(const QString &action, const QVariantMap &data);
-    Q_INVOKABLE bool beginCreationParameterEdit();
+    Q_INVOKABLE bool beginCreationParameterEdit(bool instancePose = false);
     Q_INVOKABLE bool previewCreationParameter(const QString &action, const QVariantMap &data);
     Q_INVOKABLE void endCreationParameterEdit(bool cancel = false);
     Q_INVOKABLE QVariantMap graphData(const QString &id) const;
@@ -429,8 +438,8 @@ class Editor : public QObject {
         return !m_pendingStrokes.empty() || m_strokeChanged || bool(m_terrainStart) || bool(m_creationStart) || bool(m_environmentStart) || bool(m_seaStart) ||
                !m_savedTerrainDrafts.isEmpty() || m_state != m_savedState || m_resourceRevision != m_savedResourceRevision;
     }
-    bool canUndo() const { return m_cursor > 0; }
-    bool canRedo() const { return m_cursor < int(m_history.size()); }
+    bool canUndo() const { return m_cursor > 0 || canUndoPendingTransform(); }
+    bool canRedo() const { return m_pendingStrokes.empty() && m_cursor < int(m_history.size()); }
     bool meshBusy() const {
         return !m_pendingStrokes.empty() || m_meshActive || !m_dirty.empty() || m_farDirty || m_interactiveMesh ||
                (m_scene && m_scene->provisional);
@@ -449,6 +458,14 @@ class Editor : public QObject {
     void setTerrainSolo(bool enabled);
     void refreshTerrainSolo();
     std::shared_ptr<const wb::MeshScene> scene() const { return m_scene; }
+    struct RecentStamp {
+        uint64_t revision = 0;
+        int x = 0, z = 0, radius = 0;
+    };
+    const auto &recentStamps() const { return m_recentStamps; }
+    bool interactiveSurface() const {
+        return m_strokeChanged || m_interactiveMesh || m_creationStart || m_instanceGroupMove || m_parameterStart;
+    }
     void beginStroke();
     void stamp(const wb::Hit &hit, bool reverse);
     void endStroke(bool interactive = false);
@@ -509,6 +526,7 @@ class Editor : public QObject {
     void regionProgressChanged();
     void fullRenderChanged();
     void strokeFinishing();
+    void brushPreviewChanged();
     void seaLevelEditCancelled();
 
   private:
@@ -550,6 +568,7 @@ class Editor : public QObject {
     void startMesh();
     void resetHistory();
     void pushCommand(wb::Command command, bool notify = true);
+    void appendCommand(wb::Command command);
     void loadResources(const QStringList &paths, bool restoring = false, bool rememberDefault = false);
     void reportAssetProgress(int progress, const QString &message);
     static QString resourceFingerprint(const QStringList &paths);
@@ -623,6 +642,7 @@ class Editor : public QObject {
                         const std::vector<wb::TerrainInstance> *terrains = nullptr);
     std::shared_ptr<const wb::CreationState> m_creationStart;
     std::shared_ptr<const wb::CreationState> m_parameterStart, m_parameterPending;
+    bool m_instanceParameterEdit = false;
     bool m_previewingParameter = false;
     std::shared_ptr<const wb::CreationState> m_creationPending;
     QString m_placementAsset;
@@ -647,6 +667,14 @@ class Editor : public QObject {
         CreationDelta delta;
     };
     std::vector<wb::Command> m_pendingStrokes;
+    std::shared_ptr<const wb::CreationState> instanceCreationStart() const;
+    std::shared_ptr<const std::vector<wb::TerrainInstance>> instanceTerrainStart() const;
+    void queueInstanceTransform(wb::Command move);
+    static bool hasProjectedVoxels(const wb::World &world);
+    size_t m_pendingTransforms = 0;
+    bool canUndoPendingTransform() const;
+    void publishTransformRedo();
+    std::vector<wb::Command> m_pendingTransformRedo;
     QTimer m_strokeTimer;
     QFutureWatcher<StrokeResult> m_strokeWatcher;
     std::shared_ptr<std::atomic_bool> m_strokeCancel;
@@ -700,6 +728,8 @@ class Editor : public QObject {
     uint64_t m_state = 0, m_savedState = 0, m_nextState = 1, m_meshSerial = 0, m_epoch = 0, m_jobEpoch = 0;
     bool m_strokeChanged = false;
     unsigned m_strokeSamples = 0;
+    std::array<RecentStamp,16> m_recentStamps{};
+    unsigned m_stampCursor = 0;
     bool m_jobBrushPreview = false;
     QString m_path, m_status = "正在准备地形…";
     std::unique_ptr<wb::ProjectSession> m_projectSession;
@@ -767,12 +797,14 @@ class Editor : public QObject {
         QSet<QString> ids;
         uint64_t revision;
         QVector3D delta;
+        QSet<QString> terrainIds;
+        QRectF terrainBounds;
     };
     std::optional<InstanceGroupMove> m_instanceGroupMove;
     mutable QStringList m_groupMoveSecondary;
     mutable QString m_groupMovePrimary;
     mutable uint64_t m_groupMoveRevision = 0;
-    mutable bool m_groupMovable = false;
+    mutable QSet<QString> m_groupMoveIds;
     InstanceClipboard selectedInstances() const;
     bool insertInstances(const InstanceClipboard &clip, QVector3D delta, const QString &label);
     QStringList m_secondaryNodes;

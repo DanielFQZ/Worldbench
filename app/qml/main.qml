@@ -336,7 +336,7 @@ WorkbenchWindow {
         }
         WorkbenchMenu {
             title: qsTr("编辑")
-            Action {icon.name:"undo"; text: qsTr("撤销    Ctrl+Z"); enabled: (win.inBuilder?editor.structureEditor.state.canUndo:editor.canUndo) && !editor.assetBusy; onTriggered: win.inBuilder?editor.structureEditor.undo():editor.undo() }
+            Action {icon.name:"undo"; text: qsTr("撤销    Ctrl+Z"); enabled: win.inBuilder ? editor.structureEditor.state.canUndo && !editor.assetBusy : editor.canUndo && (!editor.assetBusy || editor.canUndoPendingTransform); onTriggered: win.inBuilder?editor.structureEditor.undo():editor.undo() }
             Action {icon.name:"redo"; text: qsTr("重做    Ctrl+Y"); enabled: (win.inBuilder?editor.structureEditor.state.canRedo:editor.canRedo) && !editor.assetBusy; onTriggered: win.inBuilder?editor.structureEditor.redo():editor.redo() }
             MenuSeparator {}
             Action {icon.name:"copy"; text: qsTr("复制    ") + win.shortcut("copyObjects"); enabled: win.canEditObjects; onTriggered: win.objectClipboard("copyObjects") }
@@ -1004,7 +1004,7 @@ WorkbenchWindow {
     Shortcut { sequence: win.shortcut("save"); enabled: !win.projectHubOpen && !win.pendingAction && !saveSelection.visible; onActivated: saveSelection.showChanges() }
     Shortcut { sequence: win.shortcut("open"); onActivated: win.requestAction("open") }
     Shortcut { sequence: win.shortcut("new"); onActivated: win.requestAction("new") }
-    Shortcut { sequence: win.shortcut("undo"); enabled: !win.projectHubOpen && !win.editingText() && !editor.commandBusy; onActivated: win.inBuilder?editor.structureEditor.undo():editor.undo() }
+    Shortcut { sequence: win.shortcut("undo"); enabled: !win.projectHubOpen && !win.editingText() && (!editor.commandBusy || (!win.inBuilder && editor.canUndoPendingTransform)); onActivated: win.inBuilder?editor.structureEditor.undo():editor.undo() }
     Shortcut { sequences: [win.shortcut("redo"), win.shortcut("redoAlternate")]; enabled: !win.projectHubOpen && !win.editingText() && !editor.commandBusy; onActivated: win.inBuilder?editor.structureEditor.redo():editor.redo() }
     FileDialog {
         id: saveDialog; title: qsTr("保存 Worldbench 工程"); fileMode: FileDialog.SaveFile

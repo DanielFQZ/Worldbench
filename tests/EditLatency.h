@@ -47,7 +47,9 @@ static void editLatency(Editor &e,QQuickWindow *win,const QString &path,const QS
         return QJsonObject{{"n",int(v.size())},{"p95",v[size_t(.95*(v.size()-1))]},{"p99",v[size_t(.99*(v.size()-1))]},{"max",v.back()}};
     };
     for(int pass:{0,1}){
-        std::vector<double> gaps,inputs,latency;
+        std::vector<double> gaps,inputs,latency,feedback,activeGaps;
+        size_t pendingPreview=0;
+        bool interacting=true;
         std::vector<std::pair<uint64_t,double>> waiting;
         double last=now(),release=0,peak=0;
         int frames=view->frameCounter()->load(),queued=0,upload=0;
@@ -57,10 +59,14 @@ static void editLatency(Editor &e,QQuickWindow *win,const QString &path,const QS
             const int next=view->frameCounter()->load();
             if(next!=frames){
                 const auto t=now();
+                if (interacting) activeGaps.push_back(t-last);
                 gaps.push_back(t-last);last=t;frames=next;
                 peak=std::max(peak,(metrics->residentKiB.load()+metrics->effectKiB.load())/1024.);
                 upload=std::max(upload,metrics->uploadKiB.load());
+                while (pendingPreview<waiting.size() && metrics->previewSourceRevision.load()>=waiting[pendingPreview].first)
+                    feedback.push_back(t-waiting[pendingPreview++].second);
                 while(!waiting.empty() && metrics->renderedSourceRevision.load()>=waiting.front().first){
+                    if (pendingPreview) --pendingPreview;
                     latency.push_back(t-waiting.front().second);
                     waiting.erase(waiting.begin());
                 }
@@ -97,9 +103,11 @@ static void editLatency(Editor &e,QQuickWindow *win,const QString &path,const QS
             }
         }
         const double end=now();
+        interacting=false;
         settle();
         sample();timer.stop();
         QJsonObject row{{"input",stats(inputs)},{"frame",stats(gaps)},{"revision_latency",stats(latency)},
+            {"active_frame",stats(activeGaps)},{"feedback_latency",stats(feedback)},
             {"release_ms",release},{"settle_ms",now()-end},{"pending_revisions",queued},{"geometry_effects_mib",peak},{"max_frame_upload_kib",upload}};
         report[pass?"brush":"drag"]=row;
         std::cout<<QJsonDocument(row).toJson(QJsonDocument::Compact).constData()<<std::endl;

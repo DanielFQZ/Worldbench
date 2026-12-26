@@ -75,6 +75,8 @@ bool Editor::selectSceneNodes(const QStringList &selection) {
 }
 bool Editor::applySceneSelection(QStringList ids) {
     const QString id = ids.isEmpty() ? QString{} : ids.takeLast();
+    if (m_instanceGroupMove && (id != m_selectedNode || ids != m_secondaryNodes))
+        endInstanceGroupMove(true);
     if (id == m_selectedNode) {
         if (ids != m_secondaryNodes) {
             m_secondaryNodes = ids;
@@ -309,6 +311,16 @@ void Editor::importHeightmap(const QUrl &url, bool mask) {
 void Editor::setTerrainOption(const QString &key, const QVariant &value) {
     setTerrainOptions({{key, value}});
 }
+void Editor::setTerrainAxis(const QString &key, int value) {
+    static const QSet<QString> axes{"centerX", "y", "centerZ", "rotationX", "rotationY",
+                                    "rotationZ", "scaleX", "scaleY", "scaleZ"};
+    if (!axes.contains(key) || !canDragTerrain() || exportBusy() || generatingTerrain() ||
+        (commandBusy() && !canResumeNetworkDrag())) return;
+    beginTerrainEdit();
+    if (!m_terrainStart) return;
+    setTerrainOption(key, value);
+    endTerrainEdit();
+}
 void Editor::setTerrainOptions(const QVariantMap &values) {
     const int index = selectedTerrainIndex();
     if (index < 0 || (m_terrainStart ? paintBlocked() : assetBusy()))
@@ -387,8 +399,10 @@ void Editor::setTerrainOptions(const QVariantMap &values) {
     }
     const auto bounds = m_world.heights.instances[index].bounds();
     m_world.heights.instances.swap(next);
-    try { m_world.refreshTerrainCells(); }
-    catch (const std::exception &e) { m_world.heights.instances.swap(next); emit failure(QString::fromUtf8(e.what())); return; }
+    if (hasProjectedVoxels(m_world)) {
+        try { m_world.refreshTerrainCells(); }
+        catch (const std::exception &e) { m_world.heights.instances.swap(next); emit failure(QString::fromUtf8(e.what())); return; }
+    }
     refreshTerrainSolo();
     ++m_revision;
     if (m_world.heights.instances[index].libraryOnly) {
@@ -405,7 +419,7 @@ void Editor::beginTerrainEdit() {
     if (!canDragTerrain())
         return;
     endStroke();
-    m_terrainStart = std::make_shared<const std::vector<wb::TerrainInstance>>(m_world.heights.instances);
+    m_terrainStart = instanceTerrainStart();
     if (m_world.heights.instances[selectedTerrainIndex()].libraryOnly) {
         m_status = "编辑地貌库资产 · 不改变场景";
         emit changed();
@@ -459,7 +473,12 @@ void Editor::endTerrainEdit(bool cancel) {
                 invalidateTerrainBounds((*c.terrainAfter)[n].bounds());
             }
     } else if (moved) {
-        if (defer) m_pendingStrokes.push_back(std::move(c));
+        if (defer) {
+            // The drag already advanced the revision for every live sample.
+            m_pendingTransformRedo.clear();
+            m_pendingStrokes.push_back(std::move(c));
+            ++m_pendingTransforms;
+        }
         else pushCommand(std::move(c), false);
     }
     if (!m_pendingStrokes.empty()) m_strokeTimer.start();

@@ -107,6 +107,36 @@ check(!state.roadNodes[0].followTerrain && wb::roadLevel(editor.world(),state.ro
 editor.undo();
 waitRoad();
 check(state.roadNodes[0].followTerrain,"undo road elevation");
+{
+    const auto original=state;
+    const auto generated=editor.world().generated;
+    const QVector3D delta(3,0,-2);
+    check(editor.selectSceneNodes({first,parent}) && editor.canMoveInstanceGroup() &&
+          editor.instanceMoveIds()==QSet<QString>{first,second},"network and child resolve to two unique road nodes");
+    const auto revision=editor.revision();
+    for(bool cancel : {true,false}) {
+        check(editor.beginInstanceGroupMove(),"begin road parent and child drag");
+        editor.previewInstanceGroupMove(delta);
+        check(state==original && editor.world().generated==generated && editor.revision()==revision,
+              "road group preview leaves the live network unchanged");
+        editor.endInstanceGroupMove(cancel);
+        waitRoad();
+        if(cancel) {
+            check(state==original && editor.world().generated==generated && editor.revision()==revision &&
+                  !editor.commandBusy(),"cancel leaves no pending network edit");
+            continue;
+        }
+        auto expected=original;
+        for(auto &node : expected.roadNodes) node.position+=delta;
+        check(state==expected && editor.revision()==revision+1 &&
+              editor.world().generated->roadLines.value(edge).size()>2,
+              "parent and child translate each endpoint once and preserve the road");
+        editor.undo();
+        waitRoad();
+        check(state==original,"one undo restores parent and individually selected endpoint");
+    }
+    editor.setSelectedNode(first);
+}
 check(editor.creationEdit("splitRoad",{{"id",edge},{"ratio",.5}}),"insert bend");
 waitRoad();
 check(state.roadNodes.size()==3 && state.roadEdges.size()==2,"split preserves connectivity");

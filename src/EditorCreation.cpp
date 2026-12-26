@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cmath>
 #include <type_traits>
+#include <utility>
 namespace {
 QString fresh(const char *prefix) {
     return QString(prefix) + "-" + QUuid::createUuid().toString(QUuid::Id128);
@@ -669,21 +670,58 @@ QVariantMap Editor::caveAnalysis(const QString &id) {
             {"diagnostics", r->diagnostics}};
 }
 
-bool Editor::beginCreationParameterEdit() {
-    if (commandBusy() || exportBusy()) return false;
-    m_parameterStart = m_parameterPending = std::make_shared<const wb::CreationState>(m_world.creation);
+bool Editor::beginCreationParameterEdit(bool instancePose) {
+    if ((commandBusy() && !(instancePose && canResumeNetworkDrag())) || exportBusy()) return false;
+    if (instancePose) {
+        const auto selected = [this](const auto &item) { return item.id == m_selectedNode; };
+        const auto &state = m_world.creation;
+        if (generatingTerrain() || (!std::any_of(state.presets.begin(), state.presets.end(), selected) &&
+            !std::any_of(state.volumes.begin(), state.volumes.end(), selected))) return false;
+        m_strokeTimer.stop();
+        if (m_strokeCancel) m_strokeCancel->store(true);
+    }
+    m_instanceParameterEdit = instancePose;
+    m_parameterStart = m_parameterPending = instanceCreationStart();
     return true;
 }
 bool Editor::previewCreationParameter(const QString &action, const QVariantMap &data) {
     if (!m_parameterStart || (action != "patch" && action != "graph")) return false;
+    if (m_instanceParameterEdit) {
+        // Only the selected instance's numeric pose may supersede a pending
+        // generation. Keep all asset, graph and reference edits isolated.
+        if (action != "patch" || data.value("id").toString() != m_selectedNode) return false;
+        const auto kind = data.value("kind").toString();
+        const auto changes = data.value("changes").toMap();
+        if (changes.size() != 1) return false;
+        const auto key = changes.firstKey();
+        if (kind == "presets") {
+            if (key != "position" && key != "scale" && key != "rotation") return false;
+        } else if (kind == "volumes") {
+            if (key != "min" && key != "max" && key != "rotation") return false;
+        } else return false;
+    }
     QScopedValueRollback<bool> preview(m_previewingParameter, true);
     return creationEdit(action, data);
 }
 void Editor::endCreationParameterEdit(bool cancel) {
     if (!m_parameterStart) return;
     auto next = m_parameterPending;
-    m_parameterStart.reset();
+    auto before = std::move(m_parameterStart);
     m_parameterPending.reset();
+    if (std::exchange(m_instanceParameterEdit, false)) {
+        if (!cancel && next && *next != *before && *before == m_world.creation) {
+            wb::Command command;
+            command.label = "变换创作实例";
+            command.creationBefore = std::move(before);
+            command.creationAfter = std::move(next);
+            m_world.creation = *command.creationAfter;
+            queueInstanceTransform(std::move(command));
+            return;
+        }
+        if (!m_pendingStrokes.empty()) m_strokeTimer.start();
+        emit changed();
+        return;
+    }
     if (!cancel && next && *next != m_world.creation)
         commitCreation(*next, "调整创作参数");
     // Also restore value bindings after cancellation/no-op/failed validation.
@@ -787,7 +825,8 @@ bool Editor::connectRoadNodes(const QString &from, const QString &to) {
 }
 
 bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
-    if (assetBusy() || m_creationStart || (m_parameterStart && !m_previewingParameter)) {
+    if ((assetBusy() && !(m_instanceParameterEdit && m_previewingParameter && !paintBlocked())) ||
+        m_creationStart || (m_parameterStart && !m_previewingParameter)) {
         emit failure("请等待当前创作操作完成");
         return false;
     }
@@ -1492,7 +1531,8 @@ bool Editor::saveAssetPreset(const QString &id, const QUrl &url) {
     return creationFile("save_asset", id, url);
 }
 Editor::InstanceClipboard Editor::selectedInstances() const {
-    const auto ids = selectedNodes();
+    const auto selected = selectedNodes();
+    const QSet<QString> ids(selected.cbegin(), selected.cend());
     InstanceClipboard clip;
     for (const auto &p : m_world.creation.presets)
         if (ids.contains(p.id)) clip.presets.push_back(p);
@@ -1505,77 +1545,241 @@ Editor::InstanceClipboard Editor::selectedInstances() const {
     return clip;
 }
 
-bool Editor::canMoveInstanceGroup() const {
-    if (m_selectedNode.isEmpty() || m_secondaryNodes.isEmpty()) return false;
-    // Queried during gizmo drawing. QList shares the secondary selection
-    // until the next change, so a stable frame needs no allocations.
+QSet<QString> Editor::instanceMoveIds() const {
+    if (m_instanceGroupMove) return m_instanceGroupMove->ids;
+    if (m_selectedNode.isEmpty()) return {};
     if (m_groupMoveRevision == m_revision && m_groupMovePrimary == m_selectedNode &&
-        m_groupMoveSecondary == m_secondaryNodes) return m_groupMovable;
+        m_groupMoveSecondary == m_secondaryNodes) return m_groupMoveIds;
     m_groupMoveRevision = m_revision;
     m_groupMovePrimary = m_selectedNode;
     m_groupMoveSecondary = m_secondaryNodes;
-    QSet<QString> pending(m_secondaryNodes.cbegin(), m_secondaryNodes.cend());
-    pending.insert(m_selectedNode);
-    if (pending.size() != m_secondaryNodes.size() + 1) return m_groupMovable = false;
-    for (const auto &p : m_world.creation.presets) pending.remove(p.id);
-    for (const auto &v : m_world.creation.volumes) pending.remove(v.id);
+    m_groupMoveIds.clear();
+
+    // Expand logical parents once per selection. A parent and a selected
+    // child refer to the same leaf and must never cause a double transform.
+    QSet<QString> ids(m_secondaryNodes.cbegin(), m_secondaryNodes.cend());
+    ids.insert(m_selectedNode);
+    QSet<QString> networks;
+    const auto &state = m_world.creation;
+    bool water = false;
+    for (const auto &id : std::as_const(ids)) {
+        if (id.startsWith("road-network:")) networks.insert(id.sliced(13));
+        if (id.startsWith("water-system:")) water = true;
+    }
+    if (water) {
+        const auto systems = wb::waterSystems(state);
+        for (auto i = systems.cbegin(); i != systems.cend(); ++i)
+            if (ids.remove("water-system:" + i.key()))
+                for (const auto &id : i.value()) ids.insert(id);
+    }
+    if (!networks.isEmpty())
+        for (const auto &node : state.roadNodes)
+            if (!node.network.isEmpty() && networks.contains(node.network)) {
+                ids.remove("road-network:" + node.network);
+                ids.insert(node.id);
+            }
+    auto pending = ids;
+    for (const auto &p : state.presets) pending.remove(p.id);
+    for (const auto &v : state.volumes) pending.remove(v.id);
+    for (const auto &n : state.waterNodes) pending.remove(n.id);
+    for (const auto &n : state.roadNodes) pending.remove(n.id);
     for (const auto &t : m_world.heights.instances)
         if (!t.libraryOnly) pending.remove(t.id);
-    m_groupMovable = pending.isEmpty();
-    return m_groupMovable;
+    if (pending.isEmpty()) m_groupMoveIds = std::move(ids);
+    return m_groupMoveIds;
+}
+bool Editor::canMoveInstanceGroup() const {
+    return (hasMultipleSelection() || m_selectedNode.startsWith("water-system:") ||
+            m_selectedNode.startsWith("road-network:")) && !instanceMoveIds().isEmpty();
+}
+namespace {
+bool roundMove(QVector3D &delta) {
+    for (int axis = 0; axis < 3; ++axis) {
+        if (!std::isfinite(delta[axis]) || std::abs(delta[axis]) > 2e7f) return false;
+        delta[axis] = std::round(delta[axis]);
+    }
+    return true;
+}
+}
+bool Editor::hasProjectedVoxels(const wb::World &world) {
+    // Even an unpainted heightfield can cover an edited layer underneath.
+    // Check all sources, including hidden voxels absent from the projection.
+    if (world.heights.foundation && !world.heights.foundation->cells.empty()) return true;
+    return std::any_of(world.heights.instances.begin(), world.heights.instances.end(), [](const auto &t) {
+        return !t.libraryOnly && t.enabled && t.edits && !t.edits->cells.empty();
+    });
+}
+bool Editor::translateInstancePreview(wb::World &snapshot, const QSet<QString> &ids,
+                                      QVector3D delta, QString &error) {
+    // Operate only on a private snapshot. The renderer keeps the original
+    // generated layer until a complete derived generation can replace it.
+    error.clear();
+    const auto invalid = [&] { error = "移动超出实例允许的坐标范围"; return false; };
+    if (!roundMove(delta)) return invalid();
+    qsizetype moved = 0;
+    auto &state = snapshot.creation;
+    for (auto &p : state.presets) if (ids.contains(p.id)) {
+        p.position += delta;
+        if (p.position.length() >= 1e7f) return invalid();
+        ++moved;
+    }
+    for (auto &v : state.volumes) if (ids.contains(v.id)) {
+        v.min += delta;
+        v.max += delta;
+        if (v.min.length() >= 1e7f || v.max.length() >= 1e7f) return invalid();
+        ++moved;
+    }
+    // Pin raised road nodes relative to the *original* terrain. Sampling the
+    // translated terrain here would add the same vertical displacement twice.
+    if (delta.y() != 0)
+        for (auto &n : state.roadNodes) if (ids.contains(n.id)) {
+            const float y = float(wb::roadLevel(snapshot, n)) + delta.y();
+            if (y < wb::World::MinY + 1 || y > wb::World::MaxY - 2) return invalid();
+            n.position.setY(y);
+            n.followTerrain = false;
+        }
+    bool projectCells = false;
+    for (auto &t : snapshot.heights.instances) if (!t.libraryOnly && ids.contains(t.id)) {
+        t.x += int(delta.x());
+        t.y += int(delta.y());
+        t.z += int(delta.z());
+        if (std::abs(t.x) > 2000000 || std::abs(t.z) > 2000000 || std::abs(t.y) > 10000)
+            return invalid();
+        projectCells |= t.enabled;
+        ++moved;
+    }
+    if (projectCells && hasProjectedVoxels(snapshot)) {
+        try { snapshot.refreshTerrainCells(); }
+        catch (const std::exception &e) { error = QString::fromUtf8(e.what()); return false; }
+    }
+    for (auto &n : state.roadNodes) if (ids.contains(n.id)) {
+        n.position.setX(n.position.x() + delta.x());
+        n.position.setZ(n.position.z() + delta.z());
+        if (std::abs(n.position.x()) > 1e7f || std::abs(n.position.z()) > 1e7f) return invalid();
+        if (n.followTerrain) n.position.setY(wb::roadLevel(snapshot, n));
+        ++moved;
+    }
+    for (auto &n : state.waterNodes) if (ids.contains(n.id)) {
+        n.position.setX(n.position.x() + delta.x());
+        n.position.setZ(n.position.z() + delta.z());
+        if (std::abs(n.position.x()) > 1e7f || std::abs(n.position.z()) > 1e7f) return invalid();
+        if (n.basin) n.position.setY(n.position.y() + delta.y());
+        else if (!n.excludeSea) n.position.setY(wb::waterLevel(snapshot, n));
+        if (n.position.y() < wb::World::MinY + 2 || n.position.y() > wb::World::MaxY - 2) return invalid();
+        ++moved;
+    }
+    if (moved == ids.size()) return true;
+    error = "选中的实例已发生变化，请重新选择";
+    return false;
 }
 bool Editor::beginInstanceGroupMove() {
-    if (commandBusy() || exportBusy() || generatingTerrain() || !canMoveInstanceGroup()) return false;
-    const auto ids = selectedNodes();
-    m_instanceGroupMove = InstanceGroupMove{QSet<QString>(ids.cbegin(), ids.cend()), m_revision, {}};
+    if ((commandBusy() && !canResumeNetworkDrag()) || exportBusy() || generatingTerrain()) return false;
+    const auto ids = instanceMoveIds();
+    if (ids.isEmpty()) return false;
+    m_strokeTimer.stop();
+    if (m_strokeCancel) m_strokeCancel->store(true);
+    InstanceGroupMove move{ids, m_revision, {}, {}, {}};
+    for (const auto &t : m_world.heights.instances) if (ids.contains(t.id) && !t.libraryOnly) {
+        move.terrainIds.insert(t.id);
+        move.terrainBounds |= t.bounds();
+    }
+    m_instanceGroupMove = std::move(move);
     emit placementChanged();
     return true;
 }
 void Editor::previewInstanceGroupMove(QVector3D delta) {
     if (!m_instanceGroupMove) return;
-    // All creation coordinates are bounded by 10^7 and terrain origins
-    // by 2*10^6. Reject unsafe floats before any integer conversion.
-    for (int axis = 0; axis < 3; ++axis) {
-        if (!std::isfinite(delta[axis]) || std::abs(delta[axis]) > 2e7f) {
-            m_instanceGroupMove->delta = {};
-            return;
+    auto &move = *m_instanceGroupMove;
+    if (!roundMove(delta)) delta = {};
+    if (move.delta == delta) return;
+    if (!move.terrainIds.isEmpty()) {
+        if (!m_interactiveMesh) {
+            ++m_gesture;
+            if (m_meshCancel) m_meshCancel->store(true);
+            m_interactiveMesh = m_rejectStaleMeshes = true;
         }
-        delta[axis] = std::round(delta[axis]);
+        // A provisional frame has no exact chunks. Track dirty far regions
+        // only, including the last preview so its previous location is erased.
+        auto region = move.terrainBounds.translated(move.delta.x(), move.delta.z())
+                        .united(move.terrainBounds.translated(delta.x(), delta.z()))
+                        .adjusted(-1, -1, 1, 1).toAlignedRect();
+        if (!m_farRegions.empty() && m_farRegions.back().intersects(region)) m_farRegions.back() |= region;
+        else m_farRegions.push_back(region);
+        m_farDirty = true;
+        queueEditMesh();
     }
-    m_instanceGroupMove->delta = delta;
+    move.delta = delta;
+}
+std::shared_ptr<const wb::CreationState> Editor::instanceCreationStart() const {
+    if (!m_pendingStrokes.empty()) {
+        const auto &last = m_pendingStrokes.back().creationAfter;
+        if (last && *last == m_world.creation) return last;
+    }
+    return std::make_shared<const wb::CreationState>(m_world.creation);
+}
+std::shared_ptr<const std::vector<wb::TerrainInstance>> Editor::instanceTerrainStart() const {
+    if (!m_pendingStrokes.empty()) {
+        const auto &last = m_pendingStrokes.back().terrainAfter;
+        if (last && *last == m_world.heights.instances) return last;
+    }
+    return std::make_shared<const std::vector<wb::TerrainInstance>>(m_world.heights.instances);
+}
+void Editor::queueInstanceTransform(wb::Command move) {
+    m_pendingTransformRedo.clear();
+    m_pendingStrokes.push_back(std::move(move));
+    ++m_pendingTransforms;
+    ++m_revision;
+    m_rejectStaleMeshes = true;
+    if (m_meshActive && m_meshCancel) m_meshCancel->store(true);
+    m_strokeTimer.start();
+    emit changed();
 }
 void Editor::endInstanceGroupMove(bool cancel) {
     if (!m_instanceGroupMove) return;
     const auto move = std::move(*m_instanceGroupMove);
     m_instanceGroupMove.reset();
-    if (!cancel && !move.delta.isNull() && move.revision == m_revision &&
-        !commandBusy() && !exportBusy() && !generatingTerrain()) {
-        // Apply only at release. A rejected transform, including one invalid
-        // member, must leave both the selection and the undo stack untouched.
-        auto next = m_world.creation;
-        auto terrains = m_world.heights.instances;
-        qsizetype moved = 0;
-        bool movedTerrain = false;
-        for (auto &p : next.presets) if (move.ids.contains(p.id)) {
-            p.position += move.delta;
-            ++moved;
-        }
-        for (auto &v : next.volumes) if (move.ids.contains(v.id)) {
-            v.min += move.delta;
-            v.max += move.delta;
-            ++moved;
-        }
-        for (auto &t : terrains) if (!t.libraryOnly && move.ids.contains(t.id)) {
-            t.x += int(move.delta.x());
-            t.y += int(move.delta.y());
-            t.z += int(move.delta.z());
-            movedTerrain = true;
-            ++moved;
-        }
-        if (moved == move.ids.size())
-            commitCreation(std::move(next), "移动选中实例", movedTerrain ? &terrains : nullptr);
+    if (m_interactiveMesh) {
+        m_interactiveMesh = false;
+        ++m_gesture;
+        if (m_meshCancel) m_meshCancel->store(true);
+        invalidateTerrainBounds(move.terrainBounds);
+        invalidateTerrainBounds(move.terrainBounds.translated(move.delta.x(), move.delta.z()));
+        m_farDirty = true;
+        queueEditMesh();
     }
-    emit placementChanged();
+    if (!m_pendingStrokes.empty()) m_strokeTimer.start();
+    if (cancel || move.delta.isNull()) { emit placementChanged(); return; }
+    if (move.revision != m_revision || paintBlocked() || exportBusy() || generatingTerrain() ||
+        move.ids != instanceMoveIds()) {
+        emit placementChanged();
+        emit failure("场景或选区已改变，本次移动已取消");
+        return;
+    }
+    // Freeze one atomic undo command at release. Pose edits do not publish
+    // library files. Derived PCG, road and water work runs off the GUI thread.
+    auto next = m_world;
+    QString error;
+    if (!translateInstancePreview(next, move.ids, move.delta, error)) {
+        emit placementChanged();
+        emit failure(error);
+        return;
+    }
+    wb::Command command;
+    command.label = "移动选中实例";
+    if (move.terrainIds.size() != move.ids.size() && next.creation != m_world.creation) {
+        command.creationAfter = std::make_shared<const wb::CreationState>(next.creation);
+        command.creationBefore = instanceCreationStart();
+        m_world.creation = std::move(next.creation);
+    }
+    if (!move.terrainIds.isEmpty()) {
+        command.terrainAfter = std::make_shared<const std::vector<wb::TerrainInstance>>(next.heights.instances);
+        command.terrainBefore = instanceTerrainStart();
+        m_world.heights.instances = std::move(next.heights.instances);
+        m_world.layerCells = std::move(next.layerCells);
+        refreshTerrainSolo();
+    }
+    if (!command.creationAfter && !command.terrainAfter) { emit placementChanged(); return; }
+    queueInstanceTransform(std::move(command));
 }
 
 bool Editor::beginInstanceDuplicate() {
@@ -1991,11 +2195,9 @@ bool Editor::creationFile(const QString &action, const QString &id, const QUrl &
 bool Editor::canResumeNetworkDrag() const {
     if (m_pendingStrokes.empty() || paintBlocked() || m_stroke || m_terrainStart || m_creationStart ||
         m_environmentStart || m_seaStart || m_parameterStart || !m_dragInstances.empty() || exportBusy() ||
+        m_instanceGroupMove || generatingTerrain() ||
         (m_structureEditor && m_structureEditor->gestureActive())) return false;
-    const auto &s = m_world.creation;
-    const auto selected = [&](const auto &n) { return n.id == m_selectedNode; };
-    return std::any_of(s.roadNodes.begin(), s.roadNodes.end(), selected) ||
-           std::any_of(s.waterNodes.begin(), s.waterNodes.end(), selected);
+    return !instanceMoveIds().isEmpty();
 }
 void Editor::beginCreationTransform() {
     const bool resume = canResumeNetworkDrag();
@@ -2004,19 +2206,24 @@ void Editor::beginCreationTransform() {
         m_strokeTimer.stop();
         if (m_strokeCancel) m_strokeCancel->store(true);
     }
-    m_creationStart = std::make_shared<const wb::CreationState>(m_world.creation);
+    m_creationStart = instanceCreationStart();
 }
 void Editor::previewCreationTransform(const QVariantMap &changes) {
     if (!m_creationStart)
         return;
     for (const auto &value : changes)
-        if (!std::isfinite(value.toDouble()))
+        if (!std::isfinite(value.toDouble()) || std::abs(value.toDouble()) > 2e7)
             return;
-    auto next = *m_creationStart;
+    auto &next = m_world.creation;
     bool found = false;
+    // Compute from the gesture origin each time. Only the selected row
+    // changes. Recopying all graphs, structures and networks on every
+    // mouse sample made large selections stall even before regeneration.
     const QStringList positions{"x", "y", "z"}, scales{"scaleX", "scaleY", "scaleZ"};
     for (auto &v : next.volumes)
         if (v.id == m_selectedNode) {
+            const auto &start = m_creationStart->volumes[size_t(&v - next.volumes.data())];
+            v = start;
             found = true;
             for (int axis = 0; axis < 3; ++axis) {
                 const QString key = QStringLiteral("rotation") + QStringLiteral("XYZ")[axis];
@@ -2039,14 +2246,16 @@ void Editor::previewCreationTransform(const QVariantMap &changes) {
         }
     for (auto &p : next.presets)
         if (p.id == m_selectedNode) {
+            const auto &start = m_creationStart->presets[size_t(&p - next.presets.data())];
+            p = start;
             found = true;
             for (int axis = 0; axis < 3; ++axis) {
                 p.position[axis] += float(std::round(changes.value(positions[axis], 0).toDouble()));
                 if (changes.contains(scales[axis])) {
                     const float sign = p.scale[axis] < 0 ? -1.f : 1.f;
-                    p.scale[axis] = sign * float(std::clamp(int(std::round(std::abs(p.scale[axis]) *
-                                                                           changes[scales[axis]].toDouble())),
-                                                            1, 8));
+                    p.scale[axis] = sign * float(std::clamp(std::round(std::abs(p.scale[axis]) *
+                                                                       changes[scales[axis]].toDouble()),
+                                                            1., 8.));
                 }
             }
             p.rotation.setY(p.rotation.y() +
@@ -2054,7 +2263,9 @@ void Editor::previewCreationTransform(const QVariantMap &changes) {
         }
     for(auto &n:next.waterNodes)
         if(n.id==m_selectedNode) {
-            found=true;
+            const auto &start = m_creationStart->waterNodes[size_t(&n - next.waterNodes.data())];
+            n = start;
+            found = true;
             for(int axis=0;axis<3;++axis)
                 if(axis!=1 || n.basin)
                     n.position[axis]+=float(std::round(changes.value(positions[axis],0).toDouble()));
@@ -2062,7 +2273,9 @@ void Editor::previewCreationTransform(const QVariantMap &changes) {
         }
     for (auto &n:next.roadNodes)
         if (n.id==m_selectedNode) {
-            found=true;
+            const auto &start = m_creationStart->roadNodes[size_t(&n - next.roadNodes.data())];
+            n = start;
+            found = true;
             const float dy=std::round(changes.value("y",0).toFloat());
             if (dy!=0.f) {
                 n.position.setY(std::clamp(float(wb::roadLevel(m_world,n))+dy,float(wb::World::MinY+1),float(wb::World::MaxY-2)));
@@ -2074,12 +2287,7 @@ void Editor::previewCreationTransform(const QVariantMap &changes) {
                                       float(m_world.originZ),float(m_world.originZ+m_world.depth-1)));
             if (n.followTerrain) n.position.setY(wb::roadLevel(m_world,n));
         }
-    if (!found || next == m_world.creation)
-        return;
-    // A gesture updates transforms only. The renderer moves the cached mesh;
-    // authoritative PCG/voxel generation is committed once on release.
-    m_world.creation = std::move(next);
-    emit changed();
+    if (found) emit placementChanged();
 }
 void Editor::endCreationTransform(bool cancel) {
     if (!m_creationStart)
@@ -2092,25 +2300,11 @@ void Editor::endCreationTransform(bool cancel) {
         if (cancel) emit changed();
         return;
     }
-    // Dragging either network changes the node pose without writing an asset.
-    // A following drag or stroke cancels the worker, never its undo record.
-    if (before->waterNodes != m_world.creation.waterNodes ||
-        (before->roadNodes != m_world.creation.roadNodes &&
-         (!m_pendingStrokes.empty() || !before->roadEdges.empty()))) {
-        wb::Command move;
-        move.label = "变换创作实例";
-        move.creationBefore = std::move(before);
-        move.creationAfter = std::make_shared<const wb::CreationState>(m_world.creation);
-        m_pendingStrokes.push_back(std::move(move));
-        ++m_revision;
-        m_rejectStaleMeshes = true;
-        m_strokeTimer.start();
-        emit changed();
-        return;
-    }
-    const auto next = m_world.creation;
-    m_world.creation = *before;
-    if (!commitCreation(next, "变换创作实例")) emit changed();
+    wb::Command move;
+    move.label = "变换创作实例";
+    move.creationBefore = std::move(before);
+    move.creationAfter = std::make_shared<const wb::CreationState>(m_world.creation);
+    queueInstanceTransform(std::move(move));
 }
 
 // The snapshot is computed on a worker. A guarded event loop keeps the native

@@ -6,7 +6,7 @@ import QtQuick.Dialogs
 ColumnLayout {
  id:panel;objectName:"terrainInstanceControls";spacing:10
  property var instance:editor.terrainDetails
- enabled:!editor.assetBusy
+ enabled:!editor.assetBusy || (!panel.instance.libraryOnly && editor.canResumeTerrainTransform)
  PanelHeading {
   Layout.leftMargin:12;Layout.rightMargin:8
   glyph:"terrain";title:panel.instance.libraryOnly?qsTr("地形资产"):qsTr("地形实例")
@@ -15,10 +15,10 @@ ColumnLayout {
        +(panel.instance.inverted?qsTr("沿黑色映射高度向下延伸。调整竖直偏移 Y 可让坑口与地面对齐。\n"):"")
        +(panel.instance.coverage?qsTr("实例蒙版已连接。黑色保留下层，白色使用当前实例。PNG 和边缘羽化会进一步限制范围。"):qsTr("连接「实例蒙版输出」控制与下层的衔接。上方实例后计算，叠加模式把高度作为增量。"))
  }
- WorkbenchTextField {objectName:"terrainName";text:panel.instance.name||"";Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;maximumLength:128;selectByMouse:true;onEditingFinished:if(panel.instance.valid && !editor.renameLibraryAsset(panel.instance.id,text))text=panel.instance.name}
+ WorkbenchTextField {enabled:!editor.assetBusy;objectName:"terrainName";text:panel.instance.name||"";Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;maximumLength:128;selectByMouse:true;onEditingFinished:if(panel.instance.valid && !editor.renameLibraryAsset(panel.instance.id,text))text=panel.instance.name}
  Label{text:(panel.instance.source||"")+"\n"+(panel.instance.pixelsX||0)+" × "+(panel.instance.pixelsZ||0)+qsTr(" 像素 · 已嵌入工程");wrapMode:Text.WrapAnywhere;Layout.fillWidth:true;Layout.margins:12;color:Theme.secondary}
- WorkbenchCheckBox {text:panel.instance.libraryOnly?qsTr("放置后默认启用"):qsTr("启用此实例");checked:panel.instance.enabled||false;Layout.leftMargin:8;onToggled:editor.setTerrainOption("enabled",checked)}
- WorkbenchCheckBox {
+ WorkbenchCheckBox {enabled:!editor.assetBusy;text:panel.instance.libraryOnly?qsTr("放置后默认启用"):qsTr("启用此实例");checked:panel.instance.enabled||false;Layout.leftMargin:8;onToggled:editor.setTerrainOption("enabled",checked)}
+ WorkbenchCheckBox {enabled:!editor.assetBusy;
   objectName: "terrainInvert"
   text: qsTr("反相 · 山峰变凹地")
   checked: !!panel.instance.inverted
@@ -28,7 +28,7 @@ ColumnLayout {
  AxisTriplet{Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;caption:qsTr("位置 · 中心 X/Z，竖直偏移 Y");keys:["centerX","y","centerZ"];values:[panel.instance.centerX,panel.instance.y,panel.instance.centerZ];minimums:[-2000000,-10000,-2000000];maximums:[2000000,10000,2000000]}
  AxisTriplet{Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;caption:qsTr("旋转 · 度（Y为竖直轴）");keys:["rotationX","rotationY","rotationZ"];values:[panel.instance.rotationX,panel.instance.rotationY,panel.instance.rotationZ];minimum:-180;maximum:180}
  AxisTriplet{Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;caption:qsTr("缩放 · %");keys:["scaleX","scaleY","scaleZ"];values:[panel.instance.scaleX,panel.instance.scaleY,panel.instance.scaleZ];minimum:1;maximum:1600}
- GridLayout {
+ GridLayout {enabled:!editor.assetBusy;
   columns:2;Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
   Label{text:qsTr("宽度 X")} WorkbenchSpinBox{returnFocusTarget:editor.cameraController;Layout.fillWidth:true;from:1;to:16384;value:panel.instance.width||1;onScrubStarted:editor.beginTerrainEdit();onScrubFinished:function(cancelled){editor.endTerrainEdit(cancelled)};onValueModified:editor.setTerrainOption("width",value)}
   Label{text:qsTr("长度 Z")} WorkbenchSpinBox{returnFocusTarget:editor.cameraController;Layout.fillWidth:true;from:1;to:16384;value:panel.instance.depth||1;onScrubStarted:editor.beginTerrainEdit();onScrubFinished:function(cancelled){editor.endTerrainEdit(cancelled)};onValueModified:editor.setTerrainOption("depth",value)}
@@ -48,16 +48,16 @@ ColumnLayout {
   Label{text:qsTr("影响强度 %")} WorkbenchSpinBox{returnFocusTarget:editor.cameraController;Layout.fillWidth:true;from:0;to:100;value:panel.instance.opacity||0;onScrubStarted:editor.beginTerrainEdit();onScrubFinished:function(cancelled){editor.endTerrainEdit(cancelled)};onValueModified:editor.setTerrainOption("opacity",value)}
   Label{text:qsTr("边缘羽化 %");visible:panel.instance.blend!==4} WorkbenchSpinBox{returnFocusTarget:editor.cameraController;visible:panel.instance.blend!==4;Layout.fillWidth:true;from:0;to:50;value:panel.instance.feather||0;onScrubStarted:editor.beginTerrainEdit();onScrubFinished:function(cancelled){editor.endTerrainEdit(cancelled)};onValueModified:editor.setTerrainOption("feather",value)}
  }
- RowLayout{visible:!panel.instance.libraryOnly;Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
+ RowLayout{enabled:!editor.assetBusy;visible:!panel.instance.libraryOnly;Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
   WorkbenchButton {text:qsTr("上移");enabled:panel.instance.canUp||false;Layout.fillWidth:true;onClicked:editor.moveTerrain(1)}
   WorkbenchButton {text:qsTr("下移");enabled:panel.instance.canDown||false;Layout.fillWidth:true;onClicked:editor.moveTerrain(-1)}
  }
- WorkbenchCheckBox {visible:!panel.instance.libraryOnly;text:qsTr("独显此绘制目标");checked:editor.terrainSolo;Layout.leftMargin:12;onToggled:editor.terrainSolo=checked}
- WorkbenchButton {visible:!panel.instance.libraryOnly;text:qsTr("定位到实例中心");Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;onClicked:editor.focusTerrain()}
- WorkbenchButton {text:qsTr("导入 / 替换蒙版 PNG…");Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;onClicked:{maskDialog.currentFolder=editor.dialogFolder("terrainMask");maskDialog.open()}}
+ WorkbenchCheckBox {enabled:!editor.assetBusy;visible:!panel.instance.libraryOnly;text:qsTr("独显此绘制目标");checked:editor.terrainSolo;Layout.leftMargin:12;onToggled:editor.terrainSolo=checked}
+ WorkbenchButton {enabled:!editor.assetBusy;visible:!panel.instance.libraryOnly;text:qsTr("定位到实例中心");Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;onClicked:editor.focusTerrain()}
+ WorkbenchButton {enabled:!editor.assetBusy;text:qsTr("导入 / 替换蒙版 PNG…");Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;onClicked:{maskDialog.currentFolder=editor.dialogFolder("terrainMask");maskDialog.open()}}
  Label{text:panel.instance.mask?qsTr("蒙版：")+panel.instance.mask:qsTr("未设置蒙版");Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;wrapMode:Text.WrapAnywhere;color:Theme.secondary}
- WorkbenchButton {text:qsTr("移除蒙版");enabled:!!panel.instance.mask;Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;onClicked:editor.clearTerrainMask()}
- WorkbenchButton {objectName:"removeTerrainButton";text:panel.instance.libraryOnly?qsTr("移除库资产"):qsTr("移除实例");Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;onClicked:editor.removeTerrain()}
+ WorkbenchButton {text:qsTr("移除蒙版");enabled:!editor.assetBusy&&!!panel.instance.mask;Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;onClicked:editor.clearTerrainMask()}
+ WorkbenchButton {enabled:!editor.assetBusy;objectName:"removeTerrainButton";text:panel.instance.libraryOnly?qsTr("移除库资产"):qsTr("移除实例");Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;onClicked:editor.removeTerrain()}
  Label{text:qsTr("选中此场景实例后，笔刷修改保存在实例本地并随变换移动；源 PNG 和库资产不改变。笔刷半径按实例局部格计。被其他地形覆盖时，可独显绘制目标检查。旧全局修改仍保留为兼容层。");Layout.fillWidth:true;Layout.margins:12;wrapMode:Text.WordWrap;color:Theme.secondary}
  FileDialog{id:maskDialog;title:qsTr("选择灰度蒙版（白色影响、黑色保留）");fileMode:FileDialog.OpenFile;nameFilters:[qsTr("灰度 PNG (*.png)")];onAccepted:{editor.rememberDialogFolder("terrainMask",selectedFile);editor.importHeightmap(selectedFile,true)}onRejected:editor.rememberDialogFolder("terrainMask",currentFolder,true)}
 }

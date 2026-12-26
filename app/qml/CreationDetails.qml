@@ -15,7 +15,7 @@ ColumnLayout {
  property var parameterSpecs:[]
  property string parameterSignature:""
  function refreshParameters(){let g=editor.graphData(detailsData.graphId||""),specs=(g.nodes||[]).filter(n=>n.type==="parameter"),sig=JSON.stringify(specs);if(sig!==parameterSignature){parameterSignature=sig;parameterSpecs=specs}}
- function beginParameter(){gestureStart=detailsData;parameterGesture=editor.beginCreationParameterEdit()}
+ function beginParameter(pose){gestureStart=detailsData;parameterGesture=editor.beginCreationParameterEdit(!!pose)}
  function finishParameter(cancel){if(parameterGesture){parameterGesture=false;editor.endCreationParameterEdit(cancel);valueEpoch++}}
  onObjectIdChanged:finishParameter(true)
  onVisibleChanged:if(!visible)finishParameter(true)
@@ -26,6 +26,13 @@ ColumnLayout {
   if(JSON.stringify(detailsData[key])===JSON.stringify(value))return
   let changes={};changes[key]=value;let data={kind:objectKind,id:objectId,changes:changes}
   if(preview){if(parameterGesture)editor.previewCreationParameter("patch",data)}
+  else if(["presets","volumes"].includes(objectKind) && ["position","min","max","rotation","scale"].includes(key)){
+   if(editor.beginCreationParameterEdit(true)){
+    const ok=editor.previewCreationParameter("patch",data)
+    editor.endCreationParameterEdit(!ok)
+   }
+   valueEpoch++
+  }
   else editor.creationEdit("patch",data)
  }
  PanelHeading {
@@ -92,8 +99,12 @@ ColumnLayout {
        to:scaleField?8:root.objectKind==="volumes"&&triplet.modelData.key==="min"?Math.ceil(root.detailsData.max[index])-1:100000
        value:{root.valueEpoch;return (root.detailsData[triplet.modelData.key]||[0,0,0])[index]}
        stepSize:triplet.modelData.key==="rotation" && root.objectKind==="presets"?90:1;dragStep:stepSize
-       onScrubStarted:root.beginParameter();onScrubFinished:function(cancelled){root.finishParameter(cancelled)}
-       onValueModified:{let v=(root.detailsData[triplet.modelData.key]||[0,0,0]).slice();v[index]=scaleField&&scrubbing&&value===0?((root.gestureStart.scale||[1,1,1])[index]>0?-1:1):value;root.patch(triplet.modelData.key,v,scrubbing)}
+       onScrubStarted:root.beginParameter(true);onScrubFinished:function(cancelled){root.finishParameter(cancelled)}
+       onValueEdited:function(nextValue,preview){
+        let v=(root.detailsData[triplet.modelData.key]||[0,0,0]).slice()
+        v[index]=scaleField&&preview&&nextValue===0?((root.gestureStart.scale||[1,1,1])[index]>0?-1:1):nextValue
+        root.patch(triplet.modelData.key,v,preview)
+       }
       }
      }
     }
