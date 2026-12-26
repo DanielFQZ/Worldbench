@@ -1,27 +1,35 @@
-# Worldbench 1.2.0-pre.11 · EP 测试单
+# Worldbench 1.2.0-pre.12 · EQ 测试单
 
-通过「帮助 → 检查更新」或 [GitHub 预览版](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.11) 安装并在「关于」中核对版本。用完整工程目录的副本测试。1.1.0 无法读取新分区格式，早期预览版可能丢失多边形轮廓。改动和计时见[开发文档 §12.99](DEVELOPMENT.md)。
+从「帮助 → 检查更新」或 [GitHub 预览版](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.12) 安装。先保存修改并备份完整工程目录，重启后在「关于」核对版本。建议用 SeamAtlas-12K 副本。1.1.0 无法读取新版分区，早期预览版可能丢失多边形数据。实现和统计见[开发文档 §12.100](DEVELOPMENT.md)。
 
 ## 手动验收
 
 | 编号 | 操作 | 预期 |
 |---|---|---|
-| EP01 | 在原来出问题的复杂组中关掉实例图标，选组后水平移动，停住鼠标先不松手。再取消分组，用大纲 Ctrl 或视口 Shift 多选后重复。 | 两种方式都能直接看到结构腾出原位并跟随移动，未选中的结构保持不动。只有 Alt 拖动保留原件并预览副本。 |
-| EP02 | 连拖同一组两次，松手后立刻按 Ctrl+Z。等后台完成后再次撤销，再重做两次，保存并重开。另试拖到一半按 Esc。 | 每次移动单独撤销，第二次撤销回到起点。重做和重开保留两次位移。Esc 不增加历史记录。 |
-| EP03 | 在大图上移动含地形、地表材质、PCG 范围和结构的组，单独移动、旋转或缩放范围，再连续调整右侧坐标。 | 撒点和结构跟随，临时地表显示近似起伏与覆盖区。松手后可接着调，最终地形、植被和材质按新位置重算，不跳回旧位置。 |
-| EP04 | 移动道路和水系父级，再将父级与一个子节点同时选中平移。单独移动一个端点，试一次取消。 | 端点只移动一次，临时路径跟随。后台完成后检查道路结构、地表、湖盆、河道和水位。 |
-| EP05 | 在四大陆或 SeamAtlas 副本连续画十笔，移动地形后不等后台结束就再画。切换场景后回来，保存重开。 | 新笔能接着画，每笔修改都保留。混合笔刷和变换等生成完成后按次撤销。切换场景后看不到旧预览。 |
-| EP06 | 在原来出现「画面更新失败」的视角连续移动，分别在 Qt、Wicked、Wicked · DXR 下观察。 | 切换精度时保留完整画面，持续编辑后最终网格能替换预览。若再次出现提示，记录地图、所选类型和数量、渲染模式、显存占用以及重试结果。 |
+| EQ01 | 开启太阳、阴影、水面和倒影，在设置中选择 Wicked Engine + 硬件光追。打开大工程，飞近陆地后停稳。 | 初次准备可短暂使用 Qt，资源完成后切到 Wicked · DXR。全图俯瞰时可显示 Wicked · 远景。若持续停在 Qt，记录悬停提示。 |
+| EQ02 | 拉远到能看到整张地图，检查最小的岛、海岸和分区拼接处。贴地飞行、快速转身，再拉回全图。切换 Qt 和 Wicked 对比。 | 所有启用分区都可见。未编辑的空洞仍为空，水面不缺片，远处地形不会因距离消失。 |
+| EQ03 | 从浅海飞向深水和湖岸。抬升海床、修改海面高度、移动地形后撤销。检查排海区、河湖与近远景交界。 | 等深区域连续，岸边跟随地形。水深过渡、倒影和遮挡正常，原本无水的位置没有新增海面。 |
+| EQ04 | 同时打开场景和资产视口，在两个窗口切换渲染模式后回到场景。若恰好遇到显存压力，观察右下角再关闭空闲视口。 | 若发生超限，会提示网格、纹理或绘制限制并显示完整 Qt 画面。显存预算恢复后活动视口自动重试。无需刻意耗尽显存。 |
+| EQ05 | 在大图连续涂画，拖动复杂实例组后立即再移动，撤销并保存副本后重开。 | 编辑时可见反馈，结果收敛后渲染恢复，海面和地形不回弹。 |
 
-1.2.0 正式版等待用户确认。反馈请指明编号，并区分按住拖动时的卡顿、松手后操作被锁和等待高精度结果三种现象。
+反馈请附编号、工程名、机位、显卡和右下角悬停提示。1.2.0 正式版等待用户确认。
 
 ## 开发回归
 
-```powershell
-ctest --test-dir build --output-on-failure -R "^worldbench_(instance_gestures|pcg_preview|structure_road_ui|water_macros|terrain_library|terrain_editing_ui|ui_kit|stability_ui|updates|release_gate)$"
-$env:WB_TEST_MESH_BUDGET_MIB='900'
-try { ctest --test-dir build -V -R "^worldbench_terrain_library$" }
-finally { Remove-Item Env:WB_TEST_MESH_BUDGET_MIB }
-```
+在已编译带 Wicked 模块的 Release 目录并配置好 Qt 运行环境后执行。复现 12K 测试时将 $atlas 指向完整副本的 .wbench 文件，$out 指向尚不存在的证据目录。每次测试使用新目录。
 
-压测在单独的副本目录运行 `build/worldbench_ui_tests.exe --edit-latency <四大陆副本.wbench> <新报告.json> --check-edit-roundtrip`。同时核对输入、活动帧、预览和网格修订延迟、后台收敛及保存重开。完整发布验证另跑全量 CTest、Wicked、DXR、隔离升级和线上下载校验。
+~~~powershell
+ctest --test-dir build --output-on-failure
+./build/worldbench_dx12_tests.exe --wicked --dxr
+./build/worldbench_render_tests.exe --renderer-switch
+$env:WB_DX12_INTEROP='2'
+$env:WB_DX12_PRESENT='1'
+$env:WB_DX12_RAYTRACING='1'
+try {
+    ./build/worldbench_render_tests.exe --renderer-benchmark $atlas $out --seam-atlas
+} finally {
+    Remove-Item Env:WB_DX12_INTEROP,Env:WB_DX12_PRESENT,Env:WB_DX12_RAYTRACING
+}
+~~~
+
+在独立进程重复 Qt 和 Wicked 光栅对照。检查 frames.json 的 coverage_complete、实际后端、主画面与效果绘制数、几何预算、积压以及两次全图水面绘制增量。用真实 WorldbenchMcp.exe --pid 连接隔离进程，调用 world_info 核对 rendering.active_renderer、dxr_active、shared_limit、shared_pending、shared_frame_dropped 和帧标识。发布前验证预览版及稳定版升级、模块缺失回退、安装包摘要和线上下载。

@@ -22,6 +22,7 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                 property bool labelsShown: node.showLabel && group.showLabel
                 property bool overview: !node.showLabel && !group.showLabel
                 property bool valid: heading.height === WB.Theme.headingHeight + 1 &&
+                    Qt.colorEqual(badge.contentItem.color, WB.Theme.warning) &&
                     !hint.enabled && hint.x > hint.anchorPoint.x && hint.x + hint.width <= 256 &&
                     spin.implicitHeight === WB.Theme.controlHeight &&
                     card.implicitHeight === WB.Theme.placementHeight &&
@@ -67,7 +68,7 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                         WB.NodeBuildLight { id: light }
                     }
                     WB.WorkbenchComboBox { model: ["a","b"] }
-                    WB.WorkbenchButton { text: "Button" }
+                    WB.WorkbenchButton { id: badge; text: "Status"; warning: true }
                     WB.WorkbenchCheckBox {}
                     WB.WorkbenchSlider {}
                     WB.BlueProgressBar {}

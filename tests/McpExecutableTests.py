@@ -153,6 +153,12 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             def mutate(name, values=None, error=False):
                 return bridge.call(name, {**(values or {}), "expected_revision": ready()["revision"]}, error)
             initial_info = ready(mesh=True)
+            render = initial_info["rendering"]
+            check(render["active_renderer"] == "qt" and not render["dxr_active"] and
+                  render["shared_limit"] == "none" and not render["shared_frame_dropped"] and
+                  all(k in render for k in ("shared_pending", "shared_geometry_budget_mib",
+                                            "shared_texture_budget_mib", "dxgi_process_usage_mib")),
+                  "renderer diagnostics distinguish default Qt from a blocked Wicked frame")
             catalog = bridge.call("terrain_graph", {"action": "inspect"})
             check({"shapes", "shelf", "crystallize", "displace", "voronoi", "waterways"} <=
                   {node["type"] for node in catalog["node_types"]}, "terrain catalog over stdio")

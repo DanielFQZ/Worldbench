@@ -454,7 +454,25 @@ int main(int argc, char **argv) {
                 return sum*4./(3.*a.width()*a.height());
             };
             auto qt=frame(0);
+            // Force the complete Qt fallback without depending on physical VRAM.
+            qputenv("WB_TEST_DX12_GEOMETRY_MIB", "1");
+            v->setRendererMode(1);
+            check(QTest::qWaitFor([&] {
+                v->update();
+                return stats->rendererStatus == 9 && stats->sharedLimit == 1 &&
+                       stats->sharedFrameDropped > 0 && !stats->sharedActive && !stats->uploadFailed;
+            }, 30000), "low-budget frame not identified as a geometry fallback");
+            check(stats->sharedGeometryBudgetBytes == 1048576 &&
+                  stats->sharedResidentBytes.load() <= stats->sharedGeometryBudgetBytes.load() &&
+                  difference(qt,window.grabWindow().convertToFormat(QImage::Format_RGB32)) < 1.,
+                  "budget fallback lost the full Qt image");
+            qunsetenv("WB_TEST_DX12_GEOMETRY_MIB");
+            // Release the cap without recreating the device or changing the camera.
+            const auto cappedUploads=stats->sharedUploads.load();
             auto wi=frame(1);
+            check(stats->sharedGeometryBudgetBytes > 1048576 && stats->sharedUploads > cappedUploads,
+                  "budget growth did not resume incomplete uploads");
+            check(!stats->sharedLimit && !stats->sharedFrameDropped, "stale limit after recovery");
             check(difference(qt,wi)<6,"raster mismatch after first switch");
             auto dxr=frame(2);
             check(difference(wi,dxr)>.01,"ray mode left previous pixels");

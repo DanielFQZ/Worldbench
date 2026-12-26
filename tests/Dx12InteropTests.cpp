@@ -370,6 +370,53 @@ int main(int argc, char **argv) {
                   bridge.stats().drawnMeshes == 2 && bridge.stats().drawnEffectMeshes == 3 &&
                   bridge.outputComplete(),
               "pass-specific submissions");
+        // Move the same indexed terrain tile from shadow to reflection to the
+        // main frustum. Neither the shadow nor its reflection consumes water.
+        {
+            auto tile = std::make_shared<ChunkMesh>(*bg);
+            tile->water = water->water;
+            tile->surfaceColors = QImage(17, 7, QImage::Format_RGBA8888);
+            tile->surfaceColors.fill(Qt::blue);
+            const auto solidBytes = tile->opaque.size() * sizeof(Vertex) + tile->gpuIndexBytes();
+            const auto waterBytes = tile->water.size() * sizeof(Vertex);
+            const auto before = bridge.stats();
+            visible = {water, tile};
+            draws.resize(2);
+            draws[1].passes = Dx12Interop::FarShadowPass;
+            frame();
+            check(bridge.outputComplete() && bridge.stats().frameUploadBytes == solidBytes &&
+                      bridge.stats().textureUploads == before.textureUploads &&
+                      bridge.stats().shadowDraws == before.shadowDraws + 1,
+                  "far caster uploaded its water or color page");
+            draws[1].passes = Dx12Interop::ReflectionPass;
+            frame();
+            check(bridge.outputComplete() && bridge.stats().uploads == before.uploads + 1 &&
+                      bridge.stats().textureUploads == before.textureUploads + 1 &&
+                      bridge.stats().reflectionDraws == before.reflectionDraws + 1,
+                  "reflection reuploaded terrain, loaded water or missed its color page");
+            scene[126] = scene[128] = 0;
+            visible = {tile};
+            draws.resize(1);
+            frame();
+            check(bridge.outputComplete() && bridge.stats().frameUploadBytes == waterBytes,
+                  "water should stream independently of cached indexed terrain");
+            expect(readback(qt.get(), bridge.output()).pixelColor(256, 144), 46, 0, 204,
+                   "incorrect water or compact terrain index offset");
+            draws[0].water = false;
+            frame();
+            expect(readback(qt.get(), bridge.output()).pixelColor(256, 144), 0, 0, 255,
+                   "cached water rendered while disabled");
+            draws[0].water = true;
+            frame();
+            check(bridge.outputComplete() && !bridge.stats().frameUploadBytes,
+                  "brief visibility change reuploaded terrain or water");
+            const auto hotBytes = bridge.stats().residentBytes;
+            scene[128] = 1;
+            draws[0].passes = Dx12Interop::FarShadowPass;
+            for (int i = 0; i < 17; ++i) frame();
+            check(bridge.outputComplete() && bridge.stats().residentBytes < hotBytes,
+                  "offscreen water retained indefinitely by far shadows");
+        }
         draws.clear();
         scene = {};
         sky = {};
@@ -708,6 +755,9 @@ int main(int argc, char **argv) {
                 // not double the coverage of a closed glass or ice volume.
                 auto mixed = quad(-8,2,3,1,0,0,1,false);
                 mixed->transparent = target->transparent;
+                // A raster-only water stream larger than a GPU allocation
+                // page must not shift DXR's index offset or enter the BLAS.
+                mixed->water.resize(2049, water->water.front());
                 mixed->lower.setZ(1);
                 mixed->upper.setX(-2);
                 for (auto v : target->transparent) {

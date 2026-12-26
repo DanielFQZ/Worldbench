@@ -2,7 +2,8 @@
 #include <QElapsedTimer>
 #include <QJsonDocument>
 
-// Opt-in renderer comparison on a copy produced by --road-latency --save-benchmark.
+// Opt-in renderer comparison on a copy produced by --road-latency --save-benchmark
+// or an unmodified SeamAtlas-12K copy (--seam-atlas).
 // An independent process per backend ensures that a previous frame cannot be reused.
 template<class Check>
 static void rendererBenchmark(Editor &e, Viewport *v, QQuickWindow &window, const QString &source,
@@ -13,6 +14,8 @@ static void rendererBenchmark(Editor &e, Viewport *v, QQuickWindow &window, cons
           QDir().mkpath(folder), "fresh renderer evidence directory");
     const QDir dir(folder);
     const auto args = QCoreApplication::arguments();
+    const bool atlas = args.contains("--seam-atlas");
+    check(!atlas || !args.contains("--build-scene"), "the atlas uses its original terrain");
     const int at = args.indexOf("--reference");
     const auto reference = at < 0 ? QString{} : args.value(at+1);
     check(at < 0 || (!reference.isEmpty() && QDir(reference).exists() &&
@@ -78,19 +81,13 @@ static void rendererBenchmark(Editor &e, Viewport *v, QQuickWindow &window, cons
     e.setSelectedNode({});
     const auto &w = e.world();
     const auto &s = w.creation;
-    check(w.width == 8192 && w.depth == 8192 && !s.roadEdges.empty() && !s.waterNodes.empty() &&
-          !s.volumes.empty() && w.generated && !w.generated->roadSamples.isEmpty(), "benchmark scene intact");
-    const auto gallery = w.savedCamera["position"].toArray();
-    check(gallery.size()==3, "gallery anchor");
-    const int gx = gallery[0].toInt(), gy = gallery[1].toInt()-9, gz = gallery[2].toInt()-17;
-    QJsonObject report{{"mode",mode},{"width",w.width},{"pcg",int(s.volumes.size())},
+    check(w.generated && !s.volumes.empty() && !s.waterNodes.empty(), "benchmark scene intact");
+    QJsonObject report{{"mode",mode},{"renderer_mode",v->rendererMode()},{"width",w.width},{"depth",w.depth},
+        {"pcg",int(s.volumes.size())},
         {"water_nodes",int(s.waterNodes.size())},{"roads",int(s.roadNodes.size())},
         {"objects",int(w.generated->objects.size())},{"scatter",int(w.generated->scatterPoints.size())}};
-    check(w.block(gx+6,gy,gz+5) == wb::Water &&
-          w.palette.at(w.block(gx-6,gy,gz+5)).name == "minecraft:lava" &&
-          w.palette.at(w.block(gx,gy,gz+5)).name == "minecraft:snow_block" &&
-          w.isAir(w.block(gx+6,gy+1,gz+5)), "water, lava and snow are exposed in the saved test area");
     const bool trace = present && qEnvironmentVariableIntValue("WB_DX12_RAYTRACING") == 1;
+    check(!trace || v->rendererMode()==2, "DXR must be requested in the viewport");
     report["dxr"] = trace;
     int fallbackCount = 0;
     auto capture = [&](QString name,int x,int y,int z,int yaw,int pitch,bool night=false,bool water=true) {
@@ -104,7 +101,7 @@ static void rendererBenchmark(Editor &e, Viewport *v, QQuickWindow &window, cons
         settle();
         QElapsedTimer clock;
         clock.start();
-        uint64_t peak=0;
+        uint64_t peak=0, firstWater=0, settledWater=0;
         int consecutive=0, sampled=-1;
         const auto ready = QTest::qWaitFor([&] {
             v->update();
@@ -113,10 +110,16 @@ static void rendererBenchmark(Editor &e, Viewport *v, QQuickWindow &window, cons
             if (frame==sampled) return false;
             sampled=frame;
             const bool current = !e.meshBusy() && !metrics->uploadPending.load() &&
+                (!atlas || (!e.scene()->provisional && !v->navigatingRays())) &&
                 metrics->renderedMeshRevision.load()==e.scene()->revision && frame>first+1;
             const bool displayed = !present || (metrics->sharedActive.load() &&
                 metrics->sharedToken.load()==metrics->sharedOutputToken.load() && metrics->sharedComplete.load() &&
                 (!trace || !metrics->rayPending.load()));
+            // Water draws accumulate across camera changes. Measure only
+            // successive complete frames after this camera has settled.
+            const auto waterDraws=metrics->sharedWater.load();
+            if (!current || !displayed || !consecutive || waterDraws<firstWater) firstWater=waterDraws;
+            settledWater=waterDraws-firstWater;
             consecutive = current && displayed ? consecutive+1 : 0;
             return consecutive>=3 || (current && metrics->sharedFrameDropped.load() && clock.elapsed()>5000);
         }, 45000);
@@ -134,22 +137,75 @@ static void rendererBenchmark(Editor &e, Viewport *v, QQuickWindow &window, cons
             }
         QJsonObject result{{"camera",camera},{"night",night},{"complete",complete},{"wait_ms",double(clock.elapsed())},
             {"active",metrics->sharedActive.load()},{"wicked",metrics->sharedWicked.load()},
-            {"renderer_status",metrics->rendererStatus.load()},{"ray_draws",double(metrics->rayDraws.load())},
+            {"renderer_status",metrics->rendererStatus.load()},{"dxr_active",metrics->rendererStatus.load()==3},
+            {"limit",metrics->sharedLimit.load()},{"geometry_budget_mib",metrics->sharedGeometryBudgetBytes.load()/1048576.},
+            {"texture_budget_mib",metrics->sharedTextureBudgetBytes.load()/1048576.},
+            {"local_budget_mib",metrics->localBudgetBytes.load()/1048576.},
+            {"local_usage_mib",metrics->localUsageBytes.load()/1048576.},
+            {"ray_draws",double(metrics->rayDraws.load())},
             {"ray_frames",double(metrics->rayFrames.load())},{"ray_instances",double(metrics->rayInstances.load())},
             {"ray_triangles",double(metrics->rayTriangles.load())},{"ray_mib",metrics->rayBytes.load()/1048576.},
             {"ray_builds",double(metrics->rayBuilt.load())},{"ray_reuses",double(metrics->rayReused.load())},
             {"ray_pending",double(metrics->rayPending.load())},{"ray_skipped",double(metrics->raySkipped.load())},
             {"token",double(metrics->sharedToken.load())},{"copied",double(metrics->sharedOutputToken.load())},
             {"complete_copies",double(metrics->sharedComplete.load())},{"visible",double(metrics->sharedVisible.load())},
+            {"effect_meshes",double(metrics->sharedEffectMeshes.load())},
+            {"drawn_effect_meshes",double(metrics->sharedDrawnEffects.load())},
             {"drawn",double(metrics->sharedDrawn.load())},{"dropped",double(metrics->sharedFrameDropped.load())},
             {"pending",double(metrics->sharedPending.load())},{"peak_upload",double(peak)},
             {"geometry_mib",metrics->sharedResidentBytes.load()/1048576.},
             {"texture_mib",metrics->sharedTextureBytes.load()/1048576.},
-            {"water_draws",double(metrics->sharedWater.load())},{"alpha_draws",double(metrics->sharedAlpha.load())},
+            {"water_draws",double(metrics->sharedWater.load())},{"settled_water_draws",double(settledWater)},
+            {"alpha_draws",double(metrics->sharedAlpha.load())},
             {"shadow_draws",double(metrics->sharedShadow.load())},{"mirror_draws",double(metrics->sharedReflections.load())},
             {"sky_draws",double(metrics->sharedSky.load())},{"instance_draws",double(metrics->sharedInstances.load())},
             {"mean_luma",luminance/count},{"range",hi-lo},{"black_fraction",double(dark)/count},
             {"white_fraction",double(light)/count}};
+        if (atlas) {
+            const auto scene=e.scene();
+            result["water_vertices"]=double(scene->waterVertices);
+            result["mesh_mib"]=scene->bufferBytes/1048576.;
+            result["qt_geometry_mib"]=metrics->residentKiB.load()/1024.;
+            result["far_tiles"]=int(scene->farTiles.size());
+            result["exact_chunks"]=int(scene->chunks.size());
+            if (name.startsWith("overview")) {
+                // Check the entire footprint, including tiny edge partitions, rather than
+                // accepting a cropped camera or a matching pair of incomplete images.
+                QRegion missing;
+                const auto vp=v->viewProjection();
+                for (const auto &region:w.heights.partitions->regions) {
+                    check(!region.unloaded,"expected all atlas partitions to be enabled");
+                    const auto r=region.area;
+                    missing+=r;
+                    for (int px:{r.left(),r.right()+1}) for (int pz:{r.top(),r.bottom()+1})
+                        for (int py:{wb::World::MinY,wb::World::MaxY}) {
+                            const auto p=vp*QVector4D(px,py,pz,1.f);
+                            check(std::abs(p.x())<p.w() && std::abs(p.y())<p.w() && std::abs(p.z())<p.w(),
+                                  "atlas partition outside overview");
+                        }
+                }
+                int terrain=0, wet=0;
+                for (const auto &tile:scene->farTiles) {
+                    if (tile.mesh && !tile.mesh->water.empty()) ++wet;
+                    if (!tile.mesh || tile.mesh->opaqueIndices.empty()) continue;
+                    ++terrain;
+                    // Tile areas describe intervals between column centers. Include
+                    // the last column on the outer boundary.
+                    const auto r=tile.area;
+                    missing-=r.adjusted(0,0,r.right()+1==scene->worldArea.right(),
+                                            r.bottom()+1==scene->worldArea.bottom());
+                }
+                for (size_t i=0;i<scene->chunkIds.size();++i) {
+                    if (!scene->chunks[i] || scene->chunks[i]->opaque.empty()) continue;
+                    const int id=scene->chunkIds[i];
+                    missing-=QRect(w.originX+id%w.chunksX()*16,w.originZ+id/w.chunksX()*16,16,16);
+                }
+                result["partitions"]=int(w.heights.partitions->regions.size());
+                result["terrain_tiles"]=terrain;
+                result["water_tiles"]=wet;
+                result["coverage_complete"]=missing.isEmpty() && terrain>0;
+            }
+        }
         if (!reference.isEmpty()) {
             const QImage base(QDir(reference).filePath(name + ".png"));
             check(!base.isNull() && base.size() == image.size(), "reference size");
@@ -189,6 +245,60 @@ static void rendererBenchmark(Editor &e, Viewport *v, QQuickWindow &window, cons
             check(metrics->sharedWicked.load()==(mode==2) && metrics->sharedActive.load() &&
                   metrics->sharedToken.load()==metrics->sharedOutputToken.load(), "correct backend and current frame");
     };
+    if (atlas) {
+        check(w.width==12288 && w.depth==8192 && w.heights.partitions &&
+              w.heights.partitions->regions.size()==7, "expected SeamAtlas-12K");
+        const auto overview=[&](QString name) {
+            capture(name,w.originX+w.width/2,8300,w.originZ+w.depth/2+145,0,-89);
+            const auto frame=report[name].toObject();
+            check(frame["coverage_complete"].toBool(),"atlas terrain coverage is incomplete");
+            if (present && frame["complete"].toBool())
+                check(frame["drawn"].toInt()>=frame["terrain_tiles"].toInt() && frame["drawn"]==frame["visible"] &&
+                      frame["water_tiles"].toInt()>0 &&
+                      frame["settled_water_draws"].toInt()>=frame["water_tiles"].toInt(),
+                      "missing terrain or water in shared overview");
+        };
+        overview("overview");
+        constexpr int x=1154,z=2048;
+        auto height=[&](int px) {return std::max(w.seaLevel,w.height(px,z))+20;};
+        capture("near-ground",x,height(x),z,90,-25);
+        const auto started=v->frameCounter()->load();
+        const auto presented=metrics->sharedPresented.load();
+        const auto skipped=metrics->sharedSkipped.load();
+        for (int i=1;i<=48;++i) {
+            const int px=x+2*i;
+            v->applyCamera({{"position",QJsonArray{px,height(px),z}},{"yaw",90+i},{"pitch",-25}});
+            QTest::qWait(16);
+        }
+        report["flight"]=QJsonObject{{"frames",v->frameCounter()->load()-started},
+            {"presented",double(metrics->sharedPresented.load()-presented)},
+            {"skipped",double(metrics->sharedSkipped.load()-skipped)}};
+        capture("flight-stop",x+96,height(x+96),z,138,-25);
+        overview("overview-return");
+        check(!fallbackCount,"all atlas cameras must settle on the requested renderer");
+        for (const auto &name:{"overview","near-ground","flight-stop","overview-return"}) {
+            const auto frame=report[name].toObject();
+            check(!frame["limit"].toInt() && !frame["dropped"].toInt() && !frame["pending"].toInt(),
+                  "atlas camera exceeded render budget");
+            if (present)
+                check(frame["drawn"]==frame["visible"] && frame["effect_meshes"]==frame["drawn_effect_meshes"],
+                      "incomplete main or effect pass");
+            if (trace && !frame.contains("coverage_complete"))
+                check(frame["dxr_active"].toBool() && frame["ray_draws"].toInt()>0 &&
+                      frame["ray_instances"].toInt()>0,"atlas near camera did not use DXR");
+        }
+        std::cout << "atlas renderer benchmark verified" << std::endl;
+        return;
+    }
+    check(w.width == 8192 && w.depth == 8192 && !s.roadEdges.empty() &&
+          !w.generated->roadSamples.isEmpty(), "gallery benchmark scene intact");
+    const auto gallery = w.savedCamera["position"].toArray();
+    check(gallery.size()==3, "gallery anchor");
+    const int gx = gallery[0].toInt(), gy = gallery[1].toInt()-9, gz = gallery[2].toInt()-17;
+    check(w.block(gx+6,gy,gz+5) == wb::Water &&
+          w.palette.at(w.block(gx-6,gy,gz+5)).name == "minecraft:lava" &&
+          w.palette.at(w.block(gx,gy,gz+5)).name == "minecraft:snow_block" &&
+          w.isAir(w.block(gx+6,gy+1,gz+5)), "water, lava and snow are exposed in the saved test area");
     capture("gallery-day",gx,gy+9,gz+17,0,-20);
     // Project the center of an exposed snow block. Going from the shared
     // frame to the interactive brush must hit exactly the same authoritative cell.

@@ -34,6 +34,9 @@ class DxrScene {
     };
     DxrScene(ID3D12Device *device, uint64_t budget);
     ~DxrScene();
+    // Release cached acceleration structures and their source buffer references
+    // at a completed producer fence, even if no new TLAS will be built.
+    void clear();
 
     // base reserves MaxMeshes raw SRVs for this scene. Metadata is a uint4 per
     // InstanceID: (slot | colorIndex << 16, index byte offset, index stride

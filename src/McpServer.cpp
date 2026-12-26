@@ -32,6 +32,8 @@ QJsonArray toolList() {
     };
     add("world_info",
         "Inspect editable bounds, protected bedrock, busy state, scene nodes and monotonic revision. "
+        "rendering.active_renderer and dxr_active report presentation. shared_limit (none/geometry/texture/draw), "
+        "shared_pending, shared_frame_dropped and DXGI budgets diagnose Wicked independently of Qt uploads. "
         "Coordinates are Minecraft XYZ; Y is up.",
         {}, {}, true);
     add("creation",

@@ -213,7 +213,8 @@ struct Geometry {
         const auto vertices = mesh.opaque.size();
         const auto indices = mesh.opaqueIndices.size();
         const auto count = indices ? indices : vertices;
-        const uint64_t start = (vertices + mesh.transparent.size() + mesh.water.size()) * sizeof(Vertex);
+        // Dx12Interop keeps the raster-only water stream in a separate buffer.
+        const uint64_t start = (vertices + mesh.transparent.size()) * sizeof(Vertex);
         const uint64_t bytes = aligned(start + mesh.gpuIndexBytes(), 4);
         const auto desc = buffer->GetDesc();
         if (count % 3 || count > UINT_MAX || mesh.transparent.size() % 3 || bytes > UINT_MAX ||
@@ -599,6 +600,7 @@ struct DxrScene::Impl {
 
 DxrScene::DxrScene(ID3D12Device *device, uint64_t budget) : d(std::make_unique<Impl>(device, budget)) {}
 DxrScene::~DxrScene() = default;
+void DxrScene::clear() { d->clear(0); }
 DxrScene::Result DxrScene::build(ID3D12GraphicsCommandList *list, std::span<const Input> input,
                                  const QVector3D &camera, D3D12_CPU_DESCRIPTOR_HANDLE base, UINT stride,
                                  const QImage *atlas) {

@@ -205,6 +205,11 @@ Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
     connect(&m_metricsTimer, &QTimer::timeout, this, [this] {
         if (m_buildingCommit && !holdingBuilding())
             clearBuildingHold();
+        // A stationary scene may have no animation to trigger DXGI budget
+        // recovery after another window releases memory.
+        if ((m_rendererStatus == 9 || m_rendererStatus == 10) && isVisible() &&
+            window() && window()->isActive() && window()->visibility() != QWindow::Minimized)
+            update();
         emit metricsChanged();
     });
     m_metricsTimer.start();

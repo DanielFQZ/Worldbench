@@ -16,8 +16,12 @@ namespace wb { struct MapOverlayMesh; }
 
 struct RenderMetrics {
     // 0 Qt, 1 loading, 2 Wicked, 3 Wicked DXR, 4 Qt fallback,
-    // 5 Wicked without requested DXR, 6 temporary Qt, 7 distant view, 8 no active ray effect.
+    // 5 Wicked without requested DXR, 6 temporary Qt, 7 distant view, 8 no active ray effect,
+    // 9/10/11 complete Qt fallback due to geometry, texture or draw limits.
     std::atomic<int> rendererStatus{0};
+    std::atomic<int> sharedLimit{0};
+    std::atomic<uint64_t> sharedGeometryBudgetBytes{0}, sharedTextureBudgetBytes{0},
+        localBudgetBytes{0}, localUsageBytes{0}, sharedEffectMeshes{0}, sharedDrawnEffects{0};
     std::atomic_uint64_t renderedSourceRevision{0}, renderedMeshRevision{0}, previewSourceRevision{0};
     std::atomic_int previewCopies{0}, blurFrames{0}, giFrames{0};
     std::atomic<uint64_t> sharedCopies{0}, sharedUploads{0}, sharedReuses{0}, sharedBusy{0}, sharedSkipped{0};

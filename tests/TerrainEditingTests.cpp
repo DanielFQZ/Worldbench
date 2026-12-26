@@ -65,6 +65,19 @@ int main(int argc, char **argv) {
         check(wb::terrainMemoryBudget(16ull << 30, -1) == wb::terrainMemoryBudget(16ull << 30, 5) &&
                   wb::terrainMemoryBudget(16ull << 30, 101) == wb::terrainMemoryBudget(16ull << 30, 80), "invalid preference values are bounded");
         check(wb::terrainMemoryBudget(0, 50) == 512ull * 1024 * 1024, "hardware query failure uses bounded fallback");
+        {
+            constexpr auto gib = 1ull << 30;
+            const auto normal = wb::interopBudget(16*gib, 14*gib, 4*gib, 0, 0);
+            check(normal.geometry > 4*gib && normal.geometry + normal.textures <= 9*gib,
+                  "large adapters can use headroom without claiming the reserve");
+            const auto pressure = wb::interopBudget(16*gib, 6*gib, 7*gib, 3*gib, gib);
+            check(pressure.geometry == 3*gib && pressure.textures == gib, "no eviction or underflow under pressure");
+            const auto recovered = wb::interopBudget(16*gib, 14*gib, 7*gib, 3*gib, gib);
+            check(recovered.geometry > pressure.geometry && recovered.geometry + recovered.textures <= 10*gib,
+                  "recovery only budgets additional free bytes");
+            const auto unknown = wb::interopBudget(0, 0, 0, 0, 0);
+            check(unknown.geometry + unknown.textures == 2*gib, "bounded DXGI fallback");
+        }
         terrainLayerChecks();
         {
             auto w=wb::World::create({128,42,12,17,0,true,128});

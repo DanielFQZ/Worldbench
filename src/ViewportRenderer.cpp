@@ -2430,7 +2430,9 @@ class Renderer final : public QQuickRhiItemRenderer {
                 for (const auto &mesh : m_upcoming) {
                     if (submitted.size() >= Bridge::MaxMeshes) break;
                     submitted.push_back(mesh);
-                    draws.push_back({{}, {}, false, Bridge::Preload});
+                    const bool water = m_environment.water && !m_seaPreview && !mesh->water.empty() &&
+                                       isVisible(mesh, m_matrix);
+                    draws.push_back({{}, {}, water, Bridge::Preload});
                 }
             // The bridge must never report an over-budget partial frame as complete.
             if (total > Bridge::MaxMeshes) submitted.emplace_back();
@@ -2507,6 +2509,14 @@ class Renderer final : public QQuickRhiItemRenderer {
             m_metrics->sharedComplete = s.completeCopies;
             m_metrics->sharedPending = s.pending;
             m_metrics->sharedFrameDropped = s.frameDropped;
+            const auto limit = sharedEffects ? s.limit : wb::Dx12Interop::Limit::None;
+            m_metrics->sharedLimit = int(limit);
+            m_metrics->sharedGeometryBudgetBytes = s.geometryBudget;
+            m_metrics->sharedTextureBudgetBytes = s.textureBudget;
+            m_metrics->localBudgetBytes = s.localBudget;
+            m_metrics->localUsageBytes = s.localUsage;
+            m_metrics->sharedEffectMeshes = s.effectMeshes;
+            m_metrics->sharedDrawnEffects = s.drawnEffectMeshes;
             m_metrics->sharedVisible = s.visibleMeshes;
             m_metrics->sharedDrawn = s.drawnMeshes;
             m_metrics->sharedDrawCalls = s.drawCalls;
@@ -2536,7 +2546,11 @@ class Renderer final : public QQuickRhiItemRenderer {
             m_metrics->rayReused = s.rayReused;
             m_metrics->rendererStatus = !m_rendererMode ? 0 :
                 !m_interop.requested() || rhi()->backend() != QRhi::D3D11 ? 4 :
-                !s.frames ? 1 : !presentShared ? 6 : m_rendererMode == 1 ? 2 :
+                !s.frames ? 1 :
+                !presentShared && limit == wb::Dx12Interop::Limit::Geometry ? 9 :
+                !presentShared && limit == wb::Dx12Interop::Limit::Texture ? 10 :
+                !presentShared && limit == wb::Dx12Interop::Limit::Draw ? 11 :
+                !presentShared ? 6 : m_rendererMode == 1 ? 2 :
                 s.dxrPresented ? 3 : s.rayPending ? 1 : !s.dxrReady || s.raySkipped ? 5 :
                 s.rayInstances ? 8 : 7;
             if (!m_interop.available()) m_metrics->sharedToken = m_metrics->sharedOutputToken = 0;

@@ -852,6 +852,49 @@ int main(int argc, char **argv) {
         const auto oceanTile=wb::planSurfaceTiles(ocean,256).front();
         const auto oceanMesh=wb::buildSurfaceMesh(ocean,oceanTile,wb::surfaceMaterials(ocean),1);
         check(oceanMesh->water.size()==6,"flat open water patch merges to two triangles, not per-cell quads");
+        {
+            // SeamAtlas has an eight-block ocean. A flat 256x256 shallow patch
+            // used to require 98,304 vertices before any coast was visible.
+            auto shoal=wb::World::create({257,42,12,4,0,true,257});
+            const auto patch=wb::planSurfaceTiles(shoal,256).front();
+            const auto materials=wb::surfaceMaterials(shoal);
+            const auto calm=wb::buildSurfaceMesh(shoal,patch,materials,1);
+            check(calm->water.size()==6 && calm->water.front().a==8.f/64.f,
+                  "one shallow quad includes the final odd world-edge row and column");
+            const int x0=shoal.originX,z0=shoal.originZ;
+            shoal.heights.set(shoal.column(x0+64,z0+64),9);
+            shoal.setBlock(x0+129,12,z0+129,wb::Air);
+            const QRect nearPatch(x0+80,z0+48,32,32), moving(x0+12,z0+132,19,17);
+            const auto coast=wb::buildSurfaceMesh(shoal,patch,materials,2,1,nullptr,nearPatch,{moving});
+            check(coast && coast->water.size()%6==0 && coast->water.size()<600,
+                  "isolated shoal, holes and voxel handoff do not subdivide all open water");
+            std::vector<int> covered(shoal.width*shoal.depth);
+            int slopes=0;
+            for (size_t i=0;i<coast->water.size();i+=6) {
+                const auto *v=coast->water.data()+i;
+                bool slope=false;
+                for (int j=0;j<6;++j) {
+                    const int x=std::min(int(v[j].x),x0+shoal.width-1),z=std::min(int(v[j].z),z0+shoal.depth-1);
+                    check(v[j].y==12.875f && v[j].a==(12-shoal.height(x,z))/64.f,
+                          "merged sea preserves free surface and depth tint samples");
+                    slope |= v[j].a!=v[0].a;
+                }
+                if (slope) {
+                    ++slopes;
+                    check(v[1].x-v[0].x==2 && v[1].z-v[0].z==2,
+                          "shallow depth gradients retain their original interpolation footprint");
+                }
+                for (int z=int(v[0].z);z<int(v[1].z);++z)
+                    for (int x=int(v[0].x);x<int(v[1].x);++x)
+                        ++covered.at(shoal.column(x,z));
+            }
+            check(slopes==4,"four shallow quads share the raised bed sample");
+            for (int z=z0;z<z0+shoal.depth;++z)
+                for (int x=x0;x<x0+shoal.width;++x)
+                    check(covered.at(shoal.column(x,z))==int(!nearPatch.contains(x,z) && !moving.contains(x,z) &&
+                                                              shoal.block(x,12,z)==wb::Water),
+                          "merged water never bridges air, moving assets or exact chunks");
+        }
         const auto seaPreview=wb::buildInteractiveSurfaceMesh(ocean,oceanTile,wb::surfaceMaterials(ocean),2);
         for (const auto &mesh : {oceanMesh,seaPreview})
             check(!mesh->water.empty() && std::all_of(mesh->water.begin(),mesh->water.end(),

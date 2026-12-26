@@ -16,7 +16,10 @@ class Dx12Interop {
     static constexpr size_t MaxMeshes = 16384;
     static constexpr size_t MaxInstances = 262144;
     static constexpr uint64_t FrameBytes = 8 * 1024 * 1024;
+    enum class Limit { None, Geometry, Texture, Draw };
     struct Stats {
+        Limit limit = Limit::None;
+        uint64_t geometryBudget = 0, textureBudget = 0, localBudget = 0, localUsage = 0;
         bool wicked = false, raytracing = false, dxrReady = false, dxrPresented = false;
         uint64_t rayFrames = 0, rayDraws = 0, rayBytes = 0, rayInstances = 0, rayTriangles = 0;
         uint64_t rayBuilt = 0, rayReused = 0, rayPending = 0, raySkipped = 0;

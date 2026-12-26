@@ -1,10 +1,12 @@
 #include "Dx12Interop.h"
+#include "core/MemoryBudget.h"
 #include "DxrScene.h"
 #ifdef WB_DXR
 #include "WorldbenchDxr.h"
 #endif
 #include <QCoreApplication>
 #include <QDebug>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QLibrary>
 #include <algorithm>
@@ -218,7 +220,31 @@ struct Dx12Interop::Impl {
     std::vector<DxrScene::Input> rayInputs;
     ComPtr<ID3D12RootSignature> rayRoot;
     ComPtr<ID3D12PipelineState> rayPipelines[2][3];
-    uint64_t geometryBudget = 1536ull * MiB, textureBudget = 512ull * MiB;
+    ComPtr<IDXGIAdapter3> budgetAdapter;
+    QElapsedTimer budgetClock;
+    uint64_t dedicatedBytes = 0, geometryBudget = 0, textureBudget = 0;
+    void refreshBudget() {
+        if (budgetClock.isValid() && budgetClock.elapsed() < 500)
+            return;
+        budgetClock.start();
+        DXGI_QUERY_VIDEO_MEMORY_INFO local{};
+        if (!budgetAdapter || FAILED(budgetAdapter->QueryVideoMemoryInfo(
+                                  0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local)))
+            local = {};
+        stats.localBudget = local.Budget;
+        stats.localUsage = local.CurrentUsage;
+        const auto held = stats.residentBytes + spareBytes;
+        const auto limit = interopBudget(dedicatedBytes, local.Budget, local.CurrentUsage, held, stats.textureBytes);
+        geometryBudget = limit.geometry;
+        // Regression hook may restrict new allocations, never raise a device limit.
+        const int testGeometryMiB = qEnvironmentVariableIntValue("WB_TEST_DX12_GEOMETRY_MIB");
+        if (testGeometryMiB > 0)
+            geometryBudget = (std::max)(held, (std::min)(geometryBudget, uint64_t(testGeometryMiB) * MiB));
+        stats.geometryBudget = geometryBudget;
+        // The mandatory 1x1 fallback occupies one allocation. Under pressure
+        // it must not turn a recoverable budget limit into a device failure.
+        stats.textureBudget = textureBudget = (std::max)(uint64_t(65536), limit.textures);
+    }
     struct Texture {
         ComPtr<ID3D12Resource> gpu;
         uint64_t allocated = 0;
@@ -226,13 +252,19 @@ struct Dx12Interop::Impl {
         UINT slot = 0, rows = 0;
         bool ready = false;
     };
-    struct Range {
-        std::weak_ptr<const void> identity;
+    struct Buffer {
         ComPtr<ID3D12Resource> gpu;
         UINT allocated = 0, uploaded = 0;
         uint64_t usedFrame = 0, generation = 0;
         UINT total = 0;
         bool optical = false;
+    };
+    struct Range {
+        std::weak_ptr<const void> identity;
+        uint64_t usedFrame = 0;
+        // A reflection, shadow or ray draw never consumes water. Keep the
+        // indexed surface and its BLAS stable as the main frustum changes.
+        Buffer solid, water;
     };
     struct Target {
         ComPtr<ID3D12Resource> color, depth;
@@ -308,10 +340,8 @@ struct Dx12Interop::Impl {
         verify(dxgi->GetAdapter(&adapter), "Qt adapter");
         DXGI_ADAPTER_DESC info{};
         verify(adapter->GetDesc(&info), "adapter description");
-        if (info.DedicatedVideoMemory) {
-            geometryBudget = (std::min)(geometryBudget, uint64_t(info.DedicatedVideoMemory) / 8);
-            textureBudget = (std::min)(textureBudget, uint64_t(info.DedicatedVideoMemory) / 16);
-        }
+        dedicatedBytes = info.DedicatedVideoMemory;
+        adapter.As(&budgetAdapter);
         if (useWicked) {
             // Avoid entering Wicked's unsupported-device fatal error path.
             if (!IsProcessorFeaturePresent(PF_AVX_INSTRUCTIONS_AVAILABLE))
@@ -372,6 +402,7 @@ struct Dx12Interop::Impl {
         if (qEnvironmentVariableIntValue("WB_DX12_VALIDATION"))
             verify(device.As(&debug), "validation layer");
         createResources();
+        refreshBudget();
         // File loading and D3D12 pipeline creation can take hundreds of
         // milliseconds on a cold cache. Keep QRhi and scene data exclusively
         // on the render thread. The worker touches the D3D12 device only.
@@ -386,7 +417,8 @@ struct Dx12Interop::Impl {
             model.HighestShaderModel >= D3D_SHADER_MODEL_6_5 &&
             SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &caps, sizeof caps)) &&
             caps.ResourceBindingTier >= D3D12_RESOURCE_BINDING_TIER_2) {
-            const uint64_t budget = (std::min)(768ull * MiB, geometryBudget / 2);
+            // BLAS capacity is independent of transient headroom at startup.
+            const uint64_t budget = (std::min)(768ull * MiB, dedicatedBytes ? dedicatedBytes / 16 : 768ull * MiB);
             rayScene = std::make_unique<DxrScene>(device.Get(), budget);
         }
 #endif
@@ -751,7 +783,9 @@ struct Dx12Interop::Impl {
         ++stats.pending;
         return false;
     }
-    bool drop() {
+    bool drop(Limit reason = Limit::Draw) {
+        if (stats.limit == Limit::None)
+            stats.limit = reason;
         ++stats.frameDropped;
         return false;
     }
@@ -781,7 +815,9 @@ struct Dx12Interop::Impl {
             auto flags = levels > 1 ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE;
             const auto desc = imageDesc(w, h, format, flags, levels);
             const auto bytes = device->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
-            if (bytes > textureBudget - stats.textureBytes || (slot == FirstSurface && freeViews.empty()))
+            if (bytes > textureBudget - stats.textureBytes)
+                return drop(Limit::Texture);
+            if (slot == FirstSurface && freeViews.empty())
                 return drop();
             const auto props = heap();
             verify(device->CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &desc,
@@ -831,12 +867,25 @@ struct Dx12Interop::Impl {
         return stream(t, slot, src.cacheKey(), src.constBits(), src.width(), src.height(), fp ? 16 : 4,
                       UINT(src.bytesPerLine()), fp ? DXGI_FORMAT_R32G32B32A32_FLOAT : Format, slot != Sky);
     }
-    bool geometry(Range &r, const ChunkMesh &mesh) {
-        const size_t size =
-            (mesh.opaque.size() + mesh.transparent.size() + mesh.water.size()) * sizeof(Vertex) +
-            mesh.gpuIndexBytes();
-        if (size > geometryBudget || !size || (r.total && size != r.total))
+    void recycle(Buffer &buffer) {
+        const auto bytes = buffer.allocated;
+        stats.residentBytes -= bytes;
+        if (bytes && bytes <= 8 * MiB && bytes == buffer.gpu->GetDesc().Width &&
+            spareBytes + bytes <= (std::min)(uint64_t(64 * MiB), geometryBudget / 16)) {
+            spare.emplace(bytes, std::move(buffer.gpu));
+            spareBytes += bytes;
+        }
+        buffer = {};
+    }
+    bool uploadGeometry(Buffer &r, const ChunkMesh &mesh, bool water, std::vector<Buffer *> &cold) {
+        const size_t size = water ? mesh.water.size() * sizeof(Vertex)
+                                  : (mesh.opaque.size() + mesh.transparent.size()) * sizeof(Vertex) +
+                                        mesh.gpuIndexBytes();
+        if (!size || (r.total && size != r.total))
             return drop();
+        if (size > geometryBudget || size > UINT_MAX - (D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT - 1))
+            return drop(Limit::Geometry);
+        r.usedFrame = stats.frames + 1;
         if (r.uploaded == size) {
             ++stats.reuses;
             return true;
@@ -849,6 +898,10 @@ struct Dx12Interop::Impl {
             // D3D12 charges committed buffers in 64 KiB units regardless
             // of stream length. Use the entire allocation for the next cutout.
             const UINT capacity = alignUp(UINT(size), D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT);
+            while (!cold.empty() && capacity > geometryBudget - stats.residentBytes) {
+                recycle(*cold.back());
+                cold.pop_back();
+            }
             auto reuse = spare.find(capacity);
             uint64_t bytes = capacity;
             if (reuse != spare.end()) {
@@ -859,8 +912,8 @@ struct Dx12Interop::Impl {
             } else {
                 const auto desc = bufferDesc(capacity);
                 bytes = device->GetResourceAllocationInfo(0, 1, &desc).SizeInBytes;
-                if (bytes > geometryBudget - stats.residentBytes)
-                    return drop();
+                if (bytes > geometryBudget - stats.residentBytes || bytes > UINT_MAX)
+                    return drop(Limit::Geometry);
                 trimSpare(geometryBudget - stats.residentBytes - bytes);
                 const auto props = heap();
                 verify(device->CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &desc,
@@ -870,14 +923,14 @@ struct Dx12Interop::Impl {
                 ++creations;
             }
             r.generation = ++generation;
-            r.optical = std::ranges::any_of(mesh.transparent, [](const auto &v) {
+            r.optical = !water && std::ranges::any_of(mesh.transparent, [](const auto &v) {
                 return v.a == Vertex::IceSurface || v.a == Vertex::GlassSurface;
             });
             r.total = UINT(size);
             r.allocated = UINT(bytes);
             stats.residentBytes += bytes;
         }
-        // The buffer is not made drawable until all four streams are complete.
+        // The buffer is not made drawable until this stream is complete.
         // A canceled snapshot can be evicted safely after the consumer fence.
         const UINT bytes = (std::min)(UINT(size) - r.uploaded, streamLimit - cursor);
         UINT start = 0;
@@ -889,12 +942,15 @@ struct Dx12Interop::Impl {
                             reinterpret_cast<const uint8_t *>(v.data()) + (lo - start), hi - lo);
             start = end;
         };
-        chunk(mesh.opaque);
-        chunk(mesh.transparent);
-        chunk(mesh.water);
-        if (!ChunkMesh::shortIndices(mesh.opaque.size())) {
+        if (water) {
+            chunk(mesh.water);
+        } else {
+            chunk(mesh.opaque);
+            chunk(mesh.transparent);
+        }
+        if (!water && !ChunkMesh::shortIndices(mesh.opaque.size())) {
             chunk(mesh.opaqueIndices);
-        } else if (r.uploaded + bytes > start && !mesh.opaqueIndices.empty()) {
+        } else if (!water && r.uploaded + bytes > start && !mesh.opaqueIndices.empty()) {
             // All producer offsets are even. Pack just the range covered by
             // this frame, including when a page spans several submissions.
             const UINT lo = (std::max)(start, r.uploaded);
@@ -916,6 +972,12 @@ struct Dx12Interop::Impl {
         ++stats.uploads;
         return true;
     }
+    bool geometry(Range &range, const ChunkMesh &mesh, bool water, std::vector<Buffer *> &cold) {
+        if ((!mesh.opaque.empty() || !mesh.transparent.empty()) &&
+            !uploadGeometry(range.solid, mesh, false, cold))
+            return false;
+        return !water || mesh.water.empty() || uploadGeometry(range.water, mesh, true, cold);
+    }
 
     UINT dynamic(const void *data, UINT bytes, UINT alignment = 256) {
         const UINT offset = alignUp(dynamicCursor, alignment);
@@ -934,7 +996,9 @@ struct Dx12Interop::Impl {
     }
     void prepare(std::span<const MeshPtr> visible, std::span<const Draw> draws, const QImage *atlasImage,
                  const std::shared_ptr<const SeaExclusion> &sea, const QImage *skyImage, Scene &scene, const QImage *mapTint) {
+        refreshBudget();
         stats.frameDropped = visible.size() > MaxMeshes ? visible.size() - MaxMeshes : 0;
+        stats.limit = stats.frameDropped ? Limit::Draw : Limit::None;
         stats.pending = stats.visibleMeshes = stats.drawnMeshes = 0;
         stats.effectMeshes = stats.drawnEffectMeshes = 0;
         visible = visible.first((std::min)(visible.size(), MaxMeshes));
@@ -942,27 +1006,58 @@ struct Dx12Interop::Impl {
         items.reserve(MaxMeshes);
         blended.clear();
         std::set<qint64> kept;
-        for (const auto &mesh : visible)
+        const auto frame = stats.frames + 1;
+        const auto needsColor = [&](uint8_t passes) {
+            // Near casters are also ray inputs. Far shadows sample the block
+            // atlas for cutouts but never sample a terrain color page.
+            return (passes & MainPass) || (canTrace && (passes & (RayPass | NearShadowPass))) ||
+                   (scene[126] > .5f && (passes & ReflectionPass));
+        };
+        for (size_t i = 0; i < visible.size(); ++i) {
+            const auto &mesh = visible[i];
             if (mesh) {
                 const auto key = identity(mesh);
                 auto it = resident.find(key.get());
-                if (it != resident.end() && !it->second.identity.expired())
-                    it->second.usedFrame = stats.frames + 1;
-                if (!mesh->surfaceColors.isNull())
+                const Draw draw = i < draws.size() ? draws[i] : Draw{};
+                if (it != resident.end() && !it->second.identity.expired()) {
+                    auto &range = it->second;
+                    range.usedFrame = frame;
+                    if (draw.passes != Preload)
+                        range.solid.usedFrame = frame;
+                    if ((draw.passes & MainPass) && draw.water)
+                        range.water.usedFrame = frame;
+                }
+                if (!mesh->surfaceColors.isNull() &&
+                    (needsColor(draw.passes) || stats.textureBytes < textureBudget * 3 / 4))
                     kept.insert(mesh->surfaceColors.cacheKey());
             }
-        std::erase_if(resident, [&](const auto &pair) {
-            if (pair.second.usedFrame == stats.frames + 1)
-                return false;
-            const auto bytes = pair.second.allocated;
-            stats.residentBytes -= bytes;
-            if (bytes && bytes <= 8 * MiB && bytes == pair.second.gpu->GetDesc().Width &&
-                spareBytes + bytes <= (std::min)(uint64_t(64 * MiB), geometryBudget / 16)) {
-                spare.emplace(bytes, pair.second.gpu);
-                spareBytes += bytes;
+        }
+        // Do not thrash water at the frustum boundary. Only keep recent
+        // streams of still-submitted meshes, and never pin them ahead of a
+        // real draw. Map values are stable until the next prepare().
+        std::vector<Buffer *> cold;
+        uint64_t coldBytes = 0;
+        const auto coldLimit = (std::min)(uint64_t(64 * MiB), geometryBudget / 16);
+        for (auto it = resident.begin(); it != resident.end();) {
+            auto &range = it->second;
+            if (range.usedFrame != frame) {
+                recycle(range.solid);
+                recycle(range.water);
+                it = resident.erase(it);
+                continue;
             }
-            return true;
-        });
+            for (auto *buffer : {&range.solid, &range.water}) {
+                if (!buffer->gpu || buffer->usedFrame == frame)
+                    continue;
+                if (frame - buffer->usedFrame > 16 || coldBytes + buffer->allocated > coldLimit)
+                    recycle(*buffer);
+                else {
+                    cold.push_back(buffer);
+                    coldBytes += buffer->allocated;
+                }
+            }
+            ++it;
+        }
         if (resident.empty() && std::ranges::none_of(visible, [](const auto &m) { return bool(m); }))
             trimSpare(0);
         for (auto it = pages.begin(); it != pages.end();) {
@@ -1039,10 +1134,10 @@ struct Dx12Interop::Impl {
             auto &range = resident[id.get()];
             range.identity = id;
             range.usedFrame = stats.frames + 1;
-            if (!geometry(range, mesh))
+            if (!geometry(range, mesh, main && draw.water, cold))
                 continue;
             UINT colorSlot = atlas.ready ? Atlas : White;
-            if (!mesh.surfaceColors.isNull()) {
+            if (!mesh.surfaceColors.isNull() && needsColor(draw.passes)) {
                 auto &page = pages[mesh.surfaceColors.cacheKey()];
                 if (!image(page, FirstSurface, mesh.surfaceColors))
                     continue;
@@ -1086,6 +1181,7 @@ struct Dx12Interop::Impl {
         // next camera patch cannot suppress the current image or its shadows.
         if (sameFrame && !stats.pending && !stats.frameDropped && stats.completeCopies &&
             !draws.empty() && draws.back().passes == Preload) {
+            cold.clear(); // A preload may itself resume one of the cold buffers.
             streamLimit = (std::min)(UINT(FrameBytes), cursor + 4 * MiB);
             for (size_t i = (std::min)(draws.size(), visible.size()); i && draws[i-1].passes == Preload; --i) {
                 if (cursor == streamLimit || creations >= MaxNewResources ||
@@ -1097,10 +1193,11 @@ struct Dx12Interop::Impl {
                 auto &range = resident[id.get()];
                 range.identity = id;
                 range.usedFrame = stats.frames + 1;
-                if (geometry(range, *mesh) && !mesh->surfaceColors.isNull())
+                if (geometry(range, *mesh, draws[i-1].water, cold) && !mesh->surfaceColors.isNull())
                     image(pages[mesh->surfaceColors.cacheKey()], FirstSurface, mesh->surfaceColors);
             }
             stats.pending = stats.frameDropped = 0;
+            stats.limit = Limit::None;
         }
         std::stable_sort(blended.begin(), blended.end(),
                          [](const auto *a, const auto *b) { return a->distance > b->distance; });
@@ -1116,8 +1213,8 @@ struct Dx12Interop::Impl {
             if ((item.mesh->opaque.empty() && item.mesh->transparent.empty()) ||
                 !(item.draw.passes & (MainPass | RayPass | NearShadowPass))) continue;
             const UINT page = item.colorSlot < FirstSurface ? 0 : item.colorSlot - FirstSurface + 1;
-            rayInputs.push_back({item.range->gpu.Get(), item.mesh, item.draw.transform, item.draw.offsets, page,
-                                 item.range->generation});
+            rayInputs.push_back({item.range->solid.gpu.Get(), item.mesh, item.draw.transform, item.draw.offsets, page,
+                                 item.range->solid.generation});
         }
         rayFrame = rayScene->build(commands.Get(), rayInputs, QVector3D(scene[16], scene[17], scene[18]),
                                    cpu(FirstRaw), viewStride, atlas.ready ? atlasImage : nullptr);
@@ -1185,15 +1282,16 @@ struct Dx12Interop::Impl {
         const UINT a = UINT(mesh.opaque.size() * sizeof(Vertex));
         const UINT b = UINT(mesh.transparent.size() * sizeof(Vertex));
         const UINT c = UINT(mesh.water.size() * sizeof(Vertex));
-        auto base = item.range->gpu->GetGPUVirtualAddress();
-        const UINT offset = pass == Transparent ? a : pass == WaterPass ? a + b : 0;
+        const auto &buffer = pass == WaterPass ? item.range->water : item.range->solid;
+        const auto base = buffer.gpu->GetGPUVirtualAddress();
+        const UINT offset = pass == Transparent ? a : 0;
         const UINT bytes = pass == Transparent ? b : pass == WaterPass ? c : a;
         const D3D12_VERTEX_BUFFER_VIEW inputs[] = {
             {base + offset, bytes, sizeof(Vertex)},
             {upload->GetGPUVirtualAddress() + item.first, UINT(item.count * sizeof(Offset)), sizeof(Offset)}};
         commands->IASetVertexBuffers(0, 2, inputs);
         if ((pass == Shadow || pass == Opaque) && !mesh.opaqueIndices.empty()) {
-            const D3D12_INDEX_BUFFER_VIEW indices{base + a + b + c, UINT(mesh.gpuIndexBytes()),
+            const D3D12_INDEX_BUFFER_VIEW indices{base + a + b, UINT(mesh.gpuIndexBytes()),
                 ChunkMesh::shortIndices(mesh.opaque.size()) ? DXGI_FORMAT_R16_UINT : DXGI_FORMAT_R32_UINT};
             commands->IASetIndexBuffer(&indices);
             commands->DrawIndexedInstanced(UINT(mesh.opaqueIndices.size()), item.count, 0, 0, 0);
@@ -1209,7 +1307,9 @@ struct Dx12Interop::Impl {
     void shadows(Scene &scene, UINT id) {
         const bool close = id == CloseCascade;
         const UINT index = close ? 129 : 164;
-        const unsigned limit = close && !canTrace && geometryBudget >= 1024ull * MiB ? 4096u : 2048u;
+        // Keep the cascade size stable even when available memory fluctuates.
+        const bool largeAdapter = !dedicatedBytes || dedicatedBytes >= (8ull << 30);
+        const unsigned limit = close && !canTrace && largeAdapter ? 4096u : 2048u;
         const UINT size = UINT(1.f / std::clamp(scene[index], 1.f / limit, 1.f / 64.f) + .5f);
         scene[index] = 1.f / size;
         if (!refreshEffect(close ? 0 : 1) && targets[id].w == size) return;
@@ -1436,7 +1536,7 @@ struct Dx12Interop::Impl {
                 if (!it->mesh->transparent.empty()) {
                     constants(it->uniform);
                     submit(*it, Transparent);
-                    if (ray && (it->range->optical || (scene[51] > .5f && scene[128] > .5f && scene[39] > 0))) {
+                    if (ray && (it->range->solid.optical || (scene[51] > .5f && scene[128] > .5f && scene[39] > 0))) {
                         ++stats.rayDraws;
                         renderedRays = true;
                     }
@@ -1563,6 +1663,13 @@ struct Dx12Interop::Impl {
         if (!post.empty() && post.size() != 24)
             throw Failure{E_INVALIDARG, "post constants"};
         const bool staging = sameFrame && (stats.pending || stats.frameDropped);
+        if (staging && stats.frameDropped && rayScene && (stats.rayBytes || stats.rayPending || stats.raySkipped)) {
+            // A budget fallback may last indefinitely. Do not pin the last
+            // camera's BLAS and its mesh buffers while waiting for headroom.
+            rayScene->clear();
+            rayFrame = {};
+            stats.rayBytes = stats.rayInstances = stats.rayTriangles = stats.rayPending = stats.raySkipped = 0;
+        }
         std::array<float,24> effects{};
         const bool resolve = !staging && !post.empty() && (post[0] > 0 || post[3] > .5f);
         renderedRays = false;

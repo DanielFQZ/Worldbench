@@ -151,11 +151,20 @@ WB.WorkbenchWindow {
             Layout.preferredHeight: 56
             placeholderText: qsTr("输入分组说明…")
         }
-        WB.WorkbenchButton {
-            Layout.alignment: Qt.AlignRight
-            primary: true
-            text: qsTr("居中")
-            onClicked: gallery.pin = Qt.point(target.width / 2, target.height / 2)
+        RowLayout {
+            Layout.fillWidth: true
+            WB.WorkbenchButton {
+                warning: gallery.pin.x < 0
+                flat: true
+                text: warning ? qsTr("尚未放置标记") : qsTr("删除标记")
+                onClicked: gallery.pin = Qt.point(-1, -1)
+            }
+            Item { Layout.fillWidth: true }
+            WB.WorkbenchButton {
+                primary: true
+                text: qsTr("居中")
+                onClicked: gallery.pin = Qt.point(target.width / 2, target.height / 2)
+            }
         }
     }
 }

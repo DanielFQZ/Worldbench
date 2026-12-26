@@ -987,10 +987,12 @@ WorkbenchWindow {
             }
             WorkbenchButton {
                 objectName: "rendererStatusButton"
+                warning: settingsContent.rendererWarning
                 visible: Qt.platform.os === "windows" && !!win.renderViewport
                 flat: true; implicitHeight: 23; font.pixelSize: 11
                 text: ["Qt", qsTr("Wicked 加载中"), "Wicked", "Wicked · DXR", qsTr("Qt · 回退"),
-                       qsTr("Wicked · 无光追"), qsTr("Qt · 临时"), qsTr("Wicked · 远景"), qsTr("Wicked · 待用")][settingsContent.rendererStatus] || "Qt"
+                       qsTr("Wicked · 无光追"), qsTr("Qt · 临时"), qsTr("Wicked · 远景"), qsTr("Wicked · 待用"),
+                       qsTr("Qt · 网格超限"), qsTr("Qt · 纹理超限"), qsTr("Qt · 绘制超限")][settingsContent.rendererStatus] || "Qt"
                 ToolTip.visible: hovered
                 ToolTip.delay: 300
                 ToolTip.text: settingsContent.rendererStatusText

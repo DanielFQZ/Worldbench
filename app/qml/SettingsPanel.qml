@@ -11,6 +11,7 @@ Item {
     property string page: "camera"
     property var statusViewport: editor.cameraController
     readonly property int rendererStatus: statusViewport?.rendererStatus ?? 0
+    readonly property bool rendererWarning: rendererStatus === 4 || rendererStatus === 5 || rendererStatus >= 9
     readonly property string rendererStatusText: !statusViewport ? qsTr("当前页面没有 3D 视口") : [
         qsTr("当前使用 Qt，硬件光追未开启"),
         qsTr("Wicked Engine 正在加载，硬件光追尚未生效"),
@@ -20,7 +21,10 @@ Item {
         qsTr("设备或场景暂不支持硬件光追，当前使用 Wicked Engine"),
         qsTr("正在交互或准备资源，暂用 Qt，硬件光追未生效"),
         qsTr("当前使用 Wicked Engine，靠近地形或物体后自动启用光追"),
-        qsTr("当前画面没有启用光追效果。请检查环境中的光照预览、阴影和偏好设置中的间接光。")
+        qsTr("当前画面没有启用光追效果。请检查环境中的光照预览、阴影和偏好设置中的间接光。"),
+        qsTr("Wicked 网格超出显存预算。当前由 Qt 显示完整画面，硬件光追未生效。释放显存后将自动重试。"),
+        qsTr("Wicked 纹理超出显存预算。当前由 Qt 显示完整画面，硬件光追未生效。释放显存后将自动重试。"),
+        qsTr("当前场景超出 Wicked 单帧绘制限制。已切换到 Qt 显示完整画面，硬件光追未生效。")
     ][rendererStatus] || ""
     property int pageIndex: page === "camera" ? 0 : page === "performance" ? 1 : page === "shortcuts" ? 2 : 3
     component SettingRow: RowLayout {
@@ -240,7 +244,7 @@ Item {
                         visible: Qt.platform.os === "windows"
                         Layout.fillWidth: true; Layout.leftMargin: 20; Layout.rightMargin: 20
                         text: panel.rendererStatusText; wrapMode: Text.Wrap
-                        color: panel.rendererStatus === 4 || panel.rendererStatus === 5 ? Theme.warning : Theme.secondary
+                        color: panel.rendererWarning ? Theme.warning : Theme.secondary
                     }
                     SettingRow {
                         WorkbenchCheckBox { text: qsTr("4× 多重采样抗锯齿"); checked: editor.cameraController ? editor.cameraController.antialiasing : true; onToggled: if (editor.cameraController) editor.cameraController.antialiasing = checked }

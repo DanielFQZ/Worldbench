@@ -425,38 +425,74 @@ bool appendSeaSurface(ChunkMesh &mesh, const World &w, const FarTile &tile, cons
                 }
             }
     }
-    using Run = std::pair<int, int>;
-    std::map<Run, QRect> previous;
-    auto depthAt = [&](int wx, int wz) {
-        const int lx = std::clamp(wx - r.x(), 0, r.width());
-        const int lz = std::clamp(wz - r.y(), 0, r.height());
-        const int gx = r.width() > 0
-                           ? std::clamp(int(std::lround(double(lx) * grid.size / r.width())), 0, grid.size)
-                           : 0;
-        const int gz = r.height() > 0
-                           ? std::clamp(int(std::lround(double(lz) * grid.size / r.height())), 0, grid.size)
-                           : 0;
-        const float terrain = grid.heights[size_t(gz) * side + gx] - 1.f;
+    // Cache the original depth sampling coordinates, including the final
+    // world-edge column and the padded samples of a rectangular tile.
+    auto samples = [&](int count, int extent) {
+        std::vector<int> indices(count + 1);
+        for (int i = 0; i <= count; ++i)
+            indices[i] = extent > 0 ? int(std::lround(double(std::min(i, extent)) * grid.size / extent)) : 0;
+        return indices;
+    };
+    const auto xs = samples(width, r.width()), zs = samples(depth, r.height());
+    auto depthAt = [&](int x, int z) {
+        const float terrain = grid.heights[size_t(zs[z]) * side + xs[x]] - 1.f;
         return std::clamp((float(w.seaLevel) - terrain) / 64.f, 0.f, 1.f);
     };
     auto append = [&](const QRect &rect) {
         const float y = liquidSurface(w.seaLevel);
-        const float x0 = float(rect.x()), x1 = float(rect.x() + rect.width());
-        const float z0 = float(rect.y()), z1 = float(rect.y() + rect.height());
+        const float x0 = float(r.x() + rect.left()), x1 = float(r.x() + rect.right() + 1);
+        const float z0 = float(r.y() + rect.top()), z1 = float(r.y() + rect.bottom() + 1);
         auto v = [&](float x, float z, float depth) {
             return Vertex{x, y, z, 0, 1, 0, color.x(), color.y(), color.z(), depth, -1, -1};
         };
-        const float d00 = depthAt(int(std::floor(x0)), int(std::floor(z0)));
-        const float d10 = depthAt(int(std::floor(x1)), int(std::floor(z0)));
-        const float d01 = depthAt(int(std::floor(x0)), int(std::floor(z1)));
-        const float d11 = depthAt(int(std::floor(x1)), int(std::floor(z1)));
+        const float d00 = depthAt(rect.left(), rect.top());
+        const float d10 = depthAt(rect.right() + 1, rect.top());
+        const float d01 = depthAt(rect.left(), rect.bottom() + 1);
+        const float d11 = depthAt(rect.right() + 1, rect.bottom() + 1);
         mesh.water.insert(mesh.water.end(), {v(x0, z0, d00), v(x1, z1, d11), v(x1, z0, d10), v(x0, z0, d00),
                                              v(x0, z1, d01), v(x1, z1, d11)});
     };
+    // Retain the 2x2 near-shore sampling and diagonal wherever the shader
+    // interpolates a depth gradient. Only constant-depth, coplanar quads
+    // can lose their shared edge without changing any interpolated value.
+    // Join across the row first, then down adjacent rows of the same span.
+    struct Strip { QRect rect; float depth = 0; };
+    Strip row;
+    std::vector<Strip> columns(width);
+    auto flushRow = [&] {
+        if (row.rect.isEmpty()) return;
+        auto &column = columns[row.rect.left()];
+        if (!column.rect.isEmpty() && column.rect.bottom() + 1 == row.rect.top() &&
+            column.rect.right() == row.rect.right() && column.depth == row.depth) {
+            column.rect.setBottom(row.rect.bottom());
+        } else {
+            if (!column.rect.isEmpty()) append(column.rect);
+            column = row;
+        }
+        row = {};
+    };
+    auto finish = [&](const QRect &rect) {
+        const float d = depthAt(rect.left(), rect.top());
+        if (d != depthAt(rect.right() + 1, rect.top()) || d != depthAt(rect.left(), rect.bottom() + 1) ||
+            d != depthAt(rect.right() + 1, rect.bottom() + 1)) {
+            flushRow();
+            append(rect);
+        } else if (!row.rect.isEmpty() && row.rect.right() + 1 == rect.left() && row.depth == d &&
+                   row.rect.top() == rect.top() && row.rect.bottom() == rect.bottom()) {
+            row.rect.setRight(rect.right());
+        } else {
+            flushRow();
+            row = {rect, d};
+        }
+    };
+    // Row runs are already in ascending X order. A linear merge avoids a
+    // tree allocation per shallow quad on very large flat oceans.
+    std::vector<QRect> previous, current;
     for (int z = 0; z < depth; ++z) {
         if (cancelled && cancelled->load())
             return false;
-        std::map<Run, QRect> current;
+        current.clear();
+        size_t next = 0;
         auto wet = [&](int x) {
             const int wx = r.x() + x, wz = r.y() + z;
             if (!w.visiblePartition(wx,wz) || exactArea.contains(wx, wz) || std::any_of(editCutouts.begin(), editCutouts.end(),
@@ -472,29 +508,27 @@ bool appendSeaSurface(ChunkMesh &mesh, const World &w, const FarTile &tile, cons
                 continue;
             }
             const int start = x++;
-            while (x < width && wet(x) &&
-                   (depthAt(r.x() + start, r.y() + z) >= 10.f / 64.f
-                        ? depthAt(r.x() + x, r.y() + z) >= 10.f / 64.f
-                        : x - start < 2))
+            const bool deep = depthAt(start, z) >= 10.f / 64.f;
+            while (x < width && (deep ? depthAt(x, z) >= 10.f / 64.f : x - start < 2) && wet(x))
                 ++x;
-            const Run key{start, x};
-            auto found = previous.find(key);
-            if (found == previous.end() ||
-                (depthAt(r.x() + start, r.y() + z) < 10.f / 64.f && found->second.height() >= 2))
-                current.emplace(key, QRect(r.x() + start, r.y() + z, x - start, 1));
-            else {
-                auto rect = found->second;
-                rect.setHeight(rect.height() + 1);
-                current.emplace(key, rect);
-                previous.erase(found);
+            while (next < previous.size() && previous[next].left() < start)
+                finish(previous[next++]);
+            if (next < previous.size() && previous[next].left() == start &&
+                previous[next].right() + 1 == x && (deep || previous[next].height() < 2)) {
+                current.push_back(previous[next++]);
+                current.back().setBottom(z);
+            } else {
+                current.emplace_back(start, z, x - start, 1);
             }
         }
-        for (const auto &[key, rect] : previous)
-            append(rect);
-        previous = std::move(current);
+        while (next < previous.size()) finish(previous[next++]);
+        flushRow();
+        previous.swap(current);
     }
-    for (const auto &[key, rect] : previous)
-        append(rect);
+    for (const auto &rect : previous) finish(rect);
+    flushRow();
+    for (const auto &column : columns)
+        if (!column.rect.isEmpty()) append(column.rect);
     return true;
 }
 } // namespace

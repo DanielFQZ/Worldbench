@@ -594,7 +594,35 @@ QJsonObject Editor::worldInfo() const {
     QJsonObject rendering;
     if (auto *viewport = qobject_cast<Viewport *>(m_cameraController.data())) {
         auto m = viewport->renderMetrics();
+        const int status = m->rendererStatus.load();
+        const int limit = m->sharedLimit.load();
+        const bool active = m->sharedActive.load();
+        constexpr double mib = 1048576.;
         rendering = {{"cpu_submit_ms", m->submitMicros.load() / 1000.},
+                     {"renderer_mode", viewport->rendererMode()},
+                     {"renderer_status", status},
+                     {"active_renderer", active ? (status == 3 ? "wicked_dxr" : "wicked") : "qt"},
+                     {"dxr_active", active && status == 3},
+                     {"dxr_capable", m->sharedRayCapable.load()},
+                     {"dxr_pending", double(m->rayPending.load())},
+                     {"dxr_instances", double(m->rayInstances.load())},
+                     {"shared_active", active},
+                     {"shared_limit", limit == 1 ? "geometry" : limit == 2 ? "texture" : limit == 3 ? "draw" : "none"},
+                     {"shared_pending", double(m->sharedPending.load())},
+                     {"shared_frame_dropped", double(m->sharedFrameDropped.load())},
+                     {"shared_visible", double(m->sharedVisible.load())},
+                     {"shared_drawn", double(m->sharedDrawn.load())},
+                     {"shared_effect_meshes", double(m->sharedEffectMeshes.load())},
+                     {"shared_drawn_effects", double(m->sharedDrawnEffects.load())},
+                     {"shared_geometry_mib", m->sharedResidentBytes.load() / mib},
+                     {"shared_geometry_budget_mib", m->sharedGeometryBudgetBytes.load() / mib},
+                     {"shared_textures_mib", m->sharedTextureBytes.load() / mib},
+                     {"shared_texture_budget_mib", m->sharedTextureBudgetBytes.load() / mib},
+                     {"shared_frame_upload_mib", m->sharedUploadBytes.load() / mib},
+                     {"dxgi_local_budget_mib", m->localBudgetBytes.load() / mib},
+                     {"dxgi_process_usage_mib", m->localUsageBytes.load() / mib},
+                     {"shared_token", double(m->sharedToken.load())},
+                     {"shared_output_token", double(m->sharedOutputToken.load())},
                      {"upload_pending", m->renderedMeshRevision.load() != m_scene->revision},
                      {"upload_failed", m->uploadFailed.load()},
                      {"geometry_resident_mib", m->residentKiB.load() / 1024.},
