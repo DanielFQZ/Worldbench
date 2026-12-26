@@ -9,9 +9,9 @@ WB.WorkbenchWindow {
     title: "Worldbench UI"
     visible: true
     width: 380
-    height: 440
+    height: 690
     minimumWidth: 320
-    minimumHeight: 410
+    minimumHeight: 610
     property point pin: Qt.point(-1, -1)
 
     WB.ToolHeading {
@@ -101,6 +101,35 @@ WB.WorkbenchWindow {
                 text: name.text || name.placeholderText
                 textFormat: Text.PlainText
             }
+        }
+        WB.GraphGroupFrame {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 148
+            title: qsTr("节点组")
+            description: notes.text
+            Row {
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: 82
+                spacing: 8
+                Repeater {
+                    model: ["built", "pending", "error"]
+                    WB.GraphNodeBlock {
+                        required property string modelData
+                        required property int index
+                        width: 84
+                        captionWidth: width
+                        title: [qsTr("噪声"), qsTr("侵蚀"), qsTr("高度输出")][index]
+                        buildState: modelData
+                        accent: ["#64b794", "#7ba8e7", "#df887c"][index]
+                    }
+                }
+            }
+        }
+        WB.WorkbenchTextArea {
+            id: notes
+            Layout.fillWidth: true
+            Layout.preferredHeight: 56
+            placeholderText: qsTr("输入分组说明…")
         }
         WB.WorkbenchButton {
             Layout.alignment: Qt.AlignRight

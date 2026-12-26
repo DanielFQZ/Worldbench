@@ -20,6 +20,8 @@
 <file alias="PanelHeading.qml">qml/Worldbench/UI/PanelHeading.qml</file>
 <file alias="ViewportGlyph.qml">qml/Worldbench/UI/ViewportGlyph.qml</file>
 <file alias="NodeGlyph.qml">qml/Worldbench/UI/NodeGlyph.qml</file>
+<file alias="GraphNodeBlock.qml">qml/Worldbench/UI/GraphNodeBlock.qml</file>
+<file alias="NodeBuildLight.qml">qml/Worldbench/UI/NodeBuildLight.qml</file>
 <file alias="NodePaths.js">qml/Worldbench/UI/NodePaths.js</file>
 <file alias="WorkbenchIconButton.qml">qml/Worldbench/UI/WorkbenchIconButton.qml</file>
 <file alias="WorkbenchWindow.qml">qml/Worldbench/UI/WorkbenchWindow.qml</file>
@@ -57,6 +59,10 @@
 <file alias="NewWorldDialog.qml">qml/NewWorldDialog.qml</file>
 <file alias="CreationPanel.qml">qml/CreationPanel.qml</file>
 <file alias="GraphMacros.qml">qml/GraphMacros.qml</file>
+<file alias="GraphGroupFrame.qml">qml/Worldbench/UI/GraphGroupFrame.qml</file>
+<file alias="WorkbenchTextArea.qml">qml/Worldbench/UI/WorkbenchTextArea.qml</file>
+<file alias="GraphFrames.qml">qml/GraphFrames.qml</file>
+<file alias="GraphFrameInspector.qml">qml/GraphFrameInspector.qml</file>
 <file alias="PcgCanvas.qml">qml/PcgCanvas.qml</file>
 <file alias="PcgNodeBody.qml">qml/PcgNodeBody.qml</file>
 <file alias="TerrainHandlePad.qml">qml/TerrainHandlePad.qml</file>

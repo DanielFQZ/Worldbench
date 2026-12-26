@@ -18,6 +18,23 @@ Rectangle {
          return Object.assign({},s,{name:qsTranslate("Node",s.name),description:qsTranslate("Node",s.description||""),choices:choices})
      })
  }
+ property var computedStates: ({})
+ property string rejectedTarget:""
+ readonly property var buildStates: {
+     if(!rejectedTarget)return computedStates
+     const result=Object.assign(Object.create(null),computedStates)
+     result[rejectedTarget]="error"
+     return result
+ }
+ function rejectedConnection(id) {
+     if(!id)return
+     rejectedTarget=id
+     rejectionDelay.restart()
+ }
+ Timer {id:rejectionDelay;interval:1600;onTriggered:root.rejectedTarget=""}
+ function updateStates(){
+     computedStates=graph.id ? editor.graphBuildStates(graphId,terrainMode) : {}
+ }
  property string fieldSignature:""
  property string fieldSource:""
  property int previewTicket:-1
@@ -27,7 +44,7 @@ Rectangle {
      if(visible && detailId)previewDelay.restart()
      else previewDelay.stop()
  }
- onFieldSignatureChanged:queueField(false)
+ onFieldSignatureChanged:{rejectedTarget="";queueField(false);updateStates()}
  onDetailIdChanged:queueField(true)
  Timer {
      id:previewDelay
@@ -82,7 +99,9 @@ Rectangle {
  }
  function commitMove(g,ids) {
      const changes=g.nodes.filter(n=>ids.includes(n.id)).map(n=>({id:n.id,x:n.parameters.uiX,y:n.parameters.uiY}))
-     if(!editor.moveGraphNodes(g.id,terrainMode,changes))return
+     if(canvasView.frameLayer.frames.length){
+         if(!canvasView.frameLayer.moveNodes(changes,ids))return
+     }else if(!editor.moveGraphNodes(g.id,terrainMode,changes))return
      committingMove=true
      canvasView.delta=Qt.point(0,0)
      graph=g
@@ -104,10 +123,20 @@ Rectangle {
      queueField(!visible)
  }
  Component.onDestruction:finishParameter(true)
- function refresh(){if(editor.creationBusy)return;unbuilt=terrainMode && editor.terrainPending(graphId);let value=terrainMode?editor.terrainGraph(graphId):editor.graphData(graphId),sig=JSON.stringify(value);if(sig===signature)return;signature=sig;graph=value.nodes?value:{nodes:[],connections:[]}
-     fieldSignature=JSON.stringify(graph,(key,v)=>key==="uiX"||key==="uiY"?undefined:v)
+ function refresh(){
+     if(editor.creationBusy)return
+     const pending=terrainMode && editor.terrainPending(graphId)
+     const value=terrainMode ? editor.terrainGraph(graphId) : editor.graphData(graphId)
+     const sig=JSON.stringify(value)
+     const previous=unbuilt
+     unbuilt=pending
+     if(sig!==signature){
+         signature=sig
+         graph=value.nodes ? value : {nodes:[],connections:[]}
+         fieldSignature=JSON.stringify(graph,(key,v)=>key==="uiX"||key==="uiY"?undefined:v)
+     }
+     if(previous!==unbuilt)updateStates()
  }
-
  onGraphIdChanged: {
      queueField(true)
      finishParameter(true)
@@ -116,7 +145,14 @@ Rectangle {
      canvasView.resetView()
  }
  Component.onCompleted: { refresh(); canvasView.resetView() }
- Connections {target:editor;function onChanged(){root.refresh()} function onLayoutRestored(){root.refresh()}}
+ Connections {
+     target:editor
+     function onChanged(){root.refresh()}
+     function onLayoutRestored(){root.refresh();canvasView.frameLayer.reload(false)}
+     function onTerrainBuildFinished(){
+         if(root.terrainMode){root.refresh();root.updateStates()}
+     }
+ }
  function clone(){return JSON.parse(JSON.stringify(graph))}
  readonly property var catalog: {
      const entries = Object.create(null)
@@ -202,13 +238,26 @@ Rectangle {
   RowLayout {
    Layout.fillWidth:true;Layout.margins:8
    WorkbenchButton {text:qsTr("＋ 添加节点"); enabled:!!root.graph.id; onClicked:canvasView.showMenu(Qt.point(24,12))}
+   PlacementCard {
+       objectName:"pcgAddFrame"
+       title:root.width>860 ? qsTr("节点组") : ""
+       compact:true
+       glyph:"graphGroup"
+       hint:qsTr("拖到画布创建空组，单击为所选节点编组。按住 Ctrl 单击组标题可加入所选节点。")
+       enabled:!!root.graph.id && canvasView.enabled
+       dropTarget:canvasView
+       Layout.preferredHeight:Theme.controlHeight
+       Layout.preferredWidth:root.width>860 ? 106 : 54
+       onDropped:p=>canvasView.frameLayer.create(p)
+       onActivated:canvasView.frameLayer.create(null)
+   }
    Repeater {
-       model:root.width>(root.terrainMode?655:820)?root.groups:[]
+       model:root.width>(root.terrainMode?710:900)?root.groups:[]
        delegate:WorkbenchButton {
            id:categoryButton
            required property string modelData
            objectName:"nodeCategory_"+modelData
-           readonly property bool full:root.width>(root.terrainMode?945:1110)+(editor.language==="zh-CN"?0:260)
+           readonly property bool full:root.width>(root.terrainMode?1055:1220)+(editor.language==="zh-CN"?0:260)
            implicitWidth:full?Math.max(62,contentItem.implicitWidth+9):28
            flat:true;padding:3
            ToolTip.visible:hovered;ToolTip.text:qsTranslate("Category",modelData);ToolTip.delay:350;Accessible.name:ToolTip.text
@@ -222,7 +271,7 @@ Rectangle {
    }
    WorkbenchButton {text:qsTr("聚焦所选");visible:!root.terrainMode; enabled:canvasView.picked.length>0; onClicked:canvasView.frame(true)}
    WorkbenchButton {text:qsTr("显示全部"); onClicked:canvasView.frame(false)}
-   WorkbenchCheckBox {visible:root.width>(root.terrainMode?850:1020);text:qsTr("网格吸附"); checked:true; onToggled:canvasView.snapping=checked}
+   WorkbenchCheckBox {visible:root.width>(root.terrainMode?955:1130);text:qsTr("网格吸附"); checked:true; onToggled:canvasView.snapping=checked}
    WorkbenchButton {text:qsTr("拆分旧混合图");visible:root.graph.version===1 && (root.graph.nodes||[]).some(n=>n.type==="output_surface") && (root.graph.nodes||[]).some(n=>n.type==="output_scatter");onClicked:editor.splitMixedGraph(root.graphId)}
    Item {Layout.fillWidth:true}
    HelpIcon {
@@ -251,19 +300,32 @@ Rectangle {
     spacing:6
     PanelHeading {
      Layout.leftMargin:12;Layout.rightMargin:8;Layout.topMargin:6
-     title:qsTr("节点信息")+(nodeBody.current?" · "+root.singleLine(root.nodeSpec(nodeBody.current).name):"")
-     glyph:root.terrainMode?"terrain":"graph"
+     title:canvasView.frameLayer.active ? qsTr("节点组") : qsTr("节点信息")+(nodeBody.current?" · "+root.singleLine(root.nodeSpec(nodeBody.current).name):"")
+     glyph:canvasView.frameLayer.active ? "graphGroup" : root.terrainMode?"terrain":"graph"
      nodeType:nodeBody.current?.type||""
      nodeColor:canvasView.tone(nodeType)
      hint:nodeBody.current?nodeBody.hint:""
     }
     Label {
-     visible:!nodeBody.current
+     visible:!nodeBody.current && !canvasView.frameLayer.active
      Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
      text:qsTr("选择节点以预览并编辑参数")
      wrapMode:Text.Wrap;color:Theme.secondary
     }
     WorkbenchScrollView {
+     id:frameScroll
+     visible:!!canvasView.frameLayer.active
+     Layout.fillWidth:true;Layout.fillHeight:true;clip:true;contentWidth:availableWidth
+     enabled:canvasView.enabled
+     GraphFrameInspector {
+      frameModel:canvasView.frameLayer
+      x:Theme.panelInset
+      width:Math.max(0,frameScroll.availableWidth-2*Theme.panelInset)
+      onFrameIdChanged:frameScroll.contentItem.contentY=0
+     }
+    }
+    WorkbenchScrollView {
+     visible:!canvasView.frameLayer.active
      id:nodeDetailsScroll
      Layout.fillWidth:true;Layout.fillHeight:true
      clip:true;contentWidth:availableWidth

@@ -2348,16 +2348,70 @@ bool Editor::showAssetPreview(const QString &id) {
     return true;
 }
 
+namespace {
+// Empty IDs are invalid for both terrain and PCG nodes. This leaves every
+// existing node-id -> [x,y] entry readable by earlier versions of the editor.
+const QString frameKey = QStringLiteral("");
+
+bool validLayoutId(const QString &id) {
+    return id.size() <= 256 && !id.trimmed().isEmpty();
+}
+bool validCoordinate(const QJsonValue &v) {
+    return v.isDouble() && std::isfinite(v.toDouble()) && std::abs(v.toDouble()) <= 1e7;
+}
+bool validFrames(const QJsonArray &frames) {
+    if (frames.size() > 256) return false;
+    QSet<QString> ids, assigned;
+    qsizetype characters = 0;
+    for (const auto value : frames) {
+        const auto frame = value.toObject();
+        const auto id = frame["id"].toString();
+        const auto color = frame["color"].toInt(-1);
+        if (frame.size() != 9 || !validLayoutId(id) || ids.contains(id) ||
+            !frame["title"].isString() || frame["title"].toString().size() > 96 ||
+            !frame["text"].isString() || frame["text"].toString().size() > 2048 ||
+            color < 0 || color > 5 || !frame["members"].isArray() ||
+            !validCoordinate(frame["x"]) || !validCoordinate(frame["y"]) ||
+            !validCoordinate(frame["width"]) || frame["width"].toDouble() < 1 ||
+            !validCoordinate(frame["height"]) || frame["height"].toDouble() < 1)
+            return false;
+        ids.insert(id);
+        characters += frame["title"].toString().size() + frame["text"].toString().size();
+        if (characters > 65536) return false;
+        // Membership survives deletion and undo of nodes, so allow missing
+        // IDs while enforcing one owner per node across all frames.
+        for (const auto member : frame["members"].toArray()) {
+            const auto node = member.toString();
+            if (!validLayoutId(node) || assigned.contains(node) || assigned.size() >= 1024)
+                return false;
+            assigned.insert(node);
+        }
+    }
+    return true;
+}
+} // namespace
+
 // A graph's local arrangement is independent of its generation and library revisions.
 QString Editor::layoutKey(const QString &id,bool terrain) const {
     const auto identity=m_sharedLibraryPath+(terrain?"/terrain/":"/graph/")+id;
     return "canvas/"+QString::fromLatin1(QCryptographicHash::hash(identity.toUtf8(),QCryptographicHash::Sha256).toHex());
 }
+QJsonObject Editor::graphLayout(const QString &key) const {
+    if (!m_positions.contains(key)) {
+        auto layout = QJsonDocument::fromJson(QSettings().value(key).toByteArray()).object();
+        const auto groups = layout.value(frameKey);
+        if (!groups.isUndefined() && (!groups.isArray() || !validFrames(groups.toArray())))
+            layout.remove(frameKey);
+        m_positions.insert(key, layout);
+    }
+    return m_positions.value(key);
+}
+QVariantList Editor::graphFrames(const QString &id, bool terrain) const {
+    if (!validLayoutId(id)) return {};
+    return graphLayout(layoutKey(id, terrain)).value(frameKey).toArray().toVariantList();
+}
 QVariantMap Editor::positionedGraph(QJsonObject graph,bool terrain) const {
-    const auto key=layoutKey(graph["id"].toString(),terrain);
-    if (!m_positions.contains(key))
-        m_positions.insert(key,QJsonDocument::fromJson(QSettings().value(key).toByteArray()).object());
-    const auto positions=m_positions.value(key);
+    const auto positions = graphLayout(layoutKey(graph["id"].toString(), terrain));
     if (positions.isEmpty()) return graph.toVariantMap();
     auto nodes=graph["nodes"].toArray();
     for (int k=0;k<nodes.size();++k) {
@@ -2384,25 +2438,41 @@ void Editor::flushPositions() {
         settings.setValue(key,QJsonDocument(m_positions.value(key)).toJson(QJsonDocument::Compact));
     m_pendingPositions.clear();
 }
-bool Editor::moveGraphNodes(const QString &id,bool terrain,const QVariantList &positions) {
-    if (id.isEmpty() || positions.isEmpty() || positions.size()>256 || commandBusy()) return false;
-    const auto key=layoutKey(id,terrain);
-    const auto previous=m_positions.value(key);
-    auto next=previous;
-    for (auto value:positions) {
-        auto row=value.toMap();
-        const auto node=row["id"].toString();
-        double x=row["x"].toDouble(),y=row["y"].toDouble();
-        if (node.isEmpty() || !std::isfinite(x) || !std::isfinite(y) ||
-            std::abs(x)>1e7 || std::abs(y)>1e7) return false;
-        next[node]=QJsonArray{x,y};
+bool Editor::moveGraphNodes(const QString &id, bool terrain, const QVariantList &positions) {
+    return !positions.isEmpty() && commitGraphLayout(id, terrain, positions, nullptr);
+}
+bool Editor::setGraphFrames(const QString &id, bool terrain, const QVariantList &frames,
+                            const QVariantList &positions) {
+    return commitGraphLayout(id, terrain, positions, &frames);
+}
+bool Editor::commitGraphLayout(const QString &id, bool terrain, const QVariantList &positions,
+                               const QVariantList *frames) {
+    if (!validLayoutId(id) || positions.size() > 256 || commandBusy()) return false;
+    const auto key = layoutKey(id, terrain);
+    const auto previous = graphLayout(key);
+    auto next = previous;
+    if (frames) {
+        if (frames->size() > 256) return false;
+        const auto groups = QJsonArray::fromVariantList(*frames);
+        if (!validFrames(groups)) return false;
+        if (groups.isEmpty()) next.remove(frameKey);
+        else next[frameKey] = groups;
     }
-    if (previous==next) return true;
-    m_history.erase(m_history.begin()+m_cursor,m_history.end());
-    m_history.push_back({{},m_state,m_state,key,previous,next});
-    if (m_history.size()>64) m_history.erase(m_history.begin());
-    m_cursor=int(m_history.size());
-    storePositions(key,next);
+    QSet<QString> moved;
+    for (const auto &value : positions) {
+        const auto row = QJsonObject::fromVariantMap(value.toMap());
+        const auto node = row["id"].toString();
+        if (!validLayoutId(node) || moved.contains(node) ||
+            !validCoordinate(row["x"]) || !validCoordinate(row["y"])) return false;
+        next[node] = QJsonArray{row["x"], row["y"]};
+        moved.insert(node);
+    }
+    if (previous == next) return true;
+    m_history.erase(m_history.begin() + m_cursor, m_history.end());
+    m_history.push_back({{}, m_state, m_state, key, previous, next});
+    if (m_history.size() > 64) m_history.erase(m_history.begin());
+    m_cursor = int(m_history.size());
+    storePositions(key, next);
     emit placementChanged();
     return true;
 }

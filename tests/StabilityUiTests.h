@@ -1,5 +1,6 @@
 #pragma once
 #include <QQmlComponent>
+#include <QColor>
 #include <QTimer>
 #include <QPointer>
 #include <memory>
@@ -743,6 +744,78 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
                   field->property("source").toUrl()==QUrl(editor.pcgPreview(dense.id,"perlin5")),
                   "rapid selection shows only the final node's parameters and preview");
             evidence("pcg-dense");
+            {
+                const auto fitZoom=canvas->property("zoom");
+                const auto fitPan=canvas->property("pan");
+                const auto states=item->property("computedStates");
+                const auto setZoom=[&](double factor) {
+                    canvas->setProperty("zoom",factor);
+                    canvas->setProperty("pan",QPointF(28,(canvas->height()-factor*936)/2));
+                };
+                // Isolate the status display from asynchronous evaluation. The
+                // graph tests cover invalidation and successful field builds.
+                item->setProperty("computedStates",QVariantMap{{"perlin5","built"},{"remap5","error"}});
+                auto *block=named("pcgBlock_perlin5"), *caption=named("pcgBlockLabel_perlin5");
+                auto *fullLight=named("pcgBuildLight_perlin5"), *compactLight=named("pcgBlockLight_perlin5");
+                auto *failed=named("pcgBlockLight_remap5"), *pending=named("pcgBlockLight_curve5");
+                auto *path=named("pcgWire_remap5_value"), *blockInput=named("pcgPin_remap5:value");
+                auto *blockOutput=named("pcgPin_perlin5:out"), *socketLabel=named("pcgPinLabel_perlin5:out");
+                check(block && caption && fullLight && compactLight && failed && pending &&
+                      path && blockInput && blockOutput && socketLabel,"shared graph block and status lights available");
+                setZoom(.65);
+                check(!block->isVisible() && fullLight->isVisible() && fullLight->property("buildState").toString()=="built" &&
+                      socketLabel->isVisible(),"full cards show status and labels at 65 percent");
+                setZoom(.45);
+                check(block->isVisible() && caption->isVisible() && compactLight->isVisible() &&
+                      !fullLight->isVisible() && !socketLabel->isVisible() &&
+                      caption->mapToItem(block,{0,caption->height()/2}).y()>block->height() &&
+                      !caption->property("text").toString().isEmpty(),"compact names below category blocks");
+                auto lightColor=[](QQuickItem *p){return p->property("color").value<QColor>();};
+                const auto green=lightColor(compactLight),red=lightColor(failed),yellow=lightColor(pending);
+                check(green==lightColor(fullLight) && green.green()>green.red() && red.red()>red.green() &&
+                      yellow.red()>yellow.blue() && yellow.green()>yellow.blue() &&
+                      pending->property("buildState").toString()=="pending" && failed->property("buildState").toString()=="error",
+                      "green built, yellow unbuilt and red failed status lights");
+                auto endpointsMatch=[&]{
+                    return (center(blockOutput)-path->mapToScene(path->property("a").toPointF()).toPoint()).manhattanLength()<=1 &&
+                           (center(blockInput)-path->mapToScene(path->property("b").toPointF()).toPoint()).manhattanLength()<=1;
+                };
+                check(blockInput->isVisible() && blockOutput->isVisible() && endpointsMatch(),
+                      "compact wire terminates on both visible sockets");
+                item->setProperty("computedStates",states);
+                check(failed->property("buildState").toString()=="built" && compactLight->property("buildState").toString()=="built",
+                      "real PCG compiler marks the active branch green");
+                dragPort(pin("curve5:out"),center(blockInput));
+                check(failed->property("buildState").toString()=="error" && editor.world().creation==denseBefore,
+                      "a cycle flashes red at the drop target and preserves the valid graph");
+                evidence("pcg-dense-blocks");
+                check(QTest::qWaitFor([&]{return failed->property("buildState").toString()=="built";},3000),
+                      "rejected wire restores the actual compiled state");
+                setZoom(.32);
+                QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,center(blockOutput));
+                check(canvas->property("mode").toString()=="wire" && caption->isVisible() && endpointsMatch(),
+                      "compact socket starts wiring at 32 percent");
+                QTest::keyClick(window,Qt::Key_Escape);
+                QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,center(blockOutput));
+                setZoom(.30);
+                check(block->isVisible() && path->isVisible() && !caption->isVisible() && !compactLight->isVisible() &&
+                      !blockInput->isVisible() && !blockOutput->isVisible() && endpointsMatch(),
+                      "overview draws blocks and wires without names, lights or ports");
+                evidence("pcg-dense-overview");
+                setZoom(.15);
+                selectCard("remap5");
+                check(item->property("selected").toString()=="remap5","overview can select a block at minimum zoom");
+                const auto grabPoint=center(block);
+                QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,grabPoint);
+                QTest::mouseMove(window,grabPoint+QPoint(12,9),20);
+                check(canvas->property("mode").toString()=="move" && endpointsMatch(),
+                      "overview drag keeps the wire attached without hitting invisible pins");
+                QTest::keyClick(window,Qt::Key_Escape);
+                QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,grabPoint+QPoint(12,9));
+                canvas->setProperty("zoom",fitZoom);
+                canvas->setProperty("pan",fitPan);
+                check(editor.world().creation==denseBefore,"zoom and cancelled grabs preserve the saved graph");
+            }
             selectCard("output_scatter5");
             check(QTest::qWaitFor([&]{
                 auto *spacing=named("pcgParameter_spacing");

@@ -2,9 +2,11 @@ module Worldbench.UI
 Arithmetic 1.0 Arithmetic.js
 BlueProgressBar 1.0 BlueProgressBar.qml
 ContextAction 1.0 ContextAction.qml
+GraphNodeBlock 1.0 GraphNodeBlock.qml
 HelpIcon 1.0 HelpIcon.qml
 MenuHighlight 1.0 MenuHighlight.qml
 MenuSurface 1.0 MenuSurface.qml
+NodeBuildLight 1.0 NodeBuildLight.qml
 NodeGlyph 1.0 NodeGlyph.qml
 NodePaths 1.0 NodePaths.js
 PanelHeading 1.0 PanelHeading.qml
@@ -27,3 +29,5 @@ WorkbenchSpinBox 1.0 WorkbenchSpinBox.qml
 WorkbenchTabButton 1.0 WorkbenchTabButton.qml
 WorkbenchTextField 1.0 WorkbenchTextField.qml
 WorkbenchWindow 1.0 WorkbenchWindow.qml
+GraphGroupFrame 1.0 GraphGroupFrame.qml
+WorkbenchTextArea 1.0 WorkbenchTextArea.qml

@@ -1,5 +1,6 @@
 #pragma once
 #include <QImage>
+#include "GraphLayoutTests.h"
 static void runTerrainEditingChecks(Editor &editor, QQuickWindow *window) {
     auto *view = window->findChild<Viewport *>("voxelViewport");
     QSignalSpy failures(&editor, &Editor::failure);
@@ -23,6 +24,7 @@ static void runTerrainEditingChecks(Editor &editor, QQuickWindow *window) {
     view->applyCamera({{"position", QJsonArray{0, 50, 0}}, {"yaw", 90}, {"pitch", -20}});
     editor.setPreviewCenter(0, 0);
     settle();
+    checkGraphLayout(editor);
     const auto baseline = editor.world().heights;
     const auto generated = editor.world().generated;
     const auto radius = editor.exactRadiusChunks();

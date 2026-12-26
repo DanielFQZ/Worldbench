@@ -1,4 +1,5 @@
 #include "Editor.h"
+#include "GraphBuildStates.h"
 #include "Viewport.h"
 #include "core/TerrainColor.h"
 #include <QFileInfo>
@@ -619,6 +620,19 @@ QVariantMap Editor::terrainGraph(const QString &id) const {
 bool Editor::terrainPending(const QString &id) const {
     for(auto &i:m_world.heights.instances)if(i.id==id)return !i.draft.isEmpty();
     return false;
+}
+QVariantMap Editor::graphBuildStates(const QString &id, bool terrain) const {
+    if (terrain) {
+        for (const auto &instance : m_world.heights.instances) {
+            if (instance.id != id) continue;
+            const bool failed = m_terrainJob["kind"] == "terrain" && m_terrainJob["id"] == id &&
+                m_terrainJob["state"] == "failed" && m_terrainJob["source_revision"].toDouble() == double(m_revision);
+            return wb::graphbuild::terrainStates(instance, failed);
+        }
+    } else if (const auto *graph = wb::libraryGraph(m_world.creation, id)) {
+        return wb::graphbuild::pcgStates(*graph);
+    }
+    return {};
 }
 bool Editor::stageTerrain(const QString &id,const QVariantMap &graph) {
     if(commandBusy() || generatingTerrain())return false;

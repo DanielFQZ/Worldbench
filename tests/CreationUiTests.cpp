@@ -174,6 +174,77 @@ int main(int argc, char **argv) {
                 auto &layers=editor.assetInspector()->world().heights.instances;
                 return !layers.empty()&&layers.front().previewMode==2 && bool(layers.front().previewField);
             },10000),"preview field overlays final relief");
+            // These are layout operations. They must not invalidate the terrain or change its recipe.
+            const auto frames=[&]{return editor.graphFrames(id,true);};
+            const auto area=[&](const QString &key){return findItem(findItem,board,key);};
+            const auto center=[](QQuickItem *item){return item->mapToScene(item->boundingRect().center()).toPoint();};
+            const auto dragFrame=[&](QPoint from,QPoint to){
+                QTest::mousePress(window,Qt::LeftButton,{},from);
+                QTest::mouseMove(window,(from+to)/2,25);
+                QTest::mouseMove(window,to,25);
+                QTest::mouseRelease(window,Qt::LeftButton,{},to);
+            };
+            auto *entry=area("pcgAddFrame");
+            check(entry && frames().isEmpty(),"group tool available on new terrain");
+            const auto empty=canvas->mapToScene({canvas->width()*.46,canvas->height()*.15}).toPoint();
+            dragFrame(center(entry),empty);
+            check(QTest::qWaitFor([&]{return frames().size()==1 && area("frameTitle");},2000),
+                  "drop an empty group and open its inspector");
+            auto group=[&]{return frames().value(0).toMap();};
+            auto header=[&]{
+                auto *f=area("groupFrame_"+group()["id"].toString());
+                check(f,"visible group header");
+                return f->mapToScene({60,17}).toPoint();
+            };
+            check(group()["members"].toStringList().isEmpty(),"empty drop keeps nodes outside");
+            auto *title=area("frameTitle"), *notes=area("frameNotes");
+            check(title && notes,"title and description available");
+            title->setProperty("text","Coast");
+            QMetaObject::invokeMethod(title,"editingFinished");
+            notes->setProperty("text","Source\nProfile");
+            QMetaObject::invokeMethod(notes,"editingFinished");
+            check(group()["title"]=="Coast" && group()["text"]=="Source\nProfile","group label and multiline notes persist");
+            auto *shape=area("pcgNode_shore");
+            check(shape,"shape card");
+            QTest::mouseClick(window,Qt::LeftButton,{},shape->mapToScene({65,15}).toPoint());
+            QTest::mouseClick(window,Qt::LeftButton,Qt::ControlModifier,header());
+            check(group()["members"].toStringList()==QStringList{"shore"},"assign selection to existing group");
+            const auto inside=area("pcgNode_shore")->mapToScene({65,15}).toPoint();
+            const auto outside=inside+QPoint(0,158);
+            dragFrame(inside,outside);
+            check(group()["members"].toList().isEmpty(),"drop outside removes group membership");
+            dragFrame(area("pcgNode_shore")->mapToScene({65,15}).toPoint(),inside);
+            check(group()["members"].toStringList()==QStringList{"shore"},"drag back into group rejoins it");
+            editor.undo();
+            editor.undo();
+            check(group()["members"].toStringList()==QStringList{"shore"},"undo restores initial membership");
+            QTest::mouseClick(window,Qt::LeftButton,{},header());
+            const auto initialFrame=group();
+            const auto beforeMove=editor.terrainGraph(id);
+            const auto start=header();
+            dragFrame(start,start+QPoint(24,23));
+            check(group()["x"]!=initialFrame["x"] && editor.terrainGraph(id)!=beforeMove,"move frame with member");
+            editor.undo();
+            check(group()==initialFrame && editor.terrainGraph(id)==beforeMove,"one undo restores node and group");
+            editor.redo();
+            check(group()!=initialFrame && editor.terrainGraph(id)!=beforeMove,"redo moves frame and node");
+            editor.undo();
+            QTest::mouseClick(window,Qt::LeftButton,{},header());
+            auto *backdrop=area("groupFrame_"+group()["id"].toString());
+            check(backdrop,"group frame ready to resize");
+            const auto corner=backdrop->mapToScene({backdrop->width()-6,backdrop->height()-6}).toPoint();
+            dragFrame(corner,corner+QPoint(38,34));
+            check(group()["width"].toDouble()>initialFrame["width"].toDouble() && editor.terrainGraph(id)==beforeMove,
+                  "resizing a frame leaves the recipe intact");
+            if(qEnvironmentVariableIsSet("WB_CHROME_EVIDENCE"))
+                check(window->grabWindow().save(qEnvironmentVariable("WB_CHROME_EVIDENCE")+"/terrain-group.png"),"group capture");
+            QTest::keyClick(window,Qt::Key_Delete);
+            check(frames().isEmpty() && editor.terrainGraph(id)==beforeMove,"dissolve group without deleting members");
+            editor.undo();
+            check(frames().size()==1 && group()["title"]=="Coast","restore frame and text");
+            QTest::mouseClick(window,Qt::LeftButton,{},header());
+            QTest::keyClick(window,Qt::Key_Delete);
+            check(frames().isEmpty(),"remove restored group");
             // Fill the workspace with parameter-heavy branches at their saved positions.
             auto dense=after;
             auto cards=dense.value("nodes").toList(), wires=dense.value("connections").toList();

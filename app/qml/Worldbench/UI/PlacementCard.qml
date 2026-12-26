@@ -14,6 +14,7 @@ Rectangle {
     property bool selected: false
     property bool compact: false
     signal dropped(point position)
+    signal activated()
 
     implicitWidth: row.implicitWidth + 2 * row.anchors.margins
     implicitHeight: Theme.placementHeight
@@ -74,6 +75,7 @@ Rectangle {
         onCanceled: dragging = false
         onReleased: mouse => {
             const target = card.dropTarget
+            if(!dragging && containsMouse)card.activated()
             const drop = dragging && card.visible && card.enabled && target && target.visible
             dragging = false
             if (!drop) return

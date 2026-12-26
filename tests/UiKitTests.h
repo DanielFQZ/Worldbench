@@ -21,7 +21,8 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                 property bool valid: heading.height === WB.Theme.headingHeight + 1 &&
                     spin.implicitHeight === WB.Theme.controlHeight &&
                     card.implicitHeight === WB.Theme.placementHeight &&
-                    spin.value === 24 && WB.Arithmetic.calculate("(32+4)/3") === 12
+                    node.buildLight.buildState === "built" && group.description === notes.text &&
+                    light.buildState === "pending" && spin.value === 24 && WB.Arithmetic.calculate("(32+4)/3") === 12
                 WB.ToolHeading {
                     id: heading
                     width: parent.width
@@ -37,6 +38,12 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                     }
                     WB.WorkbenchSpinBox { id: spin; value: WB.Arithmetic.calculate("3*8") }
                     WB.WorkbenchTextField {}
+                    WB.WorkbenchTextArea { id: notes; text: "Line one\nLine two" }
+                    WB.GraphGroupFrame {
+                        id: group; title: "Sources"; description: notes.text
+                        WB.GraphNodeBlock { id: node; title: "Noise"; buildState: "built" }
+                        WB.NodeBuildLight { id: light }
+                    }
                     WB.WorkbenchComboBox { model: ["a","b"] }
                     WB.WorkbenchButton { text: "Button" }
                     WB.WorkbenchCheckBox {}

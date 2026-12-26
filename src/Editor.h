@@ -302,11 +302,15 @@ class Editor : public QObject {
             m_creationControl->cancelled = true;
     }
     Q_INVOKABLE bool moveGraphNodes(const QString &id, bool terrain, const QVariantList &positions);
+    Q_INVOKABLE QVariantList graphFrames(const QString &id, bool terrain) const;
+    Q_INVOKABLE bool setGraphFrames(const QString &id, bool terrain, const QVariantList &frames,
+                                    const QVariantList &positions);
     Q_INVOKABLE int requestFields(const QString &graphId, const QStringList &nodeIds, bool terrain);
     Q_INVOKABLE QVariantMap terrainGraph(const QString &id) const;
     Q_INVOKABLE QVariantList terrainTypes() const;
     Q_INVOKABLE bool stageTerrain(const QString &id,const QVariantMap &graph);
     Q_INVOKABLE bool terrainPending(const QString &id) const;
+    Q_INVOKABLE QVariantMap graphBuildStates(const QString &id, bool terrain) const;
     Q_INVOKABLE void generateTerrain(const QString &id, const QVariantMap &graph, int style = 0,int edge=0);
     Q_INVOKABLE void cancelTerrainGeneration();
     Q_INVOKABLE void chooseTerrainBitmap(const QString &id,const QString &node,const QUrl &file,bool embed=false);
@@ -656,6 +660,9 @@ class Editor : public QObject {
     bool flushTerrainDrafts();
     bool applyTerrainDraft(const Entry &entry, bool forward);
     QString layoutKey(const QString &id,bool terrain) const;
+    QJsonObject graphLayout(const QString &key) const;
+    bool commitGraphLayout(const QString &id, bool terrain, const QVariantList &positions,
+                           const QVariantList *frames);
     QVariantMap positionedGraph(QJsonObject graph,bool terrain) const;
     void storePositions(const QString &key,const QJsonObject &positions);
     mutable QHash<QString,QJsonObject> m_positions;

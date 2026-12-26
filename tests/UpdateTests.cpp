@@ -109,11 +109,11 @@ public:
             check(service.parseRelease(manifest().replace("0.26.3-pre.2", "1.2.0-pre.1"), true) &&
                   service.updateAvailable() && service.latestVersion()=="v1.2.0-pre.1",
                   "1.1.0 accepts the next minor preview");
-            const auto preview = manifest().replace("0.26.3-pre.2", "1.2.0-pre.7");
+            const auto preview = manifest().replace("0.26.3-pre.2", "1.2.0-pre.8");
             check(service.parseRelease(preview, true) && service.updateAvailable(), "1.1.0 accepts the node inspector preview");
-            service.m_currentVersion = "1.2.0-pre.6";
-            check(service.parseRelease(preview, true) && service.updateAvailable(), "pre.6 can update to pre.7");
             service.m_currentVersion = "1.2.0-pre.7";
+            check(service.parseRelease(preview, true) && service.updateAvailable(), "pre.7 can update to pre.8");
+            service.m_currentVersion = "1.2.0-pre.8";
             check(service.parseRelease(preview, true) && !service.updateAvailable(), "the installed preview is current");
         }
         for (const auto response : {Response{404, "not found", {}}, Response{200, "invalid", {}},

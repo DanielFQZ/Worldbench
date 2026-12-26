@@ -1,3 +1,4 @@
+#include "GraphBuildStates.h"
 #include "core/Mesh.h"
 #include "core/MinecraftExport.h"
 #include "core/Project.h"
@@ -26,6 +27,77 @@ int main(int argc, char **argv) {
     try {
         const QString base = app.arguments().value(1, temporary.path());
         check(QDir().mkpath(base), "fixture output");
+        {
+            using namespace wb::graphbuild;
+            wb::TerrainInstance terrain;
+            terrain.id = "lights";
+            wb::PcgGraph graph;
+            graph.id = terrain.id;
+            graph.nodes = {{"a", "constant", {{"value", .25}}}, {"mask", "invert", {}},
+                           {"height", "output_height", {}}, {"b", "constant", {}},
+                           {"wet", "output_wetness", {}}, {"unused", "perlin", {}}};
+            graph.connections = {{"a", "value", "mask", "value"}, {"mask", "value", "height", "value"},
+                                 {"b", "value", "wet", "value"}};
+            terrain.draft = graph.toJson();
+            auto states = terrainStates(terrain);
+            check(states["height"] == "pending" && states["a"] == "pending", "missing raster is not built");
+            std::atomic_bool stop{false};
+            QString error;
+            check(wb::bakeTerrain(terrain, graph.toJson(), error, stop, 16), "build graph with independent outputs");
+            states = terrainStates(terrain);
+            check(states["mask"] == "built" && states["height"] == "built" && states["wet"] == "built" &&
+                  states["unused"] == "pending", "only evaluated branches are built");
+            graph.nodes[0].parameters["uiX"] = 25;
+            graph.nodes[1].parameters["uiY"] = -32;
+            std::swap(graph.connections[0], graph.connections[1]);
+            terrain.draft = graph.toJson();
+            check(terrainStates(terrain) == states, "layout and link ordering preserve the bake");
+            graph.nodes[0].parameters["value"] = .5;
+            terrain.draft = graph.toJson();
+            states = terrainStates(terrain);
+            check(states["a"] == "pending" && states["mask"] == "pending" && states["height"] == "pending" &&
+                  states["wet"] == "built", "editing a source invalidates only its branch");
+            states = terrainStates(terrain, true);
+            check(states["height"] == "error" && states["wet"] == "built", "failed edit retains independent output");
+            graph.connections[1].fromNode = "b";
+            terrain.draft = graph.toJson();
+            states = terrainStates(terrain);
+            check(states["b"] == "built" && states["mask"] == "pending" && states["height"] == "pending",
+                  "rewiring an existing source invalidates consumers");
+            check(wb::bakeTerrain(terrain, graph.toJson(), error, stop, 16), "rebuild after rewiring");
+            states = terrainStates(terrain);
+            check(states["height"] == "built" && states["a"] == "pending", "rebuild excludes disconnected branch");
+            graph.nodes[3].type = "image_input";
+            terrain.draft = graph.toJson();
+            states = terrainStates(terrain);
+            check(states["b"] == "error" && states["mask"] == "error" && states["height"] == "error" &&
+                  states["wet"] == "error", "missing image blocks every downstream output");
+            graph.nodes[3].type = "constant";
+            graph.connections.pop_back();
+            terrain.draft = graph.toJson();
+            states = terrainStates(terrain);
+            check(states["height"] == "built" && states["wet"] == "error" &&
+                  !wb::bakeTerrain(terrain, graph.toJson(), error, stop, 16), "channel input required by actual bake");
+            terrain.draft = {};
+            terrain.channels[0].reset();
+            states = terrainStates(terrain);
+            check(states["wet"] == "pending" && states["height"] == "built" && states["b"] == "built",
+                  "a missing output raster does not discard a shared source");
+            graph.version = 2;
+            graph.surfaceMaterial = true;
+            graph.nodes = {{"a", "constant", {}}, {"surface", "output_surface", {}}, {"idle", "multiply", {}}};
+            graph.connections = {{"a", "value", "surface", "value"}};
+            states = pcgStates(graph);
+            check(states["surface"] == "built" && states["a"] == "built" && states["idle"] == "pending",
+                  "committed material uses only the compiled output chain");
+            graph.nodes[1].type = "output_scatter";
+            check(pcgStates(graph)["surface"] == "error", "compiler rejects scatter in a surface material");
+            graph.surfaceMaterial = false;
+            graph.connections.clear();
+            states = pcgStates(graph);
+            check(states["surface"] == "built" && states["a"] == "pending",
+                  "unconnected PCG output uses a legal default");
+        }
         {
             wb::WorldOptions options{257, -12345, 12, 70, 64, false, 193};
             auto noise = wb::World::create(options), repeat = wb::World::create(options);

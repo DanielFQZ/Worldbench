@@ -6,6 +6,7 @@ import "Theme.js" as Theme
 
 Rectangle {
     id: board
+    readonly property alias frameLayer: frameLayerItem
     objectName: "pcgCanvas"
     required property var host
     readonly property var graph: host.graph
@@ -14,7 +15,13 @@ Rectangle {
     readonly property int minCardWidth: 202
     readonly property int cardPadding: 12
     readonly property int snapRadius: 32
-    readonly property int pinY: 53
+    // The saved footprint never changes. Pins, rendering and hit testing use
+    // the same inset within it, including when dragging from the add menu.
+    readonly property bool compact: zoom < .65
+    readonly property bool overview: zoom < .32
+    readonly property int blockInset: compact ? 26 : 0
+    readonly property int pinY: compact ? 18 : 53
+    function blockHeight(r) { return compact ? r.portHeight - 36 : r.portHeight }
     readonly property int rowStep: 26
     readonly property int maxPullX: 30
     FontMetrics { id: labelMetrics }
@@ -34,7 +41,7 @@ Rectangle {
         for (let i=0; i<labels.length; ++i)
             content = Math.max(content,labelMetrics.advanceWidth(labels[i]) + (i===0 ? outWidth : 0))
         // Cap even user-defined macro labels inside the original 256-unit column pitch.
-        const width = Math.min(232, Math.ceil(Math.max(minCardWidth, titleMetrics.advanceWidth(title)+48, content+2*cardPadding+2)))
+        const width = Math.min(232, Math.ceil(Math.max(minCardWidth, titleMetrics.advanceWidth(title)+64, content+2*cardPadding+2)))
         return {width:width, title:title, labels:labels, inputs:spec.inputs, output:output,
                 outLabel:outLabel, summary:summary,
                 portHeight:72 + rowStep * Math.max(0, spec.inputs.length - 1)}
@@ -144,12 +151,14 @@ Rectangle {
     function position(id) {
         const row = table[id]
         if (!row) return Qt.point(0,0)
+        if(frameLayerItem?.moving && frameLayerItem.active?.members.includes(id))
+            return Qt.point(row.x+frameLayerItem.shift.x,row.y+frameLayerItem.shift.y)
         const moving = mode === "move" && picked.includes(id)
         return Qt.point(row.x + (moving ? delta.x : 0), row.y + (moving ? delta.y : 0))
     }
     function pin(id, output, index) {
         const p = position(id)
-        return Qt.point(p.x + (output ? table[id].width : 0), p.y + pinY + index * rowStep)
+        return Qt.point(p.x + (output ? table[id].width-blockInset : blockInset), p.y + pinY + index * rowStep)
     }
     function socket(id, output, port) {
         return {id:id, output:output, port:port, key:id+":"+(output ? "out" : port)}
@@ -169,13 +178,18 @@ Rectangle {
                 const row = table[nodes[i].id]
                 if (Number(picked.includes(row.id)) !== layer) continue
                 const x = q.x - row.x, y = q.y - row.y
-                if (x < -margin || x > row.width+margin || y < 0 || y > row.portHeight) continue
-                if (row.output && Math.abs(x-row.width) <= margin && Math.abs(y-pinY) <= margin)
+                if (x < -margin || x > row.width+margin || y < 0 || (!compact && y > row.portHeight)) continue
+                if (compact && y > blockHeight(row)) {
+                    if (!overview && x >= 0 && x <= row.width && y <= blockHeight(row)+16/zoom)
+                        return {id:row.id}
+                    continue
+                }
+                if (!overview && row.output && Math.abs(x-row.width+blockInset) <= margin && Math.abs(y-pinY) <= margin)
                     return {pin:socket(row.id,true,"value"), id:row.id}
                 const k = Math.round((y-pinY)/rowStep)
-                if (Math.abs(x) <= margin && k >= 0 && k < row.inputs.length && Math.abs(y-pinY-k*rowStep) <= margin)
+                if (!overview && Math.abs(x-blockInset) <= margin && k >= 0 && k < row.inputs.length && Math.abs(y-pinY-k*rowStep) <= margin)
                     return {pin:socket(row.id,false,row.inputs[k]), id:row.id}
-                if (x >= 0 && x <= row.width) return {id:row.id}
+                if (x >= blockInset && x <= row.width-blockInset) return {id:row.id}
             }
         }
         return {}
@@ -190,9 +204,9 @@ Rectangle {
         for (const n of nodes) {
             const r = table[n.id]
             if (blocked.has(r.id) || !(sourcePin.output ? r.inputs.length : r.output)) continue
-            const dx = Math.max(0,r.x-q.x,q.x-r.x-r.width)
+            const dx = Math.max(0,r.x+blockInset-q.x,q.x-r.x-r.width+blockInset)
             if (dx*dx > best) continue
-            const dy = Math.max(0,r.y-q.y,q.y-r.y-r.portHeight)
+            const dy = Math.max(0,r.y-q.y,q.y-r.y-blockHeight(r))
             const distance = dx*dx+dy*dy
             if (distance <= best) { best = distance; id = r.id }
         }
@@ -232,6 +246,7 @@ Rectangle {
         return index
     }
     function choose(ids, primary) {
+        if(frameLayerItem)frameLayerItem.selected=""
         group = ids
         host.selected = primary || ids[ids.length-1] || ""
     }
@@ -252,18 +267,24 @@ Rectangle {
         actions.close()
         choose([])
         clipboard = null
+        frameLayerItem.reload(true)
         awaitingLayout=true
     }
     function frame(selection) {
-        if (!nodes.length || width <= 0 || height <= 0) return
+        if (width<=0 || height<=0)return
         let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity
         for (const n of nodes) {
-            if (selection && picked.length && !picked.includes(n.id)) continue
+            if (selection && (frameLayerItem.active || (picked.length && !picked.includes(n.id)))) continue
             const r = table[n.id]
             left = Math.min(left,r.x)
             top = Math.min(top,r.y)
             right = Math.max(right,r.x+r.width)
             bottom = Math.max(bottom,r.y+r.portHeight)
+        }
+        for(const f of frameLayerItem.frames) {
+            if(selection && f.id!==frameLayerItem.selected)continue
+            left=Math.min(left,f.x);top=Math.min(top,f.y)
+            right=Math.max(right,f.x+f.width);bottom=Math.max(bottom,f.y+f.height)
         }
         if (!isFinite(left)) return
         zoom = Math.max(.15, Math.min(selection ? 1.25 : 1, (width-96)/(right-left), (height-96)/(bottom-top)))
@@ -359,9 +380,9 @@ Rectangle {
     function add(spec,drop) {
         if (!spec) return
         const g = host.clone(), id = newId(), origin = menu.origin
-        let x = menu.where.x, y = menu.where.y
+        let x = menu.where.x-blockInset, y = menu.where.y
         if (origin) {
-            if (!origin.output) x -= cardLayout(spec).width
+            if (!origin.output) x -= cardLayout(spec).width-2*blockInset
             y -= pinY
             link(g,origin,socket(id,!origin.output,origin.output ? spec.inputs[0] : "value"),menu.previous)
         }
@@ -401,6 +422,7 @@ Rectangle {
             mode = "wire"
             return
         }
+        if(!target.id && frameLayerItem.press(m))return
         const ctrl = m.modifiers & Qt.ControlModifier, shift = m.modifiers & Qt.ShiftModifier
         if (target.id) {
             if (ctrl && picked.includes(target.id)) { choose(picked.filter(id=>id!==target.id)); return }
@@ -416,7 +438,9 @@ Rectangle {
     function move(m) {
         cursor = Qt.point(m.x,m.y)
         const dx = cursor.x-start.x, dy = cursor.y-start.y
-        if (mode === "pan") {
+        if(frameLayerItem.moving || frameLayerItem.sizing){
+            frameLayerItem.move(dx,dy,snapping && !(m.modifiers & Qt.AltModifier)?8:1)
+        } else if (mode === "pan") {
             if (Math.abs(dx)+Math.abs(dy) > 3) panned = true
             if (panned) pan = Qt.point(oldPan.x+dx,oldPan.y+dy)
         } else if (mode === "move") {
@@ -426,8 +450,8 @@ Rectangle {
             const a = world(start), b = world(cursor)
             const ids = nodes.filter(n=>{
                 const r = table[n.id]
-                return r.x <= Math.max(a.x,b.x) && r.x+r.width >= Math.min(a.x,b.x) &&
-                       r.y <= Math.max(a.y,b.y) && r.y+r.portHeight >= Math.min(a.y,b.y)
+                return r.x+blockInset <= Math.max(a.x,b.x) && r.x+r.width-blockInset >= Math.min(a.x,b.x) &&
+                       r.y <= Math.max(a.y,b.y) && r.y+blockHeight(r) >= Math.min(a.y,b.y)
             }).map(n=>n.id)
             if (m.modifiers & Qt.ControlModifier) choose(beforeBox.filter(id=>!ids.includes(id)).concat(ids.filter(id=>!beforeBox.includes(id))))
             else if (m.modifiers & Qt.ShiftModifier) choose(beforeBox.concat(ids.filter(id=>!beforeBox.includes(id))))
@@ -445,7 +469,9 @@ Rectangle {
         if (!mode) return
         move(m)
         const dragged = Math.abs(m.x-start.x)+Math.abs(m.y-start.y) > 3
-        if (mode === "move" && !dragged && !(m.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) {
+        if(frameLayerItem.moving || frameLayerItem.sizing){
+            if(dragged)frameLayerItem.release()
+        } else if (mode === "move" && !dragged && !(m.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) {
             choose([host.selected])
         } else if (mode === "move" && (delta.x || delta.y)) {
             const g = host.clone()
@@ -461,8 +487,11 @@ Rectangle {
                 else if (wireAt(cursor) < 0) disconnectPin(disconnectOnDrop)
             } else if (snapped) {
                 const g = host.clone()
-                if (link(g,sourcePin,over,reroute)) host.save(g)
-            } else host.message = qsTr("连接已取消，请选择另一节点上方向相反且不形成循环的端口")
+                if(link(g,sourcePin,over,reroute) && !host.save(g))host.rejectedConnection(hoverId)
+            } else {
+                host.rejectedConnection(hoverId)
+                host.message = qsTr("连接已取消，请选择另一节点上方向相反且不形成循环的端口")
+            }
         } else if (mode === "pan" && !panned && m.button === Qt.RightButton) {
             const target = hit(cursor)
             const wire = !target.id && links[wireAt(cursor)]
@@ -489,7 +518,10 @@ Rectangle {
         const ctrl = event.modifiers & Qt.ControlModifier
         if (event.key === Qt.Key_Escape) cancel()
         else if (mode) return
-        else if (event.key === Qt.Key_Delete) removeSelected()
+        else if (event.key === Qt.Key_Delete) {
+            if(frameLayerItem.active)frameLayerItem.remove()
+            else removeSelected()
+        }
         else if (event.key === Qt.Key_F) frame(true)
         else if (event.key === Qt.Key_Home) frame(false)
         else if (event.key === Qt.Key_Tab) showMenu(cursor)
@@ -512,7 +544,7 @@ Rectangle {
     onNodesChanged: {
         if (mode && host && host.committingMove) return
         if (mode) cancel()
-        if (host) {
+        if (host && !frameLayerItem?.active) {
             const ids = picked.filter(id=>nodes.some(n=>n.id===id))
             choose(ids,ids.includes(host.selected) ? host.selected : "")
         }
@@ -594,17 +626,22 @@ Rectangle {
         readonly property bool live: !!board.occupied[socketData.key]
         readonly property bool valid: board.compatible(socketData)
         readonly property point offset: hot && valid ? board.pull : Qt.point(0,0)
-        x: (socketData.output ? parent.width : 0) - width/2
+        x: (socketData.output ? parent.width-board.blockInset : board.blockInset) - width/2
         transform: Translate { x: dot.offset.x; y: dot.offset.y }
-        width: 12
-        height: 12
-        radius: 6
-        border.width: 2
-        border.color: hot && board.sourcePin ? (valid ? Theme.success : "#ee7777") : hot ? "white" : "#94bdec"
+        width: board.compact ? Math.min(19, 8/board.zoom) : 12
+        height: width
+        radius: width/2
+        border.width: board.compact ? Math.round(1.5/board.zoom) : 2
+        border.color: hot && board.sourcePin ? (valid ? Theme.success : "#ee7777")
+                       : hot ? "white" : board.compact ? "#dedede" : "#94bdec"
         color: live || hot ? border.color : Theme.field
         scale: hot ? 1.25 : 1
         opacity: board.sourcePin && !valid && !hot && board.sourcePin.key !== socketData.key ? .4 : 1
         objectName: "pcgPin_" + socketData.key
+        property string label: ""
+        ToolTip.visible: board.compact && visible && !board.mode && !menu.visible && hot
+        ToolTip.text: label
+        ToolTip.delay: Theme.helpDelay
     }
     Item {
         z: 1
@@ -612,6 +649,7 @@ Rectangle {
         y: board.pan.y
         scale: board.zoom
         transformOrigin: Item.TopLeft
+        GraphFrames { id:frameLayerItem; board:parent.parent; z:-1 }
         Repeater {
             id: wires
             model: board.links.length
@@ -642,26 +680,46 @@ Rectangle {
                 readonly property point spot: board.position(modelData.id)
                 readonly property bool chosen: board.picked.includes(modelData.id)
                 readonly property color accent: board.tone(modelData.type)
+                readonly property string buildState: (board.host.buildStates || {})[modelData.id] || "pending"
                 x: spot.x
                 y: spot.y
                 z: chosen ? 2 : 1
                 width: row.width
                 height: row.portHeight
                 radius: 6
-                color: "#292b2f"
+                color: board.compact ? "transparent" : "#292b2f"
                 border.color: chosen ? Theme.accent : "#484b50"
-                border.width: chosen ? 2 : 1
+                border.width: board.compact ? 0 : chosen ? 2 : 1
+                GraphNodeBlock {
+                    objectName: "pcgBlock_"+card.modelData.id
+                    buildLight.objectName: "pcgBlockLight_"+card.modelData.id
+                    label.objectName: "pcgBlockLabel_"+card.modelData.id
+                    visible: board.compact
+                    x: board.blockInset
+                    width: card.width - 2*x
+                    height: board.blockHeight(card.row)
+                    captionWidth: card.width
+                    title: card.row.title
+                    accent: card.accent
+                    selected: card.chosen
+                    zoom: board.zoom
+                    showLabel: !board.overview
+                    buildState: card.buildState
+                    hint: board.host.nodeSpec(card.modelData).description || ""
+                    tipsEnabled: !board.mode && !menu.visible
+                }
                 Rectangle {
                     visible: board.snapped && board.over.id === card.modelData.id
-                    x: 3
+                    x: board.blockInset + 3
                     y: visible ? board.anchor(board.over).y-card.y-height/2 : 0
-                    width: card.width-6
+                    width: card.width-2*x
                     height: board.rowStep-2
                     radius: 4
                     color: Theme.success
                     opacity: .16
                 }
                 Rectangle {
+                    visible: !board.compact
                     anchors { top:parent.top; left:parent.left; right:parent.right; margins:2 }
                     height: 33
                     radius: 4
@@ -670,7 +728,7 @@ Rectangle {
                     Text {
                         id: titleText
                         elide: Text.ElideRight
-                        anchors { left:parent.left; leftMargin:33; right:parent.right; rightMargin:9; verticalCenter:parent.verticalCenter }
+                        anchors { left:parent.left; leftMargin:33; right:parent.right; rightMargin:26; verticalCenter:parent.verticalCenter }
                         HoverHandler { id:titleHover }
                         text: card.row.title
                         textFormat: Text.PlainText
@@ -678,17 +736,24 @@ Rectangle {
                         color: Theme.text
                         wrapMode: Text.NoWrap
                     }
+                    NodeBuildLight {
+                        objectName: "pcgBuildLight_" + card.modelData.id
+                        anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
+                        buildState: card.buildState
+                        tipsEnabled: !board.mode && !menu.visible
+                    }
                 }
                 Socket {
                     id: outputDot
-                    visible: !!card.row.output
+                    visible: !board.overview && !!card.row.output
+                    label: card.row.outLabel
                     y: board.pinY-height/2
                     socketData: board.socket(card.modelData.id,true,"value")
                 }
                 Text {
                     id: outputLabel
                     objectName: "pcgPinLabel_" + outputDot.socketData.key
-                    visible: !!card.row.output
+                    visible: !board.compact && !!card.row.output
                     anchors.right: parent.right
                     anchors.rightMargin: board.cardPadding
                     y: board.pinY-height/2
@@ -696,6 +761,7 @@ Rectangle {
                     text: card.row.outLabel
                 }
                 Text {
+                    visible: !board.compact
                     x: board.cardPadding
                     y: board.pinY-height/2
                     color: card.accent
@@ -710,9 +776,16 @@ Rectangle {
                         required property string modelData
                         required property int index
                         y: board.pinY + index*board.rowStep
-                        Socket { id:inputDot; y:-height/2; socketData:board.socket(card.modelData.id,false,modelData) }
+                        Socket {
+                            id:inputDot
+                            visible: !board.overview
+                            y:-height/2
+                            socketData:board.socket(card.modelData.id,false,modelData)
+                            label: card.row.labels[index] || modelData
+                        }
                         Text {
                             objectName: "pcgPinLabel_" + inputDot.socketData.key
+                            visible: !board.compact
                             x:board.cardPadding; y:-height/2
                             color: Theme.text
                             wrapMode: Text.NoWrap
@@ -721,7 +794,7 @@ Rectangle {
                             ToolTip.visible: truncated && pinHover.hovered && !board.mode
                             ToolTip.text: text
                             HoverHandler { id: pinHover }
-                            text: card.row.labels[index] || modelData
+                            text: inputDot.label
                             textFormat: Text.PlainText
                         }
                     }
@@ -751,7 +824,7 @@ Rectangle {
     }
     Label {
         anchors.centerIn: parent
-        visible: !board.nodes.length
+        visible: !board.nodes.length && !frameLayerItem.frames.length
         text: qsTr("双击空白处、右键或按 Tab 添加第一个节点")
         color: Theme.secondary
     }
@@ -798,6 +871,7 @@ Rectangle {
         ContextAction {glyph:"copy";text:qsTr("创建副本");shortcutText:"Ctrl+D";onTriggered:board.duplicate()}
         ContextAction {glyph:"trash";text:qsTr("删除");shortcutText:"Delete";onTriggered:board.removeSelected()}
         MenuSeparator {}
+        ContextAction {glyph:"graphGroup";objectName:"groupSelection";text:qsTr("为所选节点编组");enabled:board.picked.length>0;onTriggered:frameLayerItem.create(null)}
         ContextAction {glyph:"macro";objectName:"packMacro";text:qsTr("创建宏…");shortcutText:"Ctrl+G";enabled:board.picked.length>0;onTriggered:board.host.macroTools.open()}
         ContextAction {glyph:qsTr("输出");text:qsTr("导出宏…");enabled:board.picked.length===1 && board.host.node(board.picked[0])?.type==="macro";onTriggered:board.host.macroTools.exportNode(board.picked[0])}
         ContextAction {glyph:"expand";text:qsTr("展开宏");shortcutText:"Ctrl+Shift+G";enabled:board.picked.length===1 && board.host.node(board.picked[0])?.type==="macro";onTriggered:board.host.macroTools.unpack(board.picked[0])}
@@ -812,9 +886,22 @@ Rectangle {
         width:menu.dragWidth
         height:72+board.rowStep*Math.max(0,(menu.dragSpec?.inputs.length||0)-1)
         scale:board.zoom;transformOrigin:Item.TopLeft
-        radius:5;opacity:.88;color:Theme.panel;border.color:Theme.accent
-        NodeGlyph {x:7;y:6;kind:menu.dragSpec?.type||"";ink:board.tone(kind)}
-        Label {x:33;y:8;text:menu.dragSpec?.name||"";color:Theme.text}
+        radius:5;opacity:.88;color:board.compact ? "transparent" : Theme.panel;border.color:Theme.accent
+        border.width: board.compact ? 0 : 1
+        NodeGlyph {visible:!board.compact;x:7;y:6;kind:menu.dragSpec?.type||"";ink:board.tone(kind)}
+        Label {visible:!board.compact;x:33;y:8;text:menu.dragSpec?.name||"";color:Theme.text}
+        GraphNodeBlock {
+            visible: board.compact
+            x: board.blockInset
+            width: parent.width-2*x
+            height: parent.height-36
+            selected: true
+            showLabel: !board.overview
+            title: menu.dragSpec?.name || ""
+            accent: board.tone(menu.dragSpec?.type || "")
+            zoom: board.zoom
+            tipsEnabled: false
+        }
     }
     Popup {
         id: menu

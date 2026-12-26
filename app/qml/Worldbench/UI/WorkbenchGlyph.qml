@@ -22,6 +22,9 @@ Canvas {
         function ring(x,y,r){c.moveTo(x+r,y);c.arc(x,y,r,0,Math.PI*2)}
         c.beginPath()
         switch(kind){
+        case "graphGroup":
+            c.rect(2,3,20,18);line([2,8,22,8])
+            c.rect(5,11,5,4);c.rect(14,14,5,4);line([10,13,12,13,12,16,14,16]);break
         case "markers":
             c.moveTo(12,22);c.bezierCurveTo(9,18,4,13,4,9)
             c.arc(12,9,8,Math.PI,2*Math.PI)
