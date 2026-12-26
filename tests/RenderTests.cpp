@@ -1097,26 +1097,31 @@ int main(int argc, char **argv) {
         // beyond the former 2500-block pick distance.
         const QPoint first = screen(-3200.5f, 25, -2200.5f).toPoint();
         const QPoint last = screen(5000.5f, 25, 3500.5f).toPoint();
+        window.requestActivate();
+        check(QTest::qWaitForWindowActive(&window), "activate 16K selection window");
         SelectionInputTrace inputTrace;
         window.installEventFilter(&inputTrace);
         v->installEventFilter(&inputTrace);
         v->forceActiveFocus();
         QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, first);
         const auto firstHit = v->hit();
-        QTest::mouseMove(&window, last, 60);
-        // Native mouse movement can be queued by Windows. Wait for delivery
-        // before reading the hit; mouseRelease can otherwise flush that move
-        // after lastHit was sampled, comparing endpoints from different events.
+        // Route the held button through the window and its real mouse grab,
+        // independent of native pointer traffic from other windows.
+        QMouseEvent dragMove(QEvent::MouseMove, last, window.mapToGlobal(last),
+                             Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(&window, &dragMove);
         const bool selectionDelivered = QTest::qWaitFor([&] {
                   return editor.selectionRect().width() > 8000 && editor.selectionRect().height() > 5500;
               }, 3000);
         window.removeEventFilter(&inputTrace);
         v->removeEventFilter(&inputTrace);
         if (!selectionDelivered) {
-            qWarning() << "Selection drag diagnostic" << first << last << firstHit.valid
+            QString message;
+            QDebug(&message) << "Selection drag diagnostic" << first << last << firstHit.valid
                        << firstHit.x << firstHit.z << v->hit().valid << v->hit().x << v->hit().z
                        << editor.selectionRect() << window.isActive() << v->hasActiveFocus()
                        << inputTrace.events;
+            std::cerr << message.toStdString() << std::endl;
             window.grabWindow().save("test-output/selection-drag-failed.png");
         }
         check(selectionDelivered, "selection drag movement delivered");
@@ -1160,6 +1165,12 @@ int main(int argc, char **argv) {
         }
         std::cout << "Full-map orange boundary samples " << visibleEdges << "/76" << std::endl;
         check(visibleEdges >= 68, "far LOD selection boundary is actually visible on all four edges");
+        // Release at a different location with no intermediate mouse move.
+        editor.clearSelection();
+        QTest::mousePress(&window, Qt::LeftButton, Qt::NoModifier, first);
+        QTest::mouseRelease(&window, Qt::LeftButton, Qt::NoModifier, last);
+        check(editor.selectionRect() == selected && editor.revision() == revision,
+              "coalesced selection uses the final release point");
         const auto areaBeforeMove = editor.selectionRect();
         v->jumpTo(selected.center().x(), selected.center().y());
         settle();

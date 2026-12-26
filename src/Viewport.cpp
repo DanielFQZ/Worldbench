@@ -1369,8 +1369,16 @@ void Viewport::mouseReleaseEvent(QMouseEvent *e) {
         QLineF(e->position(),m_instanceMenuStart).length()<4 && m_keys.isEmpty();
     m_instanceMenuPending=false;
     m_buttons = e->buttons();
-    if (e->button() == Qt::LeftButton)
+    if (e->button() == Qt::LeftButton && m_selecting) {
         m_selecting = false;
+        // A fast release can arrive beyond the last delivered mouse move.
+        // Keep the previous valid selection if the pointer left the ground.
+        if (m_editor && m_editor->tool() == 6 && m_pointer != e->position()) {
+            pick(e->position());
+            if (m_hit.valid)
+                m_editor->setSelection(m_selectionStart.x(), m_selectionStart.y(), m_hit.x, m_hit.z);
+        }
+    }
     if (e->button() == Qt::LeftButton && m_sculpting) {
         if (m_editor) {
             pick(e->position());

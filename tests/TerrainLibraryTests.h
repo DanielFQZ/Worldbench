@@ -186,6 +186,30 @@ static void runTerrainLibraryChecks(Editor &editor, QQuickWindow *window) {
           "3K scene builds without loading unused library terrain or objects");
     check(QTest::qWaitFor([&] {return viewport->renderMetrics()->renderedMeshRevision.load() == editor.scene()->revision;}, 60000),
           "3K result reaches actual GPU display, not only CPU build");
+    check(editor.scene()->waterVertices > 0 && editor.scene()->waterVertices < 1000000 &&
+              editor.scene()->bufferBytes + editor.scene()->colorBytes < 512ull * 1024 * 1024,
+          "constant-depth shallow water no longer consumes the old 512 MiB allowance");
+    std::cout << "3K flat ocean water vertices=" << editor.scene()->waterVertices
+              << " mesh=" << editor.scene()->bufferBytes << std::endl;
+    // Preserve the original large replacement stress case independently of
+    // the constant-depth compression. Every two columns change the depth by
+    // one block, so merging these interpolation spans would lose detail.
+    {
+        auto rippled = wb::World::create({3072, 2026, 28, 24, 0, true});
+        auto heights = std::make_shared<std::vector<int16_t>>(rippled.heights.size());
+        for (size_t i=0; i<heights->size(); ++i)
+            (*heights)[i] = int16_t(24 + ((i / 2) % 2));
+        rippled.heights.dense = heights;
+        const auto path = files.filePath("depth-gradients.wbench");
+        QString error;
+        check(wb::saveProject(path,rippled,error) && editor.open(QUrl::fromLocalFile(path)),
+              "open varying-depth 3K pressure scene");
+    }
+    check(QTest::qWaitFor([&] {
+        return !editor.assetBusy() && !editor.meshBusy() && !editor.commandBusy() &&
+               !editor.scene()->provisional && editor.scene()->sourceRevision == editor.revision() &&
+               viewport->renderMetrics()->renderedMeshRevision.load() == editor.scene()->revision;
+    }, 120000), "3K varying-depth scene reaches the GPU");
     check(editor.scene()->bufferBytes + editor.scene()->colorBytes > 512ull * 1024 * 1024,
           "3K regression exceeds retired 512 MiB ceiling without reducing detail");
     const auto firstMesh = editor.scene()->revision;

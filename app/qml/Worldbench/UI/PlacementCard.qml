@@ -75,8 +75,10 @@ Rectangle {
         onCanceled: dragging = false
         onReleased: mouse => {
             const target = card.dropTarget
-            if(!dragging && containsMouse)card.activated()
-            const drop = dragging && card.visible && card.enabled && target && target.visible
+            // A coalesced move may reach us only as the release position.
+            const moved = dragging || Math.hypot(mouse.x - start.x, mouse.y - start.y) > 5
+            if (!moved && containsMouse) card.activated()
+            const drop = moved && card.visible && card.enabled && target && target.visible
             dragging = false
             if (!drop) return
             const pt = mapToItem(target, mouse.x, mouse.y)

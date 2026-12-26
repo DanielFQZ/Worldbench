@@ -188,10 +188,16 @@ static void runMapWorkflow(Editor &ed,QQuickWindow *window,const QString &fixtur
     click("tool_markers");
     QTest::qWait(220);
     check(ed.tool()==8 && named("markerMouse") && named("markerPlacement_spawn"),"inline marker tool");
-    auto dropMarker=[&](QString kind,int x,int z){
+    auto dropMarker=[&](QString kind,int x,int z,bool coalesced=false){
         auto *card=named("markerPlacement_"+kind);
         check(card && card->isVisible() && card->isEnabled(),"marker card enabled");
-        drag(card->mapToScene(card->boundingRect().center()).toPoint(),screen(x+.5f,z+.5f));
+        const QPoint start=card->mapToScene(card->boundingRect().center()).toPoint();
+        const QPoint end=screen(x+.5f,z+.5f);
+        if (coalesced) {
+            QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,start);
+            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,end);
+            settle();
+        } else drag(start,end);
         QTest::qWait(100);
     };
     auto mapMarks=[&](){return ed.mapLayout()["markers"].toList();};
@@ -261,7 +267,15 @@ static void runMapWorkflow(Editor &ed,QQuickWindow *window,const QString &fixtur
     click("markerDelete");
     check(mapMarks()==spawnMoved,"remove marker");
     for(const QString &kind:QStringList{"place","biome","fill"}){
-        dropMarker(kind,-106,-106);
+        auto *markers=named("mapMarkers");
+        check(markers && QTest::qWaitFor([&] {
+            return !markers->property("editing").toBool() && !markers->property("busy").toBool();
+        },2000),"previous marker edit closed");
+        check(QTest::qWaitForWindowActive(window),"marker window active before drop");
+        dropMarker(kind,-106,-106,kind=="biome");
+        check(markers->property("drawing").toBool() &&
+              markers->property("draft").value<QJSValue>().property("kind").toString()==kind,
+              "correct marker card reached the scene gap");
         drag(screen(-106,-106),screen(-84,-84));
         QTest::qWait(100);
         check(mapMarks().size()==2 && mapMarks().last().toMap()["kind"]==kind &&

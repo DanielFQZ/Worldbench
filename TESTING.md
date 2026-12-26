@@ -11,6 +11,7 @@
 | EQ03 | 从浅海飞向深水和湖岸。抬升海床、修改海面高度、移动地形后撤销。检查排海区、河湖与近远景交界。 | 等深区域连续，岸边跟随地形。水深过渡、倒影和遮挡正常，原本无水的位置没有新增海面。 |
 | EQ04 | 同时打开场景和资产视口，在两个窗口切换渲染模式后回到场景。若恰好遇到显存压力，观察右下角再关闭空闲视口。 | 若发生超限，会提示网格、纹理或绘制限制并显示完整 Qt 画面。显存预算恢复后活动视口自动重试。无需刻意耗尽显存。 |
 | EQ05 | 在大图连续涂画，拖动复杂实例组后立即再移动，撤销并保存副本后重开。 | 编辑时可见反馈，结果收敛后渲染恢复，海面和地形不回弹。 |
+| EQ06 | 在全图快速框选，拖标记卡片到场景后画出矩形。右键实例并在大纲中定位。 | 松手位置与框选终点一致，卡片能落到目标位置，定位保留原多选。 |
 
 反馈请附编号、工程名、机位、显卡和右下角悬停提示。1.2.0 正式版等待用户确认。
 
@@ -22,6 +23,12 @@
 ctest --test-dir build --output-on-failure
 ./build/worldbench_dx12_tests.exe --wicked --dxr
 ./build/worldbench_render_tests.exe --renderer-switch
+$env:WB_TEST_MESH_BUDGET_MIB='900'
+try {
+    ctest --test-dir build -V -R '^worldbench_terrain_library$'
+} finally {
+    Remove-Item Env:WB_TEST_MESH_BUDGET_MIB
+}
 $env:WB_DX12_INTEROP='2'
 $env:WB_DX12_PRESENT='1'
 $env:WB_DX12_RAYTRACING='1'

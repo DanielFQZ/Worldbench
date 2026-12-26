@@ -493,8 +493,13 @@ static void runInstanceGestureChecks(Editor &editor, QQmlApplicationEngine &engi
           editor.selectedNodes()==menuSelection,"viewport menu retains selection and hit identity");
     auto *locate=find(window->contentItem(),"viewportLocateOutline");
     check(locate && locate->isVisible() && locate->isEnabled(),"viewport locate action present");
+    // opened can precede the layout pass that inserts the viewport-only row.
+    // Click the position that was actually presented to the user.
+    const auto menuFrame=window->grabWindow();
+    check(!menuFrame.isNull() && locate->width()>0 && locate->height()>0,
+          "viewport locate action presented before click");
     if(qEnvironmentVariableIsSet("WB_CHROME_EVIDENCE"))
-        window->grabWindow().save(qEnvironmentVariable("WB_CHROME_EVIDENCE")+"/viewport-menu.png");
+        menuFrame.save(qEnvironmentVariable("WB_CHROME_EVIDENCE")+"/viewport-menu.png");
     QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,locate->mapToScene(locate->boundingRect().center()).toPoint());
     auto *list=window->findChild<QQuickItem*>("sceneNodeList");
     check(list && QTest::qWaitFor([&]{return list->property("locatedId")==volumeId;},1800) &&
