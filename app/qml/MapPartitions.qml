@@ -172,7 +172,7 @@ Item {
             Label{text:qsTr("世界种子");color:Theme.secondary}
             WorkbenchTextField{Layout.fillWidth:true;text:editor.mapLayout.seed64;maximumLength:20
                 onEditingFinished:if(root.visible && text!==editor.mapLayout.seed64)root.commit(root.regions,{seed64:text})}
-            Rectangle{Layout.fillWidth:true;height:1;color:Theme.border}
+            Rectangle{Layout.fillWidth:true;implicitHeight:1;color:Theme.border}
             Label{color:Theme.secondary;text:root.selected.length+qsTr(" 已选 / ")+root.regions.length+qsTr(" 个分区")}
             ColumnLayout{
                 visible:!!root.first;Layout.fillWidth:true;spacing:8

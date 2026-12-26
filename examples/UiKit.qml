@@ -114,6 +114,11 @@ WB.WorkbenchWindow {
             Layout.preferredHeight: 148
             title: qsTr("节点组")
             description: notes.text
+            WB.GraphPortHint {
+                portKey: "mask"
+                text: qsTr("遮罩")
+                anchorPoint: Qt.point(parent.width/2, 67)
+            }
             Row {
                 anchors.horizontalCenter: parent.horizontalCenter
                 y: 82

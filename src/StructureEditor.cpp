@@ -178,11 +178,13 @@ StructureEditor::StructureEditor(Editor *owner) : QObject(owner), m_owner(owner)
     m_checkTimer.setInterval(180);
     connect(&m_checkTimer, &QTimer::timeout, this, &StructureEditor::checkClosure);
     connect(&m_check, &QFutureWatcherBase::finished, this, [this] {
+        // Consume the voxel labels even for stale checks. No draft needs the
+        // full 3D map once the summary and first diagnostic have been read.
+        auto a = m_check.future().takeResult();
         if (m_checkId != m_id || m_checkRevision != m_revision) {
             m_checkTimer.start();
             return;
         }
-        auto a = m_check.result();
         m_analysis = {{"status", a.valid ? "pass" : "fail"},
                       {"valid", a.valid},
                       {"interior", a.interior},
@@ -809,7 +811,8 @@ QString StructureEditor::extractCells(Snapshot &snapshot, bool remove, bool copy
         mask.name = "选区移除";
         mask.subtract = true;
         mask.editOperation = true;
-        for (auto b : m_cells)
+        mask.blocks.reserve(m_cells.size());
+        for (const auto &b : m_cells)
             mask.blocks.push_back(b);
         snapshot.asset.parts.push_back(mask);
     }
@@ -1181,7 +1184,7 @@ void StructureEditor::beginBoxGesture() {
 void StructureEditor::endBoxGesture(bool cancel) {
     if (!m_boxGesture)
         return;
-    auto before = *m_boxGesture;
+    auto before = std::move(*m_boxGesture);
     m_boxGesture.reset();
     if (cancel)
         restoreHistory(before);
@@ -1211,7 +1214,7 @@ void StructureEditor::undo() {
     auto d = draft();
     if (!d || d->undo.empty() || gestureActive())
         return;
-    auto before = d->undo.back();
+    auto before = std::move(d->undo.back());
     d->undo.pop_back();
     d->redo.push_back(history());
     restoreHistory(before);
@@ -1220,7 +1223,7 @@ void StructureEditor::redo() {
     auto d = draft();
     if (!d || d->redo.empty() || gestureActive())
         return;
-    auto after = d->redo.back();
+    auto after = std::move(d->redo.back());
     d->redo.pop_back();
     d->undo.push_back(history());
     restoreHistory(after);
@@ -1642,7 +1645,7 @@ bool StructureEditor::command(const QString &action, const QVariantMap &data) tr
                 occupied.insert({b.x + qRound(a.modelOrigin.x()), b.y + qRound(a.modelOrigin.y()),
                                  b.z + qRound(a.modelOrigin.z())});
             wb::SharedValues<wb::StructureBlock> clipped;
-            for (auto b : p.blocks)
+            for (const auto &b : p.blocks)
                 if (occupied.contains({b.x + qRound(p.position.x()), b.y + qRound(p.position.y()),
                                        b.z + qRound(p.position.z())}))
                     clipped.push_back(b);
@@ -2144,6 +2147,7 @@ void StructureEditor::discard(const QString &id) {
         m_activeBox.clear();
         m_sculpt.reset();
         m_gesture.reset();
+        m_gestureHistory.reset();
         m_boxGesture.reset();
         m_drawing = false;
         m_id.clear();
@@ -2161,6 +2165,7 @@ void StructureEditor::discardAll() {
     m_sculpt.reset();
     m_boxGesture.reset();
     m_gesture.reset();
+    m_gestureHistory.reset();
     m_drawing = false;
     m_drafts.clear();
     m_id.clear();

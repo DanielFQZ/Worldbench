@@ -77,6 +77,8 @@ bool bakeTerrain(TerrainInstance &instance, const QJsonObject &recipe, QString &
                  int edge=0, const TerrainProgress &progress={}, int sea=12, uint64_t memoryLimit=0,const TerrainAudit &audit={});
 uint64_t terrainCacheBytes();
 void clearTerrainCache();
+// Best effort for project switches. A concurrent owner may keep its cache.
+bool tryClearTerrainCache();
 std::shared_ptr<const HeightmapData> previewHeight(const TerrainInstance &, const QJsonObject &,
         const QString &,double,const std::atomic_bool &,int edge=192,int sea=12);
 QImage terrainBitmap(const TerrainInstance &,const QJsonObject &,const QString &,int sea,

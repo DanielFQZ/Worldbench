@@ -98,7 +98,8 @@ Rectangle {
      }
  }
  function commitMove(g,ids) {
-     const changes=g.nodes.filter(n=>ids.includes(n.id)).map(n=>({id:n.id,x:n.parameters.uiX,y:n.parameters.uiY}))
+     const movingIds=new Set(ids)
+     const changes=g.nodes.filter(n=>movingIds.has(n.id)).map(n=>({id:n.id,x:n.parameters.uiX,y:n.parameters.uiY}))
      if(canvasView.frameLayer.frames.length){
          if(!canvasView.frameLayer.moveNodes(changes,ids))return
      }else if(!editor.moveGraphNodes(g.id,terrainMode,changes))return

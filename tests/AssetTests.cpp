@@ -100,9 +100,35 @@ static void checkOpticalVolumes(const std::shared_ptr<wb::AssetLibrary> &pack) {
     const auto opened = buildCreationMeshes(w, 4);
     check(opened.front().mesh->transparent.size() == objects.front().mesh->transparent.size() + 6,
           "removing a touching block exposes the end of the closed placement");
-    check(buildAssetGhost(w, asset)->transparent.size() == (4 * 65 + 2) * 6,
+    w.creation.assets.push_back(asset);
+    auto preview = assetPreviewWorld(w);
+    check(!preview.generated && preview.creation.assets.empty() && preview.assets == w.assets &&
+              preview.palette == w.palette && preview.models == w.models,
+          "isolated asset preview keeps materials without retaining the scene");
+    check(buildAssetGhost(std::move(preview), asset)->transparent.size() == (4 * 65 + 2) * 6,
           "unplaced asset preview removes internal faces");
-    auto sculptWorld = w;
+    if (!pack) {
+        StructureAsset mixed;
+        mixed.width = 3;
+        mixed.depth = mixed.height = 1;
+        mixed.blocks.push_back({0, 0, 0, "minecraft:glowstone"});
+        mixed.blocks.push_back({1, 0, 0, "minecraft:water"});
+        mixed.blocks.push_back({2, 0, 0, "minecraft:ice"});
+        const auto local = buildAssetGhost(w, mixed);
+        const QVector3D delta(48, -16, 8);
+        const auto moved = buildAssetGhost(assetPreviewWorld(w), mixed, {}, delta);
+        auto translated = [&](const auto &a, const auto &b) {
+            return !a.empty() && std::equal(a.begin(), a.end(), b.begin(), b.end(), [&](const auto &u, const auto &v) {
+                return QVector3D(u.x, u.y, u.z) + delta == QVector3D(v.x, v.y, v.z) && u.a == v.a;
+            });
+        };
+        check(translated(local->opaque, moved->opaque) && translated(local->transparent, moved->transparent) &&
+                  translated(local->water, moved->water) && local->lower + delta == moved->lower &&
+                  local->upper + delta == moved->upper && local->emitters.size() == 1 &&
+                  moved->emitters.size() == 1 && local->emitters.front().center + delta == moved->emitters.front().center,
+              "inspector selection translates all passes, clipping bounds and emitters");
+    }
+    auto sculptWorld = assetPreviewWorld(w);
     auto cache = makeSculptCache();
     auto sculpt = [&](const auto &changes) {
         size_t count = 0;

@@ -89,6 +89,7 @@ Rectangle {
     property int serial: 0
     property bool snapping: true
     readonly property var picked: host.selected && !group.includes(host.selected) ? [host.selected] : group
+    readonly property var pickedSet: new Set(picked)
     readonly property var table: {
         const rows = Object.create(null)
         for (let i = 0; i < nodes.length; ++i) {
@@ -153,9 +154,9 @@ Rectangle {
     function position(id) {
         const row = table[id]
         if (!row) return Qt.point(0,0)
-        if(frameLayerItem?.moving && frameLayerItem.active?.members.includes(id))
+        if(frameLayerItem?.moving && frameLayerItem.activeMembers.has(id))
             return Qt.point(row.x+frameLayerItem.shift.x,row.y+frameLayerItem.shift.y)
-        const moving = mode === "move" && picked.includes(id)
+        const moving = mode === "move" && pickedSet.has(id)
         return Qt.point(row.x + (moving ? delta.x : 0), row.y + (moving ? delta.y : 0))
     }
     function pin(id, output, index) {
@@ -178,7 +179,7 @@ Rectangle {
         for (let layer = 1; layer >= 0; --layer) {
             for (let i = nodes.length-1; i >= 0; --i) {
                 const row = table[nodes[i].id]
-                if (Number(picked.includes(row.id)) !== layer) continue
+                if (Number(pickedSet.has(row.id)) !== layer) continue
                 const x = q.x - row.x, y = q.y - row.y
                 if (x < -margin || x > row.width+margin || y < 0 || (!compact && y > row.portHeight)) continue
                 if (compact && y > blockHeight(row)) {
@@ -278,7 +279,7 @@ Rectangle {
         if (width<=0 || height<=0)return
         let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity
         for (const n of nodes) {
-            if (selection && (frameLayerItem.active || (picked.length && !picked.includes(n.id)))) continue
+            if (selection && (frameLayerItem.active || (picked.length && !pickedSet.has(n.id)))) continue
             const r = table[n.id]
             left = Math.min(left,r.x)
             top = Math.min(top,r.y)
@@ -291,6 +292,9 @@ Rectangle {
             right=Math.max(right,f.x+f.width);bottom=Math.max(bottom,f.y+f.height)
         }
         if (!isFinite(left)) return
+        over = null
+        hoverId = ""
+        hoveredWire = -1
         zoom = Math.max(.15, Math.min(selection ? 1.25 : 1, (width-96)/(right-left), (height-96)/(bottom-top)))
         pan = Qt.point(Math.round((width-(left+right)*zoom)/2), Math.round((height-(top+bottom)*zoom)/2))
     }
@@ -302,15 +306,15 @@ Rectangle {
     function removeSelected() {
         if (!picked.length) return
         const g = host.clone()
-        g.nodes = g.nodes.filter(n => !picked.includes(n.id))
-        g.connections = g.connections.filter(c => !picked.includes(c.fromNode) && !picked.includes(c.toNode))
+        g.nodes = g.nodes.filter(n => !pickedSet.has(n.id))
+        g.connections = g.connections.filter(c => !pickedSet.has(c.fromNode) && !pickedSet.has(c.toNode))
         if (host.save(g)) choose([])
     }
     function copy() {
         if (!picked.length) return false
         const g = host.clone()
-        clipboard = {nodes:g.nodes.filter(n => picked.includes(n.id)),
-                     links:g.connections.filter(c => picked.includes(c.fromNode) && picked.includes(c.toNode))}
+        clipboard = {nodes:g.nodes.filter(n => pickedSet.has(n.id)),
+                     links:g.connections.filter(c => pickedSet.has(c.fromNode) && pickedSet.has(c.toNode))}
         for (const n of clipboard.nodes) {
             n.parameters.uiX = table[n.id].x
             n.parameters.uiY = table[n.id].y
@@ -430,9 +434,9 @@ Rectangle {
         if(!target.id && frameLayerItem.press(m))return
         const ctrl = m.modifiers & Qt.ControlModifier, shift = m.modifiers & Qt.ShiftModifier
         if (target.id) {
-            if (ctrl && picked.includes(target.id)) { choose(picked.filter(id=>id!==target.id)); return }
+            if (ctrl && pickedSet.has(target.id)) { choose(picked.filter(id=>id!==target.id)); return }
             mode = "move"
-            if (!picked.includes(target.id)) choose(ctrl || shift ? picked.concat(target.id) : [target.id])
+            if (!pickedSet.has(target.id)) choose(ctrl || shift ? picked.concat(target.id) : [target.id])
             else choose(picked,target.id)
         } else {
             beforeBox = picked.slice()
@@ -458,9 +462,11 @@ Rectangle {
                 return r.x+inset <= Math.max(a.x,b.x) && r.x+r.width-inset >= Math.min(a.x,b.x) &&
                        r.y <= Math.max(a.y,b.y) && r.y+blockHeight(r) >= Math.min(a.y,b.y)
             }).map(n=>n.id)
-            if (m.modifiers & Qt.ControlModifier) choose(beforeBox.filter(id=>!ids.includes(id)).concat(ids.filter(id=>!beforeBox.includes(id))))
-            else if (m.modifiers & Qt.ShiftModifier) choose(beforeBox.concat(ids.filter(id=>!beforeBox.includes(id))))
-            else choose(ids)
+            if (m.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)) {
+                const before = new Set(beforeBox), inside = new Set(ids)
+                const keep = (m.modifiers & Qt.ControlModifier) ? beforeBox.filter(id=>!inside.has(id)) : beforeBox
+                choose(keep.concat(ids.filter(id=>!before.has(id))))
+            } else choose(ids)
         } else {
             const item = hit(cursor)
             if (sourcePin && !item.id) item.id = nearbyCard(cursor)
@@ -480,7 +486,7 @@ Rectangle {
             choose([host.selected])
         } else if (mode === "move" && (delta.x || delta.y)) {
             const g = host.clone()
-            for (const n of g.nodes) if (picked.includes(n.id)) {
+            for (const n of g.nodes) if (pickedSet.has(n.id)) {
                 const p = position(n.id)
                 n.parameters.uiX = p.x
                 n.parameters.uiY = p.y
@@ -503,7 +509,7 @@ Rectangle {
             if (target.pin && !target.pin.output) disconnectPin(target.pin)
             else if (wire) disconnectPin(socket(wire.toNode,false,wire.toPort))
             else {
-                if (target.id && !picked.includes(target.id)) choose([target.id])
+                if (target.id && !pickedSet.has(target.id)) choose([target.id])
                 showMenu(cursor,null,null,!!target.id)
             }
         }
@@ -547,10 +553,12 @@ Rectangle {
     onActiveFocusChanged: if (!activeFocus && mode && !menu.visible) cancel()
     onLinksChanged: hoveredWire = -1
     onNodesChanged: {
+        over = null
         if (mode && host && host.committingMove) return
         if (mode) cancel()
         if (host && !frameLayerItem?.active) {
-            const ids = picked.filter(id=>nodes.some(n=>n.id===id))
+            const current = new Set(nodes.map(n=>n.id))
+            const ids = picked.filter(id=>current.has(id))
             choose(ids,ids.includes(host.selected) ? host.selected : "")
         }
     }
@@ -645,9 +653,27 @@ Rectangle {
         opacity: board.sourcePin && !valid && !hot && board.sourcePin.key !== socketData.key ? .4 : 1
         objectName: "pcgPin_" + socketData.key
         property string label: ""
-        ToolTip.visible: board.compact && visible && !board.mode && !menu.visible && hot
-        ToolTip.text: label
-        ToolTip.delay: Theme.helpDelay
+        Accessible.name: label
+    }
+    GraphPortHint {
+        id: portHint
+        objectName: "graphPortHint"
+        z: 5
+        readonly property var pin: board.visible && board.compact && !board.overview &&
+            !board.mode && !menu.visible && !actions.visible && board.over && board.table[board.over.id]
+            ? board.over : null
+        portKey: pin ? pin.key : ""
+        output: !!pin?.output
+        text: {
+            if (!pin) return ""
+            const row = board.table[pin.id]
+            return output ? row.outLabel : row.labels[row.inputs.indexOf(pin.port)] || pin.port
+        }
+        anchorPoint: {
+            if (!pin) return Qt.point(0,0)
+            const p = board.anchor(pin)
+            return Qt.point(board.pan.x + p.x*board.zoom, board.pan.y + p.y*board.zoom)
+        }
     }
     Item {
         z: 1
@@ -665,7 +691,7 @@ Rectangle {
                 objectName: "pcgWire_"+modelData.toNode+"_"+modelData.toPort
                 a: board.endOf(board.socket(modelData.fromNode,true,"value"))
                 b: board.endOf(board.socket(modelData.toNode,false,modelData.toPort))
-                readonly property color baseInk: board.picked.includes(modelData.fromNode) || board.picked.includes(modelData.toNode) ? "#acd1ff" : "#759bca"
+                readonly property color baseInk: board.pickedSet.has(modelData.fromNode) || board.pickedSet.has(modelData.toNode) ? "#acd1ff" : "#759bca"
                 z: board.hoveredWire === index ? .5 : 0
                 ink: board.hoveredWire === index ? Qt.lighter(baseInk,1.2) : baseInk
                 visible: !board.lifted(modelData)
@@ -685,7 +711,7 @@ Rectangle {
                     labels:[],title:"",outLabel:"",summary:""}
                 readonly property point spot: board.position(modelData.id)
                 readonly property real inset: board.blockInset(row)
-                readonly property bool chosen: board.picked.includes(modelData.id)
+                readonly property bool chosen: board.pickedSet.has(modelData.id)
                 readonly property color accent: board.tone(modelData.type)
                 readonly property string buildState: (board.host.buildStates || {})[modelData.id] || "pending"
                 x: spot.x
@@ -713,7 +739,7 @@ Rectangle {
                     showLabel: !board.overview
                     buildState: card.buildState
                     hint: board.host.nodeSpec(card.modelData).description || ""
-                    tipsEnabled: !board.mode && !menu.visible
+                    tipsEnabled: !board.mode && !menu.visible && !board.over
                 }
                 Rectangle {
                     visible: board.snapped && board.over.id === card.modelData.id

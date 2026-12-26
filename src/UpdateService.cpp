@@ -16,6 +16,7 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QScopedValueRollback>
 #include <QStandardPaths>
 #include <QTemporaryFile>
 #include <QTemporaryDir>
@@ -23,6 +24,7 @@
 #include <QTimer>
 #include <algorithm>
 #include <array>
+#include <memory>
 #ifdef Q_OS_WIN
 #define NOMINMAX
 #include <windows.h>
@@ -107,12 +109,12 @@ int UpdateService::compareVersions(const QString &left, const QString &right) {
 }
 
 void UpdateService::checkForUpdates(bool interactive) {
-    if (m_checking || m_downloading)
+    if (m_checking || m_downloading || m_launching)
         return;
     m_interactiveCheck = interactive;
     m_checking = true;
     m_updateAvailable = false;
-    m_ready = false;
+    discardDownload();
     m_latestVersion.clear();
     m_releaseNotes.clear();
     m_releaseUrl = QUrl(QString::fromLatin1(ReleasesPage));
@@ -307,7 +309,7 @@ bool UpdateService::canUpdateInPlace(const QString &directory, QString &reason) 
 }
 
 void UpdateService::installUpdate() {
-    if (!m_updateAvailable || m_downloading)
+    if (!m_updateAvailable || m_downloading || m_launching)
         return;
     if (m_ready) {
         emit installReady();
@@ -323,68 +325,112 @@ void UpdateService::installUpdate() {
         download(m_installerAsset);
 }
 
+void UpdateService::discardDownload() {
+    m_ready = false;
+    m_downloadPath.clear();
+    m_stagedDownload.reset();
+}
+
+void UpdateService::handOffDownload() {
+    // Once a separate process is using the package it must survive editor shutdown.
+    if (m_stagedDownload) m_stagedDownload->setAutoRemove(false);
+    discardDownload();
+}
+
 void UpdateService::download(const ReleaseAsset &asset) {
+    discardDownload();
     m_downloadIsArchive = asset.archive;
     m_downloading = true;
-    m_ready = false;
     m_progress = 0;
     setStatus("正在下载 " + asset.name + "…");
     emit stateChanged();
 
     const QString base = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
-    QTemporaryDir directory(QDir(base).filePath("Worldbench-update-download-XXXXXX"));
-    if (!directory.isValid()) {
+    // The reply owns this transfer until the last signal is disconnected.
+    // On failure/exit the uncommitted file closes before its temporary directory.
+    struct Transfer {
+        explicit Transfer(const QString &path) : directory(path) {}
+        QTemporaryDir directory;
+        QSaveFile file;
+        QCryptographicHash hash{QCryptographicHash::Sha256};
+        qint64 written = 0;
+        QByteArray errorBody;
+        QString failure;
+    };
+    auto transfer = std::make_shared<Transfer>(QDir(base).filePath("Worldbench-update-download-XXXXXX"));
+    if (!transfer->directory.isValid()) {
         m_downloading = false;
         setStatus("无法创建更新下载目录，请打开发布页手动下载");
         emit failed(m_status);
         emit stateChanged();
         return;
     }
-    directory.setAutoRemove(false); // The detached updater consumes it after this process exits.
-    m_downloadPath = directory.filePath(asset.name);
+    m_downloadPath = transfer->directory.filePath(asset.name);
+    transfer->file.setFileName(m_downloadPath);
+    if (!transfer->file.open(QIODevice::WriteOnly)) {
+        m_downloading = false;
+        setStatus("更新文件无法保存到临时目录");
+        emit failed(m_status);
+        emit stateChanged();
+        return;
+    }
     QNetworkRequest request(asset.url);
     request.setHeader(QNetworkRequest::UserAgentHeader, QString::fromLatin1(UserAgent));
     request.setRawHeader("Accept", "application/octet-stream");
     request.setTransferTimeout(60000);
-    m_reply = m_network.get(request);
-    connect(m_reply, &QIODevice::readyRead, this, [this, asset] {
-        if (m_reply && m_reply->bytesAvailable() > asset.size) m_reply->abort();
+    auto *reply = m_reply = m_network.get(request);
+    reply->setReadBufferSize(256 * 1024);
+    const auto drain = [transfer, reply, expected=asset.size] {
+        while (transfer->failure.isEmpty() && reply->bytesAvailable() > 0) {
+            const auto bytes = reply->read(64 * 1024);
+            if (bytes.isEmpty()) break;
+            if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() >= 400) {
+                // Preserve release-host diagnostics without retaining a large error page.
+                transfer->errorBody += bytes.left(8192 - transfer->errorBody.size());
+                continue;
+            }
+            if (bytes.size() > expected - transfer->written)
+                transfer->failure = "更新文件完整性校验失败，未安装。请重试下载或打开发布页。";
+            else if (transfer->file.write(bytes) != bytes.size())
+                transfer->failure = "更新文件无法保存到临时目录";
+            else {
+                transfer->hash.addData(bytes);
+                transfer->written += bytes.size();
+            }
+        }
+    };
+    connect(reply, &QIODevice::readyRead, this, [transfer, reply, drain] {
+        drain();
+        if (!transfer->failure.isEmpty() && !reply->isFinished()) reply->abort();
     });
-    connect(m_reply, &QNetworkReply::downloadProgress, this, [this](qint64 received, qint64 total) {
+    connect(reply, &QNetworkReply::downloadProgress, this, [this](qint64 received, qint64 total) {
         m_progress = total > 0 ? int(std::clamp<qint64>(received * 100 / total, 0, 100)) : 0;
         emit stateChanged();
     });
-    connect(m_reply, &QNetworkReply::finished, this, [this, asset] {
-        QNetworkReply *reply = m_reply;
+    connect(reply, &QNetworkReply::finished, this, [this, asset, reply, transfer, drain] {
         m_reply = nullptr;
         m_downloading = false;
-        if (reply->error() != QNetworkReply::NoError) {
-            const QString message = "更新下载失败：" + replyFailure(reply, reply->readAll());
-            setStatus(message);
-            emit failed(message);
-            reply->deleteLater();
-            emit stateChanged();
-            return;
-        }
-        const auto data = reply->readAll();
-        if (data.size() != asset.size || QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex() != asset.sha256) {
-            const QString message = "更新文件完整性校验失败，未安装。请重试下载或打开发布页。";
-            setStatus(message);
-            emit failed(message);
-            reply->deleteLater();
-            emit stateChanged();
-            return;
-        }
-        QSaveFile file(m_downloadPath);
-        if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
-            const QString message = "更新文件无法保存到临时目录";
-            setStatus(message);
-            emit failed(message);
-            reply->deleteLater();
-            emit stateChanged();
-            return;
-        }
         reply->deleteLater();
+        if (reply->isOpen()) drain();
+        QString message = transfer->failure;
+        if (message.isEmpty()) {
+            if (reply->error() != QNetworkReply::NoError)
+                message = "更新下载失败：" + replyFailure(reply, transfer->errorBody);
+            else if (transfer->written != asset.size || transfer->hash.result().toHex() != asset.sha256)
+                message = "更新文件完整性校验失败，未安装。请重试下载或打开发布页。";
+            else if (!transfer->file.commit())
+                message = "更新文件无法保存到临时目录";
+        }
+        if (!message.isEmpty()) {
+            transfer->file.cancelWriting();
+            setStatus(message);
+            emit failed(message);
+            emit stateChanged();
+            return;
+        }
+        // Cancelling a save prompt or UAC still allows retry. Until launch,
+        // rechecking for updates or closing the editor releases the package.
+        m_stagedDownload.emplace(std::move(transfer->directory));
         m_progress = 100;
         m_ready = true;
         setStatus(asset.archive ? "更新已下载，准备安装" : "安装器已下载；受保护目录需要 Windows 管理员授权，取消授权将保留当前程序");
@@ -394,10 +440,12 @@ void UpdateService::download(const ReleaseAsset &asset) {
 }
 
 void UpdateService::applyUpdate() {
-    if (!m_ready || m_downloading || m_downloadPath.isEmpty()) return;
+    if (!m_ready || m_downloading || m_launching || m_downloadPath.isEmpty()) return;
+    // ShellExecuteEx can dispatch messages while the UAC prompt is open.
+    QScopedValueRollback<bool> launching(m_launching, true);
     QString reason;
     if (m_downloadIsArchive && !canUpdateInPlace(QCoreApplication::applicationDirPath(), reason)) {
-        m_ready = false;
+        discardDownload();
         if (!m_installerAsset.url.isEmpty()) download(m_installerAsset);
         else { setStatus(reason + "。尚未修改安装文件，请使用安装器。"); emit failed(m_status); emit stateChanged(); }
         return;
@@ -427,6 +475,7 @@ void UpdateService::launchArchiveUpdater(const QString &path) {
         setStatus("无法启动更新程序，请下载安装器手动更新");
         return;
     }
+    handOffDownload();
     setStatus("更新程序已启动，Worldbench 将关闭并完成更新");
     emit exitingForUpdate();
     QCoreApplication::quit();
@@ -468,6 +517,8 @@ void UpdateService::launchInstaller(const QString &path) {
                                                     "无法启动更新，当前程序保持打开，请重试");
         return;
     }
+    // The installer has already started even if its monitor fails to launch.
+    handOffDownload();
     QFile::remove(logPath + ".ready");
     const auto installerPid = GetProcessId(info.hProcess);
     const QStringList arguments{"-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", monitorPath,
@@ -480,7 +531,6 @@ void UpdateService::launchInstaller(const QString &path) {
         // without overwriting files when we cannot observe the result.
         setStatus("无法启动更新监视器；当前程序保持打开，安装将在等待超时后取消"); return;
     }
-    m_ready = false;
     emit stateChanged();
     setStatus("正在准备后台更新，完成后将以普通权限重新打开 Worldbench");
     auto *handshake = new QTimer(this);

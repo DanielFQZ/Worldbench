@@ -22,6 +22,7 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                 property bool labelsShown: node.showLabel && group.showLabel
                 property bool overview: !node.showLabel && !group.showLabel
                 property bool valid: heading.height === WB.Theme.headingHeight + 1 &&
+                    !hint.enabled && hint.x > hint.anchorPoint.x && hint.x + hint.width <= 256 &&
                     spin.implicitHeight === WB.Theme.controlHeight &&
                     card.implicitHeight === WB.Theme.placementHeight &&
                     row.implicitHeight === WB.Theme.outlinerHeight && node.buildLight.buildState === "built" && group.description === notes.text &&
@@ -29,6 +30,12 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                     node.label.width < node.label.implicitWidth &&
                     node.label.parent.width * node.label.parent.scale <= node.footprintWidth + .01 &&
                     light.buildState === "pending" && spin.value === 24 && WB.Arithmetic.calculate("(32+4)/3") === 12
+                WB.GraphPortHint {
+                    id: hint
+                    portKey: "test"
+                    text: "An unusually long port label near the left edge"
+                    anchorPoint: Qt.point(4, 100)
+                }
                 WB.ToolHeading {
                     id: heading
                     width: parent.width

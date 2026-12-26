@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <rhi/qrhi.h>
 #include <rhi/qrhi_platform.h>
 
@@ -279,7 +280,8 @@ class Renderer final : public QQuickRhiItemRenderer {
     QMatrix4x4 m_builderSelectionMatrix;
     bool m_builderActive = false;
     QString m_selectedId;
-    QStringList m_selectedIds;
+    QStringList m_selectionOrder;
+    QSet<QString> m_selectedIds;
     struct MaskDraw {
         std::unique_ptr<QRhiBuffer> uniform;
         std::unique_ptr<QRhiShaderResourceBindings> bindings;
@@ -437,7 +439,11 @@ class Renderer final : public QQuickRhiItemRenderer {
     std::vector<uint16_t> m_shortIndices;
     int m_draws = 0, m_shadowQuality = 2;
     std::array<int, 2> m_shadowSizes{4096, 2048};
-    wb::CreationState m_creation;
+    // The render thread only needs placements and one optional carve pivot.
+    // Structure parts and nested block arrays must stay out of the frame copy.
+    std::vector<wb::AssetPreset> m_presets;
+    QHash<QString, size_t> m_presetIndex;
+    std::optional<QMatrix4x4> m_proxyTransform;
     wb::VolumeContact m_contact;
     std::vector<QPointF> m_capPoints;
     std::vector<std::array<int, 3>> m_capTriangles;
@@ -453,13 +459,14 @@ class Renderer final : public QQuickRhiItemRenderer {
     std::map<wb::MeshPtr, QMatrix4x4, std::owner_less<wb::MeshPtr>> m_objectTransforms,
         m_lastObjectTransforms;
     QMatrix4x4 objectTransform(const wb::MeshScene::Object &object) const {
-        for (const auto &p : m_creation.presets)
-            if (p.id == object.ownerId) {
-                if (p.position == object.placement.position && p.scale == object.placement.scale &&
-                    p.rotation == object.placement.rotation)
-                    return {};
-                return placementMatrix(p) * placementMatrix(object.placement).inverted();
-            }
+        const auto it = m_presetIndex.constFind(object.ownerId);
+        if (it != m_presetIndex.cend()) {
+            const auto &p = m_presets[*it];
+            if (p.position == object.placement.position && p.scale == object.placement.scale &&
+                p.rotation == object.placement.rotation)
+                return {};
+            return placementMatrix(p) * placementMatrix(object.placement).inverted();
+        }
         // PCG bounds preview independently. Keep published scatter meshes in place
         // until generation publishes their new placements, including while busy.
         return {};
@@ -984,13 +991,38 @@ class Renderer final : public QQuickRhiItemRenderer {
                 m_stageMeshes.clear();
             }
             m_selectedId = v->editor()->selectedNode();
-            m_selectedIds = v->editor()->selectedNodes();
-            m_proxy = v->selectionProxy();
-            // Only these two collections are needed after synchronization.
-            // Copying the entire PCG graph and water network stalls GUI sync.
+            const auto selected = v->editor()->selectedNodes();
+            if (selected != m_selectionOrder) {
+                m_selectionOrder = selected;
+                m_selectedIds = QSet<QString>(selected.cbegin(), selected.cend());
+            }
             const auto &creation = v->editor()->renderCreation();
-            m_creation.presets = creation.presets;
-            m_creation.assets = creation.assets;
+            // Do not depend on the world revision here: drag previews can
+            // change the pose without publishing a new revision.
+            if (m_presets != creation.presets) {
+                const bool changedIds = m_presets.size() != creation.presets.size() ||
+                    !std::equal(m_presets.begin(), m_presets.end(), creation.presets.begin(),
+                                [](const auto &a, const auto &b) { return a.id == b.id; });
+                m_presets = creation.presets;
+                if (changedIds) {
+                    m_presetIndex.clear();
+                    m_presetIndex.reserve(qsizetype(m_presets.size()));
+                    for (size_t i = 0; i < m_presets.size(); ++i)
+                        m_presetIndex.insert(m_presets[i].id, i);
+                }
+            }
+            m_proxy = v->selectionProxy();
+            m_proxyTransform.reset();
+            const auto proxy = m_presetIndex.constFind(m_selectedId);
+            if (m_proxy && proxy != m_presetIndex.cend()) {
+                const auto &p = m_presets[*proxy];
+                if (p.enabled) for (const auto &a : creation.assets)
+                    if (a.id == p.assetId && a.placement == "carve") {
+                        m_proxyTransform = placementMatrix(p);
+                        m_proxyTransform->translate(-a.pivot);
+                        break;
+                    }
+            }
             m_groupMove = !v->groupMoveOffset().isNull();
             m_duplicateOffset = m_groupMove ? v->groupMoveOffset() : v->duplicateOffset();
             updateBounds(*v);
@@ -1344,6 +1376,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             m_stagingScene.reset();
             m_stageMeshes.clear();
         }
+        if (m_failedScene != m_requestedScene) m_failedScene.reset();
         if (m_metrics && m_uploadRetry != m_metrics->uploadRetry.load()) {
             m_uploadRetry = m_metrics->uploadRetry.load();
             m_failedScene.reset();
@@ -1584,7 +1617,11 @@ class Renderer final : public QQuickRhiItemRenderer {
         // Match pending placements against the displayed GPU snapshot, not the
         // CPU snapshot, which may be several upload batches ahead.
         QMultiHash<QString, wb::AssetPreset> pending;
-        if (m_scene && !m_builderActive && !m_creation.presets.empty()) {
+        // A matching ordered ID list proves there are no unpublished copies.
+        // In steady state skip building the two maps and scanning all PCG objects.
+        if (m_scene && !m_builderActive && !m_presets.empty() &&
+            !std::equal(m_presets.begin(), m_presets.end(), m_scene->creation.presets.begin(),
+                        m_scene->creation.presets.end(), [](const auto &a, const auto &b) { return a.id == b.id; })) {
             QSet<QString> published;
             for (const auto &p : m_scene->creation.presets) published.insert(p.id);
             QHash<QString, QString> sources;
@@ -1592,7 +1629,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                 if (object.ownerId == object.placement.id &&
                     (!sources.contains(object.placement.assetId) || m_selectedIds.contains(object.ownerId)))
                     sources.insert(object.placement.assetId, object.ownerId);
-            for (const auto &p : m_creation.presets)
+            for (const auto &p : m_presets)
                 if (p.enabled && !published.contains(p.id) && sources.contains(p.assetId))
                     pending.insert(sources.value(p.assetId), p);
         }
@@ -1726,15 +1763,9 @@ class Renderer final : public QQuickRhiItemRenderer {
                 }
                 m_objectTransforms[mesh] = transform;
             }
-        if (m_proxy && !selected) {
-            for (const auto &p : m_creation.presets)
-                if (p.id == m_selectedId && p.enabled)
-                    for (const auto &a : m_creation.assets)
-                        if (a.id == p.assetId && a.placement == "carve") {
-                            selected = m_proxy;
-                            selectedTransform = placementMatrix(p);
-                            selectedTransform.translate(-a.pivot);
-                        }
+        if (m_proxy && m_proxyTransform && !selected) {
+            selected = m_proxy;
+            selectedTransform = *m_proxyTransform;
         }
         if (selected && !wb::visibleMesh(*selected, m_matrix * selectedTransform))
             selected.reset();
@@ -1787,6 +1818,17 @@ class Renderer final : public QQuickRhiItemRenderer {
         else {m_planeMisses=0;m_mirrorPlane=seaSurface();}
         const bool reflection =
             visibleWater && m_environment.waterReflections && m_camera.y() > m_mirrorPlane + .05f;
+        // Effect keys must not keep a previous project's entire CPU scene
+        // alive when the next project has no visible water or disables shadows.
+        if (!reflection && m_reflectedScene != m_scene) {
+            m_reflectedScene.reset();
+            m_reflectionReady = false;
+        }
+        if (!shadows && m_shadowScene != m_scene) {
+            m_shadowScene.reset();
+            m_shadowReady = false;
+            m_deferredFarShadow = false;
+        }
         std::array<ShadowView, 2> shadowViews{};
         bool updateShadow = false;
         std::array<bool, 2> updateCascades{};
@@ -1885,7 +1927,8 @@ class Renderer final : public QQuickRhiItemRenderer {
         std::vector<wb::MeshPtr> visible, reflected, rayObjects;
         std::array<std::vector<wb::MeshPtr>, 2> casters;
 #ifdef Q_OS_WIN
-        const bool sharedEffects = m_interop.requested() && rhi()->backend() == QRhi::D3D11 &&
+        const bool requestedInterop = m_interop.requested();
+        const bool sharedEffects = requestedInterop && rhi()->backend() == QRhi::D3D11 &&
             (m_scene || m_buildingMesh || !m_objectTransforms.empty()) && matchSharedSize();
         const bool traceExtras = sharedEffects && m_interop.wantsRays();
         if (!sharedEffects && m_wasEligible) {
@@ -2029,6 +2072,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (m_metrics) m_metrics->previewCopies = int(copies.size()) + (m_additive && m_buildingMesh ? 1 : 0);
         if (selected && !upload(selected, updates))
             selected.reset();
+        if (!selected) m_extraMasks.clear();
         if (selected) {
             std::erase_if(extraSelections, [&](const auto &entry) { return !upload(entry.first, updates); });
             m_extraMasks.resize(extraSelections.size());
@@ -2261,6 +2305,15 @@ class Renderer final : public QQuickRhiItemRenderer {
             } else if (eligible && m_interop.available() && !m_interop.stats().frameDropped && m_pendingFrames++ < 1024) {
                 update(); // Bounded drain for static scenes without animated water.
             }
+        }
+        if (requestedInterop && !m_interop.requested()) {
+            // A failed producer falls back permanently until the next mode
+            // switch. Release the SRBs before destroying their shared image.
+            m_presentPipeline.reset();
+            m_presentBindings.reset();
+            m_presentSource = nullptr;
+            m_interop.configure(false, false, false, false);
+            m_interopSky = {};
         }
         if (m_metrics) {
             const auto s = m_interop.available() ? m_interop.stats() : wb::Dx12Interop::Stats{};

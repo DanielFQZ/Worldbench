@@ -365,6 +365,9 @@ int main(int argc, char **argv) {
                      <<" ray frames "<<stats->rayFrames.load()<<std::endl;
             check(left>1 && right>.5,"both ice and glass visible in the raised pool reflection");
 
+            // A dry project never refreshes the previous planar reflection.
+            // Its old CPU scene must expire without a subsequent water draw.
+            std::weak_ptr<const wb::MeshScene> retiredPool = editor.scene();
             auto hall=wb::World::create({128,42,-20,12,0,true});
             const auto lamp=hall.intern({"minecraft:sea_lantern",{}});
             const auto warm=hall.intern({"minecraft:glowstone",{}});
@@ -385,6 +388,8 @@ int main(int argc, char **argv) {
             }
             v->setScreenGI(true);
             capture(hall,"night",{.5,19,14},-15);
+            check(QTest::qWaitFor([&] { return retiredPool.expired(); }, 3000),
+                  "dry scene releases the previous reflected scene");
             return 0;
         }
         if (app.arguments().contains("--renderer-switch")) {

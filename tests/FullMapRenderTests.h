@@ -43,6 +43,17 @@ static void fullMapRenderChecks() {
     options.workers = 4;
     const auto parallel = wb::renderFullMap(world, options, cancel);
     check(parallel.image == first.image, "screen tiles and multiple workers preserve identical image");
+    auto manyTiles = options;
+    manyTiles.width = manyTiles.height = 192;
+    int notifications = 0;
+    last = 0;
+    const auto progressResult = wb::renderFullMap(world, manyTiles, cancel, [&](int p) {
+        check(p > last, "parallel progress never duplicates or reverses");
+        ++notifications;
+        last = p;
+    });
+    check(!progressResult.image.isNull() && last == 100 && notifications <= 100,
+          "parallel progress notification count is bounded");
     world.setBlock(150, 21, 0, wb::Planks);
     world.setBlock(150, 22, 0, wb::Planks);
     const auto detail = wb::renderFullMap(world, options, cancel);
@@ -57,8 +68,11 @@ static void fullMapRenderChecks() {
     check(water.error.isEmpty() && !water.image.isNull() && water.rays > detail.rays,
           "full precision shadow reflection transparency and water render");
     cancel = true;
+    world.environment.skyTexturePath = "missing-sky.hdr";
     const auto stopped = wb::renderFullMap(world, options, cancel);
-    check(stopped.cancelled && stopped.image.isNull(), "cancelled render never returns partial image");
+    check(stopped.cancelled && stopped.image.isNull() && stopped.error.isEmpty(),
+          "cancelled render skips even loading the sky");
+    world.environment.skyTexturePath.clear();
     cancel = false;
     options.width = 9000;
     check(!wb::renderFullMap(world, options, cancel).error.isEmpty(),

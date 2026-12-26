@@ -174,8 +174,19 @@ Rectangle {
     onFoldersChanged:if(folder && !folders.includes(folder)) folder=""
     function visibleFolders(){return folders.filter(f=>!collapsed.some(c=>f.startsWith(c+"/")))}
     function folderUnderPoint(point) {
-        for(let i=0;i<folderList.count;i++){let item=folderList.itemAtIndex(i);if(item&&item.modelData!==null){let p=mapToItem(item,point.x,point.y);if(p.x>=0&&p.x<item.width&&p.y>=0&&p.y<item.height)return item.modelData}}
-        for(let i=0;i<grid.count;i++){let item=grid.itemAtIndex(i);if(item&&item.modelData.isFolder){let p=mapToItem(item,point.x,point.y);if(p.x>=0&&p.x<item.width&&p.y>=0&&p.y<item.height)return item.modelData.path}}
+        // Only the two visible delegates under the pointer can be drop targets.
+        // A grid with thousands of virtualized entries must not scan every row.
+        for(const view of [folderList,grid]) {
+            const local=mapToItem(view,point.x,point.y)
+            if(!view.visible || !view.contains(local))continue
+            const pos=mapToItem(view.contentItem,point.x,point.y)
+            const item=view.itemAt(pos.x,pos.y)
+            if(!item)continue
+            const p=mapToItem(item,point.x,point.y)
+            if(!item.contains(p))continue
+            if(view===folderList && item.modelData!==null)return item.modelData
+            if(view===grid && item.modelData.isFolder)return item.modelData.path
+        }
         return undefined
     }
     readonly property var kinds:["open","closed","terrain","riverProfile","graph","material","range","materialRange"].concat(scope==="project"?["scene"]:[])

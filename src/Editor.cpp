@@ -6,6 +6,7 @@
 #include <QKeySequence>
 #include "McpServer.h"
 #include "core/Project.h"
+#include "core/Heightmap.h"
 #include "core/LiquidSurface.h"
 #include "core/MinecraftImport.h"
 #include "core/SharedLibrary.h"
@@ -414,7 +415,9 @@ Editor::Editor(QObject *parent)
     connect(&m_meshWatcher, &QFutureWatcherBase::finished, this, [this] {
         m_meshActive = false;
         m_surfaceProgressTimer.stop();
-        const auto result = m_meshWatcher.result();
+        // A discarded or superseded mesh may otherwise pin an entire generation
+        // through this long-lived watcher after the editor has swapped scenes.
+        const auto result = m_meshWatcher.future().takeResult();
         if (result && !result->error.isEmpty() && m_jobEpoch == m_epoch &&
             result->sourceRevision == m_revision && m_jobMemoryBudget == terrainMemoryBytes()) {
             m_surfaceFailure = result->error;
@@ -494,7 +497,9 @@ Editor::Editor(QObject *parent)
     m_mcp = std::make_unique<McpServer>(this);
     connect(&m_assetWatcher, &QFutureWatcherBase::finished, this, [this] {
         m_assetsLoading = false;
-        const auto result = m_assetWatcher.result();
+        // Move all model pointers into the world. Only the intentional default
+        // library cache may retain a pack after its last user releases it.
+        auto result = m_assetWatcher.future().takeResult();
         if (!result.library) {
             emit failure(result.error);
             m_status = "资源载入失败，保留原资源";
@@ -507,7 +512,7 @@ Editor::Editor(QObject *parent)
         m_world.assets = result.library;
         m_world.resourcePaths = result.library->sources;
         m_world.resourceVersion = result.library->version;
-        m_world.models = result.models;
+        m_world.models = std::move(result.models);
         refreshTerrainSolo();
         restoreBrushProfile();
         if (m_rememberDefault) {
@@ -936,6 +941,7 @@ bool Editor::eventFilter(QObject *object, QEvent *event) {
     return QObject::eventFilter(object, event);
 }
 Editor::~Editor() {
+    if(m_mapCancel)m_mapCancel->store(true);
     if(m_generationStop)m_generationStop->store(true);
     if(m_fieldStop)m_fieldStop->store(true);
     if(m_reliefStop)m_reliefStop->store(true);
@@ -1442,7 +1448,22 @@ void Editor::redo() {
     emit changed();
 }
 void Editor::resetHistory() {
+    // A new scene cannot reuse the previous document's in-flight previews,
+    // even if the two scenes share graph IDs and use the same asset library.
+    if (m_fieldStop) m_fieldStop->store(true);
+    if (m_reliefStop) m_reliefStop->store(true);
+    if (!m_inspectionOnly) wb::tryClearTerrainCache();
+    m_layoutTimer.stop();
+    flushPositions();
+    m_positions.clear();
+    m_dragInstances = {};
     m_instanceGroupMove.reset();
+    m_groupMoveSecondary.clear();
+    m_groupMovePrimary.clear();
+    m_interactiveMesh = false;
+    m_farRegions.clear();
+    m_colorPages.clear();
+    m_colorColumns.clear();
     m_instances = {};
     if (m_structureEditor) m_structureEditor->clearPartClipboard();
     m_ownedLibraryIds.clear();
@@ -1483,6 +1504,24 @@ void Editor::resetHistory() {
     ++m_epoch;
     ++m_revision;
     m_resourceRevision = m_savedResourceRevision = 0;
+    // Viewports keep the inspector QObject bound throughout the editor session.
+    // Drop only its document data so closing a large asset does not retain its
+    // rasters, geometry or resource pack across project changes.
+    if (auto *inspector = m_assetInspector.get(); inspector && !inspector->m_inspectionId.isEmpty()) {
+        wb::WorldOptions options;
+        options.width = options.depth = 32;
+        options.flat = true;
+        options.seaLevel = -64;
+        auto empty = wb::World::create(options);
+        empty.environment = inspector->m_world.environment;
+        inspector->m_world = std::move(empty);
+        inspector->m_inspectionId.clear();
+        inspector->m_scene = std::make_shared<wb::MeshScene>();
+        inspector->resetHistory();
+        inspector->dirtyAll();
+        emit inspector->sceneChanged();
+        emit inspector->worldReset();
+    }
     emit mapLayoutChanged();
 }
 void Editor::newWorld() {

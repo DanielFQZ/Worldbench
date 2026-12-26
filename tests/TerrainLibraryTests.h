@@ -126,7 +126,12 @@ static void runTerrainLibraryChecks(Editor &editor, QQuickWindow *window) {
     const auto project = QUrl::fromLocalFile(files.filePath("library.wbench"));
     check(editor.save(project), "save library-only project");
     check(QFile::remove(folder + "/A.png") && QFile::remove(folder + "/B.png"), "remove disposable source PNGs");
+    auto *inspector = editor.assetInspector();
     check(editor.open(project), "reopen embedded library-only project"); settle();
+    check(editor.assetInspector() == inspector && inspector->world().heights.instances.empty() &&
+          inspector->world().creation.assets.empty() && !inspector->world().assets &&
+          QTest::qWaitFor([&]{return !inspector->meshBusy();}, 15000),
+          "project switch releases inspector payload without invalidating viewport binding");
     check(editor.libraryAssets().size() == 2 && bridge.call("world_info")["terrain_instances"].toArray().isEmpty() &&
               unchangedSurface(), "reopen embeds sources without placing them");
     bridge.call("creation", {{"action", "place_asset"}, {"asset_id", sourceId}, {"x", 0}, {"y", 0}, {"z", 0},

@@ -1067,7 +1067,7 @@ bool foldModelEdits(StructureAsset &asset, const QString &preferredPart, QString
             continue;
         SharedValues<StructureBlock> blocks;
         bool changed = false;
-        for (auto b : p.blocks) {
+        for (const auto &b : p.blocks) {
             auto k = editKey(b, p.position);
             if ((!p.subtract && removed.contains(k)) || (p.subtract && added.contains(k))) {
                 changed = true;
@@ -1160,7 +1160,7 @@ bool resizeModelPart(StructurePart &part, QVector3D position, QVector3D size, QS
             return false;
         }
         std::map<EditKey, StructureBlock> source;
-        for (auto b : p.blocks)
+        for (const auto &b : p.blocks)
             source[editKey(b, p.position - bounds.first)] = b;
         SharedValues<StructureBlock> blocks;
         for (int x = 0; x < int(size.x()); ++x)

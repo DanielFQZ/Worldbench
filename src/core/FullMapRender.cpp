@@ -554,18 +554,27 @@ FullMapRenderResult renderFullMap(const World &world, const FullMapRenderOptions
         result.error = "渲染相机无效";
         return result;
     }
+    const auto cancelled = [&] {
+        if (!cancel.load()) return false;
+        result.cancelled = true;
+        result.milliseconds = elapsed.elapsed();
+        return true;
+    };
+    if (cancelled()) return result;
     try {
         std::vector<QImage> mips{world.assets ? world.assets->atlas : whiteAtlas()};
         while (mips.size() < 6 && mips.back().width() > 1 && mips.back().height() > 1)
             mips.push_back(mips.back().scaled(std::max(1, mips.back().width() / 2),
                                               std::max(1, mips.back().height() / 2), Qt::IgnoreAspectRatio,
                                               Qt::SmoothTransformation));
+        if (cancelled()) return result;
         QImage skyImage;
         if (world.environment.enabled && !world.environment.skyTexturePath.isEmpty()) {
             skyImage = loadSkyImage(world.environment.skyTexturePath, result.error);
             if (skyImage.isNull())
                 return result;
         }
+        if (cancelled()) return result;
         result.image = QImage(options.width, options.height, QImage::Format_RGB32);
         if (result.image.isNull())
             throw std::bad_alloc();
@@ -575,6 +584,7 @@ FullMapRenderResult renderFullMap(const World &world, const FullMapRenderOptions
                   total = nx * nz;
         const int workers = std::clamp(options.workers, 1, 8);
         std::atomic_int next{0}, done{0};
+        int reported = 0;
         std::atomic_bool failed{false};
         std::mutex lock;
         std::vector<std::jthread> threads;
@@ -605,11 +615,17 @@ FullMapRenderResult renderFullMap(const World &world, const FullMapRenderOptions
                                 pixels[y * stride + x] =
                                     qRgb(channel(color.x()), channel(color.y()), channel(color.z()));
                             }
-                        {
-                            std::lock_guard guard(lock);
-                            const int completed = ++done;
-                            if (progress)
-                                progress(completed * 100 / total);
+                        if (progress && !cancel.load()) {
+                            // A 4096² render has 65536 tiles but only 100 distinct
+                            // percentage updates. Avoid locking for duplicate values.
+                            const int completed = ++done, percent = completed * 100 / total;
+                            if (percent != (completed - 1) * 100 / total) {
+                                std::lock_guard guard(lock);
+                                if (percent > reported && !failed.load() && !cancel.load()) {
+                                    reported = percent;
+                                    progress(percent);
+                                }
+                            }
                         }
                     }
                     std::lock_guard guard(lock);

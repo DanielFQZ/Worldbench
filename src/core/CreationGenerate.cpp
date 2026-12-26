@@ -1627,6 +1627,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 if (count == 1) commit(rows(z,last));
                                 else {
                                     std::vector<std::future<std::vector<Hit>>> jobs;
+                                    jobs.reserve(count);
                                     for (int n=0;n<count;++n)
                                         jobs.push_back(std::async(std::launch::async, rows,
                                             z+(last-z)*n/count,z+(last-z)*(n+1)/count));

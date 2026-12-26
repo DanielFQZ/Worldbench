@@ -25,7 +25,7 @@ public:
         // A built-in English fallback is available even in a single-exe
         // developer build. A matching file beside the program takes priority.
         auto files=folder.entryList({"*.json"},QDir::Files|QDir::NoSymLinks,QDir::Name);
-        for(QString file:files) {
+        for(const QString &file:files) {
             if(packs.size()>=128)break;
             const auto path=folder.filePath(file);
             const auto pack=read(path);

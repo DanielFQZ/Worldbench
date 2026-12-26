@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkReply>
 #include <QSignalSpy>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -109,11 +110,11 @@ public:
             check(service.parseRelease(manifest().replace("0.26.3-pre.2", "1.2.0-pre.1"), true) &&
                   service.updateAvailable() && service.latestVersion()=="v1.2.0-pre.1",
                   "1.1.0 accepts the next minor preview");
-            const auto preview = manifest().replace("0.26.3-pre.2", "1.2.0-pre.9");
+            const auto preview = manifest().replace("0.26.3-pre.2", "1.2.0-pre.10");
             check(service.parseRelease(preview, true) && service.updateAvailable(), "1.1.0 accepts the node inspector preview");
-            service.m_currentVersion = "1.2.0-pre.8";
-            check(service.parseRelease(preview, true) && service.updateAvailable(), "pre.8 can update to pre.9");
             service.m_currentVersion = "1.2.0-pre.9";
+            check(service.parseRelease(preview, true) && service.updateAvailable(), "pre.9 can update to pre.10");
+            service.m_currentVersion = "1.2.0-pre.10";
             check(service.parseRelease(preview, true) && !service.updateAvailable(), "the installed preview is current");
         }
         for (const auto response : {Response{404, "not found", {}}, Response{200, "invalid", {}},
@@ -162,6 +163,94 @@ public:
             UpdateService service;
             check(!service.parseRelease(manifest(r), true) && !service.updateAvailable(), "invalid or unpublished manifest rejected");
         }
+        {
+            const QByteArray data(2 * 1024 * 1024 + 177, 'w');
+            HttpFixture http;
+            http.responses = {{200, data, {}}, {200, data, {}}};
+            UpdateService service;
+            service.m_updateAvailable = true;
+            UpdateService::ReleaseAsset asset{"Worldbench-stream-win-x64.zip", http.url("stream"), true,
+                                              QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex(),
+                                              data.size()};
+            QSignalSpy ready(&service, &UpdateService::installReady);
+            service.download(asset);
+            const auto aborted = QFileInfo(service.m_downloadPath).absolutePath();
+            check(service.m_reply && service.m_reply->readBufferSize() > 0 &&
+                  service.m_reply->readBufferSize() <= 256 * 1024, "bounded download buffer");
+            service.m_reply->abort();
+            check(QTest::qWaitFor([&]{return !service.downloading() && !QFileInfo::exists(aborted);},5000) &&
+                  !service.ready() && ready.isEmpty(), "cancel removes staged download directory");
+            service.download(asset);
+            check(QTest::qWaitFor([&]{return !service.downloading();},5000) && service.ready() &&
+                  ready.size()==1, "retry verifies a multi-buffer download");
+            QFile file(service.m_downloadPath);
+            check(file.open(QIODevice::ReadOnly) && file.readAll()==data,"exact streamed update bytes");
+            file.close();
+            const auto superseded = QFileInfo(service.m_downloadPath).absolutePath();
+            auto unwritable = asset;
+            unwritable.name = "missing/Worldbench-stream-win-x64.zip";
+            service.download(unwritable);
+            check(!QFileInfo::exists(superseded), "replacement releases the previous unclaimed package");
+            check(!service.downloading() && !service.ready() && ready.size()==1 &&
+                  !QFile::exists(service.m_downloadPath),"staging open failure never starts an installer");
+            QString interrupted;
+            {
+                UpdateService closing;
+                closing.download(asset);
+                interrupted = QFileInfo(closing.m_downloadPath).absolutePath();
+            }
+            check(QTest::qWaitFor([&]{return !QFileInfo::exists(interrupted);},5000),
+                  "closing service releases an unfinished transfer");
+        }
+        {
+            const QByteArray data("verified staging fixture");
+            HttpFixture http;
+            http.responses = {{200, data, {}}, {200, manifest(), {}}, {200, data, {}}, {200, data, {}}};
+            UpdateService::ReleaseAsset asset{"Worldbench-stage-win-x64.zip", http.url("stage"), true,
+                                              QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex(),
+                                              data.size()};
+            const auto stage = [&](UpdateService &service) {
+                service.download(asset);
+                check(QTest::qWaitFor([&]{return !service.downloading();}, 5000) && service.ready() &&
+                      QFileInfo::exists(service.m_downloadPath), "verified package awaits user consent");
+                return service.m_downloadPath;
+            };
+            QString abandoned;
+            {
+                UpdateService service;
+                service.m_updateAvailable = true;
+                service.m_checkEndpoints = {http.url("feed")};
+                QSignalSpy ready(&service, &UpdateService::installReady);
+                const auto path = stage(service);
+                // Leave the first installReady unanswered as a cancelled save prompt would.
+                service.installUpdate();
+                check(ready.size() == 2 && http.requests == 1 && QFileInfo::exists(path),
+                      "retry reuses the verified package without a new transfer");
+                service.m_launching = true;
+                service.checkForUpdates();
+                service.installUpdate();
+                check(!service.checking() && ready.size() == 2 && QFileInfo::exists(path),
+                      "reentrant actions cannot replace a package during launch");
+                service.m_launching = false;
+                service.checkForUpdates();
+                check(!service.ready() && !QFileInfo::exists(QFileInfo(path).absolutePath()),
+                      "rechecking removes a package with no external owner");
+                check(QTest::qWaitFor([&]{return !service.checking();}, 5000) && service.updateAvailable(),
+                      "recheck completes after staging cleanup");
+                abandoned = QFileInfo(stage(service)).absolutePath();
+            }
+            check(!QFileInfo::exists(abandoned), "exit removes a verified package before handoff");
+            QString handedOff;
+            {
+                UpdateService service;
+                handedOff = stage(service);
+                service.handOffDownload();
+                check(!service.ready(), "handed-off package cannot be launched again");
+            }
+            check(QFileInfo::exists(handedOff), "external owner retains package through editor exit");
+            check(QFile::remove(handedOff) && QDir().rmdir(QFileInfo(handedOff).absolutePath()),
+                  "fixture consumer removes its package");
+        }
         for (const QByteArray data : {QByteArray("verified update content"), QByteArray(23, 'x'), QByteArray("short"), QByteArray(24, 'x')}) {
             HttpFixture http; http.responses = {{200, data, {}}};
             const QByteArray expected("verified update content");
@@ -176,9 +265,6 @@ public:
                 check(service.ready() && ready.count() == 1 && file.open(QIODevice::ReadOnly) && file.readAll() == expected,
                       "verified complete download alone becomes installable");
             } else check(!service.ready() && ready.isEmpty() && !QFile::exists(service.m_downloadPath), "bad or truncated download never installs");
-            const QString directory = QFileInfo(service.m_downloadPath).absolutePath();
-            QFile::remove(service.m_downloadPath);
-            QDir().rmdir(directory); // Only this test-created, now-empty directory.
         }
     }
     static void permissionCheck(const QString &path) {
@@ -200,7 +286,10 @@ public:
             check(QTest::qWaitFor([&] { return !service.downloading(); }, 180000), "live download completes");
             std::cout << service.status().toStdString() << std::endl;
             check(service.ready(), "public update ZIP passes SHA256 and byte-length checks");
-            std::cout << "verified_download=" << service.m_downloadPath.toStdString() << std::endl;
+            // The caller consumes this verified package after the test process exits.
+            const auto verified = service.m_downloadPath;
+            service.handOffDownload();
+            std::cout << "verified_download=" << verified.toStdString() << std::endl;
         }
     }
 };

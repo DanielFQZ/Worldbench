@@ -161,6 +161,18 @@ int main(int argc, char **argv) {
         }
         check(it == reference.end(), "all nonzero entries visited");
         const auto old = deltas;
+        check(deltas == old, "shared sculpt pages compare equal");
+        const int touched = reference.begin()->first;
+        deltas.set(touched, 99);
+        check(deltas != old, "same page and cell count with a different value");
+        deltas.set(touched, old.get(touched));
+        check(deltas == old, "detached and restored sculpt page compares equal");
+        wb::HeightDeltas independent;
+        for (auto [index, value] : reference) independent.set(index, value);
+        check(independent == old, "independently populated sculpt tables compare equal");
+        independent.set(touched, 0);
+        independent.set(120000, old.get(touched));
+        check(independent != old, "different cell keys with equal table sizes");
         deltas.set(255, 19);
         deltas.set(256, 20);
         deltas.set(16383, 21);

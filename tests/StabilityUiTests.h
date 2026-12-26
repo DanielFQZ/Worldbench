@@ -486,10 +486,23 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
                       smallA.x()==multi->mapToScene({0,0}).toPoint().x() &&
                       pin(multiply+":out").x()==multi->mapToScene({multi->width(),0}).toPoint().x(),
                       "both compact input rows have separate wires and pins on the widened edges");
+                auto *hint=named("graphPortHint");
+                QTest::mouseMove(window,smallA,20);
+                check(hint && QTest::qWaitFor([&]{
+                    return hint->isVisible() && hint->property("portKey")==multiply+":a";
+                },1500),"compact pin shows the canvas label after hovering");
+                const auto pinColumn=hint->mapFromScene(smallB).x();
+                check(!hint->isEnabled() && (pinColumn<=-10 || pinColumn>=hint->width()+10),
+                      "compact hint is passive and clears the entire input column");
+                evidence("pcg-port-hint");
+                QTest::mouseMove(window,smallB,20);
+                check(QTest::qWaitFor([&]{
+                    return hint->isVisible() && hint->property("portKey")==multiply+":b";
+                },1500),"adjacent input remains hoverable after first hint");
                 evidence("pcg-compact-multi-input");
                 const auto revision=editor.revision();
                 QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,smallB);
-                check(!pathB->isVisible() && pathA->isVisible() && socketB->property("hot").toBool(),
+                check(!hint->isVisible() && !pathB->isVisible() && pathA->isVisible() && socketB->property("hot").toBool(),
                       "compact input B lifts only its own connection");
                 QTest::mouseMove(window,smallA,20);
                 check(QTest::qWaitFor([&]{
@@ -837,8 +850,13 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
                       lightBox.top()>=block->height() && lightBox.bottom()<nextRow->mapToItem(block,{0,0}).y(),
                       "20 percent centers light and name together between dense rows");
                 evidence("pcg-dense-twenty");
+                auto *compactHint=named("graphPortHint");
+                QTest::mouseMove(window,center(blockOutput),20);
+                check(compactHint && QTest::qWaitFor([&]{
+                    return compactHint->isVisible() && compactHint->property("output").toBool();
+                },1500), "20 percent output shows a passive label");
                 QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,center(blockOutput));
-                check(canvas->property("mode").toString()=="wire" && caption->isVisible() && endpointsMatch(),
+                check(!compactHint->isVisible() && canvas->property("mode").toString()=="wire" && caption->isVisible() && endpointsMatch(),
                       "compact socket starts wiring at 20 percent");
                 QTest::keyClick(window,Qt::Key_Escape);
                 QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,center(blockOutput));

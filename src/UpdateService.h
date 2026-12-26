@@ -3,7 +3,9 @@
 #include <QNetworkAccessManager>
 #include <QObject>
 #include <QStringList>
+#include <QTemporaryDir>
 #include <QUrl>
+#include <optional>
 
 class QNetworkReply;
 
@@ -60,6 +62,8 @@ private:
     void requestCheckSource();
     static QString replyFailure(QNetworkReply *reply, const QByteArray &payload);
     void download(const ReleaseAsset &asset);
+    void discardDownload();
+    void handOffDownload();
     static bool canUpdateInPlace(const QString &directory, QString &reason);
     void launchArchiveUpdater(const QString &path);
     void launchInstaller(const QString &path);
@@ -87,6 +91,8 @@ private:
     bool m_interactiveCheck = false;
     ReleaseAsset m_archiveAsset;
     ReleaseAsset m_installerAsset;
+    std::optional<QTemporaryDir> m_stagedDownload;
     QString m_downloadPath;
     bool m_downloadIsArchive = false;
+    bool m_launching = false;
 };

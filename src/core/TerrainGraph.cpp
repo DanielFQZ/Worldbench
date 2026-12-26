@@ -165,6 +165,7 @@ struct FieldCache {
     };
     std::mutex mutex;
     std::list<Entry> entries;
+    std::atomic_uint64_t epoch = 0;
     size_t size = 0;
     const size_t limit = size_t(std::min<uint64_t>(256ull<<20,terrainMemoryBudget(physicalMemoryBytes(),5)/4));
     ReadyField find(const QByteArray &key, const Image &source) {
@@ -176,10 +177,11 @@ struct FieldCache {
         }
         return {};
     }
-    void save(const QByteArray &key, const Image &source, const ReadyField &field) {
+    void save(const QByteArray &key, const Image &source, const ReadyField &field, uint64_t expectedEpoch) {
         const size_t bytes=field->capacity()*sizeof(float);
         if (bytes>limit/2 || key.isEmpty()) return;
         std::lock_guard lock(mutex);
+        if (epoch.load(std::memory_order_relaxed)!=expectedEpoch) return;
         for (auto it=entries.begin();it!=entries.end();) {
             if (it->key==key || (it->usesSource && it->source.expired())) {
                 size-=it->field->capacity()*sizeof(float);
@@ -220,6 +222,10 @@ struct Raster {
     TerrainProgress progress;
     TerrainAudit audit;
     uint64_t budget=std::min<uint64_t>(12ull<<30,terrainMemoryBudget(physicalMemoryBytes(),45));
+    // Capture both before the first progress callback. A project switch can
+    // retire this evaluation before it has even reached an image input.
+    const uint64_t bitmapGeneration=terrain::bitmapCacheGeneration();
+    const uint64_t fieldGeneration=fieldCache().epoch.load(std::memory_order_relaxed);
     bool fail(QString reason) { error=reason; return false; }
     bool visit(const QString &id) {
         if (marks.value(id)==2) return true;
@@ -266,7 +272,7 @@ struct Raster {
             inputs[b][p]=a;
             ++uses[a];
         }
-        for (auto id:nodes.keys()) if (!visit(id)) return false;
+        for (const auto &id:nodes.keys()) if (!visit(id)) return false;
         if (height.isEmpty()) return fail("请保留一个高度输出");
         return true;
     }
@@ -282,14 +288,26 @@ struct Raster {
         const auto bytes=uint64_t(w)*h*sizeof(float);
         auto &cache=fieldCache();
         if (!audit && bytes<=cache.limit/2 && w*h>=4096) {
+            // Only reachable nodes need signatures. In particular, a preview
+            // must not stat PNGs on idle branches (possibly network drives).
+            auto reachable=needed;
+            for (auto it=order.crbegin();it!=order.crend();++it)
+                if (reachable.contains(*it))
+                    for (const auto &dep:inputs.value(*it)) reachable.insert(dep);
             // Hash by operation and upstream content, never by graph/node ID or
             // layout. Moving a card, adding an idle branch or editing a different
             // instance leaves all unaffected computations reusable.
             for (const auto &id:order) {
+                if (stop.load(std::memory_order_relaxed)) return false;
+                if (!reachable.contains(id)) continue;
                 const auto n=nodes.value(id);
                 const auto op=n["type"].toString();
                 auto params=n["parameters"].toObject();
                 params.remove("uiX"); params.remove("uiY");
+                // A locally bound PNG can be replaced or removed without an
+                // edit to the graph. Its consumers inherit this revision key.
+                if (op=="image_input")
+                    params["bitmapRevision"]=terrain::bitmapRevision(params.value("bitmap").toString());
                 QJsonObject parents;
                 const auto links=inputs.value(id);
                 bool depends=op=="grayscale" && bool(source);
@@ -314,7 +332,7 @@ struct Raster {
                     continue;
                 }
             }
-            for(auto dep:inputs.value(*it)) {
+            for(const auto &dep:inputs.value(*it)) {
                 needed.insert(dep);
                 ++uses[dep];
             }
@@ -342,6 +360,7 @@ struct Raster {
             const bool reused=fields.contains(id);
             if(progress)progress(3+88*done++/std::max(1,int(needed.size())),
                 (reused?QString("复用 · "):QString{})+specs.value(op)["name"].toString());
+            if (stop.load(std::memory_order_relaxed)) return false;
             if(reused) continue;
             QElapsedTimer elapsed;
             if(audit)elapsed.start();
@@ -353,8 +372,8 @@ struct Raster {
                 }
                 fields.insert(id,result);
                 if(!keys.isEmpty() && !op.startsWith("output_") && !stop.load())
-                    cache.save(keys.value(id),usesSource.contains(id)?source:Image{},result);
-                for(auto dep:inputs.value(id)) if(--uses[dep]==0 && !keep(dep)) fields.remove(dep);
+                    cache.save(keys.value(id),usesSource.contains(id)?source:Image{},result,fieldGeneration);
+                for(const auto &dep:inputs.value(id)) if(--uses[dep]==0 && !keep(dep)) fields.remove(dep);
             };
             auto p=specs.value(op)["parameters"].toObject(), values=n["parameters"].toObject();
             for (auto it=values.begin();it!=values.end();++it) p[it.key()]=it.value();
@@ -393,7 +412,7 @@ struct Raster {
                 publish(result);
                 continue;
             }
-            if(terrain::colorFields(op,operation)||terrain::landforms(op,operation)||terrain::filters(op,operation)) {
+            if(terrain::colorFields(op,operation,bitmapGeneration)||terrain::landforms(op,operation)||terrain::filters(op,operation)) {
                 if(stop.load() || !error.isEmpty())return false;
                 publish(result);
                 continue;
@@ -708,12 +727,20 @@ uint64_t terrainCacheBytes() {
     std::lock_guard lock(cache.mutex);
     return cache.size;
 }
-void clearTerrainCache() {
+static bool releaseTerrainCaches(bool wait) {
+    const bool bitmapCleared=terrain::clearBitmapCache(wait);
     auto &cache=fieldCache();
-    std::lock_guard lock(cache.mutex);
-    cache.entries.clear();
+    std::list<FieldCache::Entry> released;
+    std::unique_lock lock(cache.mutex,std::defer_lock);
+    if (wait) lock.lock();
+    else if (!lock.try_lock()) return false;
+    cache.epoch.fetch_add(1,std::memory_order_relaxed);
+    released.swap(cache.entries);
     cache.size=0;
+    return bitmapCleared;
 }
+void clearTerrainCache() { releaseTerrainCaches(true); }
+bool tryClearTerrainCache() { return releaseTerrainCaches(false); }
 QJsonArray terrainCatalog() { static const auto entries=catalog(); return entries; }
 
 QJsonObject terrainRecipe(const TerrainInstance &i,int style) {
@@ -900,8 +927,8 @@ bool bakeTerrain(TerrainInstance &i,const QJsonObject &g, QString &error,const s
         double scale=double(std::clamp(edge,2,MaxHeightmapEdge))/std::max(w,h);
         w=std::max(1,int(std::round(w*scale)));h=std::max(1,int(std::round(h*scale)));
     }
-    if(progress)progress(1,QString("准备 %1 × %2 高度与通道").arg(w).arg(h));
     Raster r{source,w,h,stop,i.low+i.y,i.high+i.y,sea};
+    if(progress)progress(1,QString("准备 %1 × %2 高度与通道").arg(w).arg(h));
     if (!r.prepare(g)) {error=r.error;return false;}
     if(memoryLimit)r.budget=std::min(memoryLimit,r.budget);
     r.progress=progress;

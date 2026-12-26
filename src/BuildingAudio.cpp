@@ -33,7 +33,7 @@ void BuildingAudio::configure(const QStringList &sources) {
     m_objects = {};
     m_assetRoot.clear();
     // A launcher stores vanilla audio in content-addressed objects, outside the client JAR.
-    for (auto source : sources) {
+    for (const auto &source : sources) {
         QFileInfo file(source);
         QDir dir = file.absoluteDir();
         auto version = readJson(dir.filePath(file.completeBaseName() + ".json"));
@@ -67,7 +67,7 @@ void BuildingAudio::configure(const QStringList &sources) {
     auto jsonEntry = m_objects["minecraft/sounds.json"].toObject()["hash"].toString();
     if (QRegularExpression("^[0-9a-f]{40}$").match(jsonEntry).hasMatch())
         m_events = readJson(m_assetRoot + "/" + jsonEntry.left(2) + "/" + jsonEntry);
-    for (auto source : sources) {
+    for (const auto &source : sources) {
         QZipReader zip(source);
         QByteArray raw;
         for (auto &entry : zip.fileInfoList())

@@ -19,9 +19,10 @@ ShapeSurface shapeSurface(const StructurePart &p) {
     };
     auto cap = [&](int start, int n) {
         std::vector<int> f;
+        f.reserve(n);
         for (int i = 0; i < n; ++i)
             f.push_back(start + i);
-        m.faces.push_back(f);
+        m.faces.push_back(std::move(f));
     };
     auto bridge = [&](int a, int b, int n) {
         for (int i = 0; i < n; ++i)

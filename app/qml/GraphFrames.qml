@@ -8,6 +8,7 @@ Item {
     property var frames: []
     property string selected: ""
     readonly property var active: frames.find(f=>f.id===selected) || null
+    readonly property var activeMembers: new Set(active?.members || [])
     readonly property var palette: ["#64b794","#7ba8e7","#df887c","#c899e4","#dfb461","#66bdc7"]
     property point shift: Qt.point(0,0)
     readonly property bool moving: board.mode==="frameMove"
@@ -61,7 +62,8 @@ Item {
         const id="frame-"+board.newId()
         const entry=Object.assign(rect,{id:id,title:qsTr("节点组 %1").arg(frames.length+1),
             text:"",color:frames.length%palette.length,members:ids})
-        const next=ids.length ? frames.map(f=>Object.assign({},f,{members:f.members.filter(n=>!ids.includes(n))})) : frames.slice()
+        const members=new Set(ids)
+        const next=ids.length ? frames.map(f=>Object.assign({},f,{members:f.members.filter(n=>!members.has(n))})) : frames.slice()
         next.push(entry)
         if(write(next)){
             board.choose([])
@@ -80,9 +82,9 @@ Item {
     }
     function moveNodes(positions,ids) {
         // Move the entire selection to the drop target as one layout edit.
-        const target=receiving
+        const target=receiving, movingIds=new Set(ids)
         const next=frames.map(f=>{
-            const keep=f.members.filter(n=>!ids.includes(n))
+            const keep=f.members.filter(n=>!movingIds.has(n))
             if(f.id!==target)return Object.assign({},f,{members:keep})
             const added=positions.map(p=>{
                 const r=board.table[p.id]
@@ -99,11 +101,12 @@ Item {
     function takeSelection(f) {
         const ids=board.picked.slice()
         if(!ids.length)return
-        const members=f.members.filter(n=>!ids.includes(n)).concat(ids)
+        const chosen=new Set(ids)
+        const members=f.members.filter(n=>!chosen.has(n)).concat(ids)
         const area=bounds(members)
         if(!area)return
         const next=frames.map(other=>other.id===f.id ? Object.assign({},f,area,{members:members}) :
-            Object.assign({},other,{members:other.members.filter(n=>!ids.includes(n))}))
+            Object.assign({},other,{members:other.members.filter(n=>!chosen.has(n))}))
         if(write(next)){board.choose([]);selected=f.id}
     }
     function press(m) {

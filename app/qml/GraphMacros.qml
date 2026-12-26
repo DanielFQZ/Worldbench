@@ -81,17 +81,17 @@ Item {
     readonly property var types:presets.concat(saved).map(d=>spec(d))
     function showLibrary() {refresh();board.showMenu(Qt.point(22,20),null,null,false,"宏")}
     function open() {
-        const ids=board.picked.slice()
+        const ids=board.picked.slice(), chosen=new Set(ids)
         const g=host.clone()
-        const nodes=g.nodes.filter(n=>ids.includes(n.id))
+        const nodes=g.nodes.filter(n=>chosen.has(n.id))
         if (!nodes.length || nodes.some(n=>n.type.startsWith("output_"))) {
             host.message=qsTr("请选择要组合的节点，把输出节点留在外面。")
             return
         }
-        const outgoing=g.connections.filter(c=>ids.includes(c.fromNode)&&!ids.includes(c.toNode))
+        const outgoing=g.connections.filter(c=>chosen.has(c.fromNode)&&!chosen.has(c.toNode))
         const exits=Array.from(new Set(outgoing.map(c=>c.fromNode)))
         if(exits.length>1) {host.message=qsTr("同一宏只能向外输出一个字段，请把其他分支留在宏外");return}
-        const internal=g.connections.filter(c=>ids.includes(c.fromNode)&&ids.includes(c.toNode))
+        const internal=g.connections.filter(c=>chosen.has(c.fromNode)&&chosen.has(c.toNode))
         const sinks=nodes.filter(n=>!internal.some(c=>c.fromNode===n.id))
         if(sinks.length!==1 || (exits.length && exits[0]!==sinks[0].id)){
             host.message=qsTr("请选择汇入同一个结果的节点，保留一个输出")
@@ -142,11 +142,11 @@ Item {
         const response=editor.createGraphMacro({terrain:host.terrainMode,definition:body})
         if(response.error){status=response.error;return}
         const def=response.definition
-        const graph=host.clone(),anchor=board.position(def.result),ids=selectedIds
+        const graph=host.clone(),anchor=board.position(def.result),ids=selectedIds,chosen=new Set(ids)
         const links=[]
         for(const link of graph.connections) {
-            if(ids.includes(link.fromNode) && ids.includes(link.toNode))continue
-            if(ids.includes(link.toNode)) {
+            if(chosen.has(link.fromNode) && chosen.has(link.toNode))continue
+            if(chosen.has(link.toNode)) {
                 const input=def.inputs.find(p=>p.node===link.toNode && p.port===link.toPort)
                 if(!input){status=qsTr("连线已变化，请重新选择");return}
                 link.toNode=def.result
@@ -155,7 +155,7 @@ Item {
             links.push(link)
         }
         graph.connections=links
-        graph.nodes=graph.nodes.filter(n=>!ids.includes(n.id))
+        graph.nodes=graph.nodes.filter(n=>!chosen.has(n.id))
         graph.nodes.push({id:def.result,type:"macro",parameters:Object.assign(parameters(def),{uiX:anchor.x,uiY:anchor.y})})
         if(!host.save(graph)){status=host.message||qsTr("无法创建宏");return}
         const stored=saveToLibrary.checked && editor.storeGraphMacro(def,false)

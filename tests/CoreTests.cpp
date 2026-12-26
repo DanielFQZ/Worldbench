@@ -139,6 +139,16 @@ int main(int argc, char **argv) {
             fading.stamp(decayHit, 0, 4, 1, Stone, false, decay);
         check(decayed.height(0, 0) == 14 && decayed.height(3, 0) == 11 && decayed.height(4, 0) == 10,
               "fractional decay accumulates and outer boundary stays untouched");
+        // A live brush owns the only delta table unless a real snapshot exists.
+        std::weak_ptr<HeightDeltas> owned = decayed.heights.layers.front().deltas;
+        fading.stamp(decayHit, 0, 4, 1, Stone, false, decay);
+        check(owned.lock() == decayed.heights.layers.front().deltas,
+              "consecutive stamps preserve an unshared delta table");
+        const auto frozen = decayed.heights;
+        fading.stamp(decayHit, 0, 4, 1, Stone, false, decay);
+        check(owned.lock() != decayed.heights.layers.front().deltas &&
+              frozen[decayed.column(0, 0)] == 15 && decayed.height(0, 0) == 16,
+              "real height snapshots still detach and preserve earlier samples");
         auto selected = flat;
         BrushOptions mask;
         mask.selectionEnabled = true;

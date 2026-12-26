@@ -1329,7 +1329,7 @@ void Viewport::initializeBuildingPreview() {
     connect(&m_builderRightTimer, &QTimer::timeout, this, &Viewport::beginBuilderNavigation);
     m_buildingTimer.setSingleShot(true);
     connect(&m_builderSelectionWatcher, &QFutureWatcher<BuildingPreviewResult>::finished, this, [this] {
-        auto result = m_builderSelectionWatcher.result();
+        auto result = m_builderSelectionWatcher.future().takeResult();
         if (result.request == m_builderSelectionRequest) {
             m_builderSelectionMesh = result.mesh;
             m_builderSelectionMatrix = result.matrix;
@@ -1346,7 +1346,7 @@ void Viewport::initializeBuildingPreview() {
     m_buildingTimer.setInterval(8);
     connect(&m_buildingTimer, &QTimer::timeout, this, &Viewport::launchBuildingPreview);
     connect(&m_buildingWatcher, &QFutureWatcher<BuildingPreviewResult>::finished, this, [this] {
-        auto r = m_buildingWatcher.result();
+        auto r = m_buildingWatcher.future().takeResult();
         if (r.session == m_buildingSession && m_buildingRecipe && r.error.isEmpty()) {
             m_buildingMesh = r.mesh;
             m_buildingTiles = std::move(r.tiles);
@@ -1438,7 +1438,7 @@ void Viewport::launchBuildingPreview() {
     m_buildingPending = false;
     auto part = *m_buildingRecipe;
     auto asset = *m_builder->asset();
-    auto world = m_editor->world();
+    auto world = wb::assetPreviewWorld(m_editor->world());
     auto options = m_builder->options();
     auto offset = m_builder->worldOffset();
     auto request = m_buildingRequest;
@@ -1499,7 +1499,7 @@ void Viewport::launchBuildingPreview() {
                                          b.y + qRound(asset.modelOrigin.y()),
                                          b.z + qRound(asset.modelOrigin.z())});
                     wb::SharedValues<wb::StructureBlock> clipped;
-                    for (auto b : part.blocks)
+                    for (const auto &b : part.blocks)
                         if (occupied.contains({b.x + qRound(part.position.x()),
                                                b.y + qRound(part.position.y()),
                                                b.z + qRound(part.position.z())}))
@@ -1664,7 +1664,7 @@ void Viewport::launchBuilderSelection() {
     m_builderSelectionPending = false;
     auto asset = *m_builder->asset();
     auto selected = m_builder->selected();
-    auto world = m_editor->world();
+    auto world = wb::assetPreviewWorld(m_editor->world());
     auto offset = m_builder->worldOffset();
     const int clip = m_builder->options()["clipHeight"].toInt();
     const auto request = m_builderSelectionRequest;
@@ -1685,19 +1685,7 @@ void Viewport::launchBuilderSelection() {
                 if (!asset.blocks.empty()) {
                     // Match the inspector's world-space vertex arithmetic exactly.
                     // Multiplying a separate translated MVP causes coplanar depth noise.
-                    auto mesh =
-                        std::make_shared<wb::ChunkMesh>(*wb::buildAssetGhost(std::move(world), asset));
-                    auto translation = asset.modelOrigin + offset;
-                    for (auto *vertices : {&mesh->opaque, &mesh->transparent, &mesh->water})
-                        for (auto &vertex : *vertices) {
-                            vertex.x += translation.x();
-                            vertex.y += translation.y();
-                            vertex.z += translation.z();
-                        }
-                    mesh->lower += translation;
-                    mesh->upper += translation;
-                    mesh->center += translation;
-                    result.mesh = std::move(mesh);
+                    result.mesh = wb::buildAssetGhost(std::move(world), asset, {}, asset.modelOrigin + offset);
                 }
             } catch (const std::exception &e) {
                 result.error = QString::fromUtf8(e.what());

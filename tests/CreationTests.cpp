@@ -562,6 +562,8 @@ int main(int argc, char **argv) {
         check(!sky.isNull() && sky.format() == QImage::Format_RGBA32FPx4 &&
                   reinterpret_cast<const float *>(sky.constBits())[0] > 1.9f,
               "HDR preserves scene-linear values above one");
+        auto heldHdr = sky;
+        const auto *hdrData = sky.constBits();
         float floats[8] = {4, 2, 1, 1, 8, 4, 2, 1};
         const char *exrError = nullptr;
         auto exrPath = dir.filePath("sky.exr").toLocal8Bit();
@@ -569,6 +571,12 @@ int main(int argc, char **argv) {
         sky = loadSkyImage(QString::fromLocal8Bit(exrPath), error);
         check(!sky.isNull() && reinterpret_cast<const float *>(sky.constBits())[0] > 3.9f,
               "EXR preserves HDR range");
+        check(heldHdr.constBits() == hdrData && reinterpret_cast<const float *>(heldHdr.constBits())[0] > 1.9f,
+              "shared sky allocation survives replacement");
+        auto changedSky = sky;
+        reinterpret_cast<float *>(changedSky.bits())[0] = 0;
+        check(changedSky.constBits() != sky.constBits() && reinterpret_cast<const float *>(sky.constBits())[0] > 3.9f,
+              "modifying a copy detaches the decoder allocation");
         QFile exrFixture(QString::fromLocal8Bit(exrPath));
         check(exrFixture.open(QIODevice::ReadOnly), "read EXR header fixture");
         auto oversizedExr = exrFixture.readAll();

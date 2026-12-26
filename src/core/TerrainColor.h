@@ -18,6 +18,10 @@ inline bool isRgb(const QString &id,const QJsonObject &p) {
 }
 constexpr int MaxEmbeddedPng=512*1024;
 bool validBitmap(const QString &token);
+QString bitmapRevision(const QString &token);
+uint64_t bitmapCacheGeneration();
+uint64_t bitmapCacheBytes();
+bool clearBitmapCache(bool wait);
 QString bindBitmap(const QString &path,QString &error,bool embed=false);
-bool colorFields(const QString &type,const Op &o);
+bool colorFields(const QString &type,const Op &o,uint64_t bitmapGeneration);
 }

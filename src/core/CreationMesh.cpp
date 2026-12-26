@@ -34,8 +34,8 @@ void cellMesh(const World &w, ChunkMesh &mesh, int x, int y, int z, Block b, Sam
     const bool water = isWaterBlock(w, b);
     const float cellHeight = liquidCellHeight(w, b, x, y, z, sample);
     auto &out = water ? mesh.water : model.translucent ? mesh.transparent : mesh.opaque;
-    if ((mesh.opaque.size() + mesh.transparent.size()) * sizeof(Vertex) > 128ull * 1024 * 1024)
-        throw std::runtime_error("单资产显示网格超过128MiB预算");
+    constexpr size_t maxVertices = 128ull * 1024 * 1024 / sizeof(Vertex);
+    size_t count = mesh.opaque.size() + mesh.transparent.size() + mesh.water.size();
     const auto start = out.size();
     for (const auto &face : model.faces) {
         float base = 0;
@@ -48,6 +48,9 @@ void cellMesh(const World &w, ChunkMesh &mesh, int x, int y, int z, Block b, Sam
         }
         const auto n = face.unshaded ? QVector3D(0, 1, 0) : face.normal;
         const float material = Vertex::material(model, face);
+        count += std::size(triangles);
+        if (count > maxVertices)
+            throw std::runtime_error("单资产显示网格超过128MiB预算");
         for (int t : triangles) {
             const auto &p = face.points[t];
             const auto &c = face.color;
@@ -697,7 +700,14 @@ MeshPtr buildTerrainAssetPreview(const TerrainInstance &terrain, int maxSamples)
     bounds(*mesh);
     return mesh;
 }
-MeshPtr buildAssetGhost(World w, const StructureAsset &asset, const PreviewTints &tints) {
+World assetPreviewWorld(const World &source) {
+    World result;
+    result.assets = source.assets;
+    result.palette = source.palette;
+    result.models = source.models;
+    return result;
+}
+MeshPtr buildAssetGhost(World w, const StructureAsset &asset, const PreviewTints &tints, QVector3D translation) {
     auto key = [](int x, int y, int z) {
         return (uint64_t(uint16_t(x)) << 32) | (uint64_t(uint16_t(y)) << 16) | uint16_t(z);
     };
@@ -778,6 +788,18 @@ MeshPtr buildAssetGhost(World w, const StructureAsset &asset, const PreviewTints
     }
     haze.finish(*mesh);
     lights.illuminate(w, *mesh, sample);
+    // Bake the inspector's world coordinates before publishing the immutable
+    // mesh. Lighting above still samples the asset's local voxel grid.
+    if (!translation.isNull()) {
+        for (auto *vertices : {&mesh->opaque, &mesh->transparent, &mesh->water})
+            for (auto &vertex : *vertices) {
+                vertex.x += translation.x();
+                vertex.y += translation.y();
+                vertex.z += translation.z();
+            }
+        for (auto &emitter : mesh->emitters)
+            emitter.center += translation;
+    }
     bounds(*mesh);
     return mesh;
 }

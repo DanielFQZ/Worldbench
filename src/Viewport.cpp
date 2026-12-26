@@ -27,6 +27,23 @@
 #include <rhi/qrhi.h>
 
 namespace {
+QFuture<wb::MeshPtr> prepareAssetGhost(const wb::World &source, const wb::StructureAsset &asset) {
+    // The composed block list is copy-on-write. The editor's part tree is
+    // unnecessary for drag previews and carve selection masks.
+    wb::StructureAsset shape;
+    shape.width = asset.width;
+    shape.height = asset.height;
+    shape.depth = asset.depth;
+    shape.blocks = asset.blocks;
+    return QtConcurrent::run([world = wb::assetPreviewWorld(source), shape = std::move(shape)]() mutable {
+        try {
+            return wb::buildAssetGhost(std::move(world), shape);
+        } catch (const std::exception &) {
+            return wb::MeshPtr{};
+        }
+    });
+}
+
 // Read launch overrides once. A subsequent choice in Preferences applies to
 // all viewports, including asset editors that are opened later in this process.
 int initialRendererMode() {
@@ -164,12 +181,15 @@ Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
         updateRenderSize();
     });
     connect(&m_ghostWatcher, &QFutureWatcherBase::finished, this, [this] {
-        m_ghostMesh = m_ghostWatcher.result();
+        auto mesh = m_ghostWatcher.future().takeResult();
+        if (m_ghostId.isEmpty()) return; // World or catalog changed during the worker job.
+        m_ghostMesh = std::move(mesh);
         refreshIcons(true);
         update();
     });
     connect(&m_proxyWatcher, &QFutureWatcherBase::finished, this, [this] {
-        m_selectionProxy = m_proxyWatcher.result();
+        auto proxy = m_proxyWatcher.future().takeResult();
+        if (m_proxyBlocks) m_selectionProxy = std::move(proxy);
         refreshSelectionProxy();
         update();
     });
@@ -427,6 +447,11 @@ void Viewport::setEditor(Editor *e) {
         disconnect(m_editor, nullptr, this, nullptr);
     m_hit = {};
     m_editor = e;
+    m_proxyBlocks = nullptr;
+    m_proxyLibrary.reset();
+    m_selectionProxy.reset();
+    m_ghostId.clear();
+    m_ghostMesh.reset();
     m_mapMarkerHeights.clear();
     invalidateMapOverlay();
     m_mapOcclusion.clear();
@@ -475,6 +500,9 @@ void Viewport::setEditor(Editor *e) {
         });
         connect(e, &Editor::worldReset, this, [this] {
             m_volumeEdit.reset();
+            m_proxyBlocks = nullptr;
+            m_proxyLibrary.reset();
+            m_selectionProxy.reset();
             m_planeBoundary = {};
             m_hit = {};
             m_iconHeights.clear();
@@ -491,6 +519,7 @@ void Viewport::setEditor(Editor *e) {
             m_detailRevision = ~uint64_t(0);
             clearAssetPreview();
             m_ghostId.clear();
+            m_ghostMesh.reset();
         });
         connect(e, &Editor::catalogChanged, this, [this] {
             // Palette slots belong to the previous world. QML can request
@@ -498,6 +527,7 @@ void Viewport::setEditor(Editor *e) {
             m_hit = {};
             clearAssetPreview();
             m_ghostId.clear();
+            m_ghostMesh.reset();
         });
         connect(e, &Editor::placementChanged, this, [this] {
             if (m_volumeEdit && (m_volumeEdit->revision != m_editor->revision() ||
@@ -534,19 +564,13 @@ void Viewport::refreshSelectionProxy() {
                 if (a.id == p.assetId && a.placement == "carve")
                     source = &a;
     const auto identity = source ? source->blocks.identity() : nullptr;
-    if (identity == m_proxyBlocks && world.assets == m_proxyLibrary)
+    if (identity == m_proxyBlocks && (!source || world.assets == m_proxyLibrary))
         return;
     m_proxyBlocks = identity;
-    m_proxyLibrary = world.assets;
+    m_proxyLibrary = source ? world.assets : nullptr;
     m_selectionProxy.reset();
     if (source)
-        m_proxyWatcher.setFuture(QtConcurrent::run([world, asset = *source] {
-            try {
-                return wb::buildAssetGhost(world, asset);
-            } catch (const std::exception &) {
-                return wb::MeshPtr{};
-            }
-        }));
+        m_proxyWatcher.setFuture(prepareAssetGhost(world, *source));
 }
 QString Viewport::cameraText() const {
     return QString("X %1   Y %2   Z %3   |   速度 %4")
@@ -1920,6 +1944,7 @@ Viewport::~Viewport() {
     m_buildingWatcher.waitForFinished();
     m_builderSelectionWatcher.waitForFinished();
     m_ghostWatcher.waitForFinished();
+    m_proxyWatcher.waitForFinished();
     endRawInput();
     QCoreApplication::instance()->removeNativeEventFilter(this);
 }
@@ -2215,33 +2240,27 @@ void Viewport::previewAsset(const QString &id, double x, double y) {
         if (t.id == id)
             return showBox("terrain", {-t.width * .5f, 0, -t.depth * .5f},
                            {t.width * .5f, float(t.high - t.low), t.depth * .5f}, "地貌覆盖范围");
-    for (const auto &value : m_editor->libraryAssets()) {
-        const auto row = value.toMap();
-        if (row["id"] == id && std::none_of(state.assets.begin(), state.assets.end(),
-                                            [&](const auto &a) { return a.id == id; })) {
+    // Local structures can be identified without materializing the entire
+    // asset-browser model on every pointer sample.
+    const auto a = std::find_if(state.assets.begin(), state.assets.end(), [&](const auto &asset) { return asset.id == id; });
+    if (a == state.assets.end()) {
+        for (const auto &value : m_editor->libraryAssets()) {
+            const auto row = value.toMap();
+            if (row["id"] != id) continue;
             const float w = row["width"].toFloat(), h = row["height"].toFloat(), d = row["depth"].toFloat();
             if (row["kind"]=="riverProfile")
                 return showBox(row["kind"].toString(), {-w*.5f,-h,-w*.5f},{w*.5f,0,w*.5f},row["name"].toString());
             return showBox(row["kind"].toString(), {-w * .5f, 0, -d * .5f}, {w * .5f, h, d * .5f}, row["name"].toString());
         }
+        clearAssetPreview();
+        return;
     }
     m_ghostVolume = false;
-    auto a = std::find_if(state.assets.begin(), state.assets.end(), [&](auto &a) { return a.id == id; });
-    if (a == state.assets.end())
-        return;
     if ((m_ghostId != id || m_ghostSourceRevision != m_editor->revision()) && !m_ghostWatcher.isRunning()) {
         m_ghostId = id;
         m_ghostSourceRevision = m_editor->revision();
         m_ghostMesh.reset();
-        auto world = m_editor->world();
-        auto asset = *a;
-        m_ghostWatcher.setFuture(QtConcurrent::run([world = std::move(world), asset]() mutable {
-            try {
-                return wb::buildAssetGhost(std::move(world), asset);
-            } catch (...) {
-                return wb::MeshPtr{};
-            }
-        }));
+        m_ghostWatcher.setFuture(prepareAssetGhost(m_editor->world(), *a));
     }
     m_ghostVisible = m_ghostId == id;
     m_ghostBoundsPose.setToIdentity();

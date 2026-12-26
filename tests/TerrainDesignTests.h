@@ -184,7 +184,44 @@ void terrainDesignChecks() {
         check(!token.isEmpty() && bakeTerrain(t,input.toJson(),error,stop)&&*t.image==*image,"16-bit PNG roundtrip");
         check(!QJsonDocument(input.toJson()).toJson().contains(path.toUtf8()),"graph stores no local path");
         auto embedded=bindBitmap(path,error,true);
-        check(embedded.startsWith("png:") && QFile::remove(path),"detach embedded source PNG");
+        check(embedded.startsWith("png:"),"embed source PNG");
+        check(bakeTerrain(t,input.toJson(),error,stop,128),"cache external raster");
+        check(terrainCacheBytes()>0 && bitmapCacheBytes()>0 && tryClearTerrainCache() &&
+              !terrainCacheBytes() && !bitmapCacheBytes(),
+              "idle project switch releases cached terrain");
+        for (int cutoff:{1,3}) {
+            bool clearedDuringBuild=false;
+            check(bakeTerrain(t,input.toJson(),error,stop,128,[&](int n,QString){
+                if (n>=cutoff && !clearedDuringBuild) clearedDuringBuild=tryClearTerrainCache();
+            }) && clearedDuringBuild && !terrainCacheBytes() && !bitmapCacheBytes(),
+                  "retired evaluation cannot repopulate raster or PNG cache");
+        }
+        const auto savedImage=t.image;
+        check(!bakeTerrain(t,input.toJson(),error,stop,128,[&](int n,QString){
+            if (n>=3) stop=true;
+        }) && stop && error.isEmpty() && t.image==savedImage && !terrainCacheBytes() && !bitmapCacheBytes(),
+              "cancel before image input leaves the preview and caches untouched");
+        stop=false;
+        check(previewHeight(t,input.toJson(),"a",-1,stop,128) && !bitmapCacheBytes(),
+              "previewing a separate branch skips image input");
+        auto inverted=input;
+        inverted.nodes.push_back({"inverse","invert",{}});
+        inverted.connections[0].fromNode="inverse";
+        inverted.connections.push_back({"b","value","inverse","value"});
+        check(bakeTerrain(t,inverted.toJson(),error,stop,128) && bitmapCacheBytes()>0 &&
+              t.image->values.back()!=65535,"warm a dependent field after project switch");
+        QImage replaced(32,32,QImage::Format_Grayscale16);
+        replaced.fill(Qt::black);
+        check(replaced.save(path,"PNG") && bakeTerrain(t,input.toJson(),error,stop,128) &&
+              std::all_of(t.image->values.begin(),t.image->values.end(),[](auto v){return v==0;}),
+              "replaced local PNG invalidates decoded pixels and cached terrain fields");
+        check(bakeTerrain(t,inverted.toJson(),error,stop,128) &&
+              std::all_of(t.image->values.begin(),t.image->values.end(),[](auto v){return v==65535;}),
+              "PNG revision propagates through a cached dependent node");
+        check(QFile::remove(path),"detach embedded source PNG");
+        check(!bakeTerrain(t,input.toJson(),error,stop,128),"removed PNG cannot be served from either cache");
+        error.clear();
+        t=base;
         clearTerrainCache();
         auto portable=graph("image_input",{{"component",0},{"bitmap",embedded}},false);
         check(bakeTerrain(t,portable.toJson(),error,stop)&&*t.image==*image,"embedded PNG without local file");

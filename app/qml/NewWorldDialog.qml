@@ -137,7 +137,7 @@ Dialog {
      WorkbenchButton{text:qsTr("浏览…");onClicked:parentPicker.open()}
     }
     Label{text:dialog.sceneOnly?qsTr("场景文件夹  /")+dialog.sceneFolder:projectParent.text+"/"+projectName.text;elide:Text.ElideMiddle;Layout.fillWidth:true;color:Theme.muted}
-    Rectangle{Layout.fillWidth:true;height:1;color:Theme.border;visible:!dialog.projectCopy}
+    Rectangle{Layout.fillWidth:true;implicitHeight:1;color:Theme.border;visible:!dialog.projectCopy}
     GridLayout{
      visible:!dialog.projectCopy;Layout.fillWidth:true;columns:4;rowSpacing:9;columnSpacing:6
      Label{text:qsTr("分区尺寸")}

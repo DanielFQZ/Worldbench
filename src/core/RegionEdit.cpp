@@ -13,7 +13,7 @@ bool validateTerrainHeightRegion(const HeightField &field, QRect area, int offse
     }
     if (field.activeTarget == "terrain-foundation") return true;
     for (const auto &i : field.instances)
-        if (i.id == field.activeTarget && !i.libraryOnly && i.enabled && i.opacity > 0) return true;
+        if (i.id == field.activeTarget && !i.libraryOnly && i.enabled && i.opacity > 0 && i.image) return true;
     error = "请先选择可见的场景地形实例"; return false;
 }
 HeightRegionResult prepareTerrainHeightRegion(const HeightField &field, QRect area, int offset,
@@ -28,6 +28,10 @@ HeightRegionResult prepareTerrainHeightRegion(const HeightField &field, QRect ar
         const bool foundation = field.activeTarget == "terrain-foundation";
         const TerrainInstance *instance = nullptr;
         for (const auto &i : field.instances) if (i.id == field.activeTarget) instance = &i;
+        if (!foundation && (!instance || !instance->image)) {
+            result.error = "请先选择可见的场景地形实例";
+            return result;
+        }
         const auto before = foundation ? field.foundation : instance->edits;
         const int width = before ? before->width : foundation ? field.width : instance->width;
         const int depth = before ? before->depth : foundation ? field.depth : instance->depth;

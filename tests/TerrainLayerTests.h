@@ -14,6 +14,13 @@ static void terrainLayerChecks() {
     world.heights.instances = {instance};
     const auto pristine = world;
     {
+        auto incomplete = pristine;
+        incomplete.heights.instances.front().image.reset();
+        incomplete.heights.activeTarget = instance.id;
+        const auto region = wb::prepareTerrainHeightRegion(incomplete.heights, QRect(-2,-2,5,5), 3);
+        check(!region.error.isEmpty() && !region.changed, "region rejects an instance without a heightmap");
+    }
+    {
         auto scaled=pristine;
         scaled.heights.instances.front().scaleX=scaled.heights.instances.front().scaleZ=10;
         scaled.heights.activeTarget=instance.id;

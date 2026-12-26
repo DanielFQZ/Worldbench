@@ -654,8 +654,13 @@ bool Stroke::stamp(const Hit &hit, int tool, int radius, int strength, Block mat
     radius = std::clamp(radius, 1, 16);
     strength = std::clamp(strength, 1, 4);
     ++stampIndex;
-    const auto heights = world.heights; // Stable slopes and smooth kernel, independent of iteration order.
-    const int cacheX = hit.x - radius - 2, cacheZ = hit.z - radius - 2, cacheSide = radius * 2 + 5;
+    // Snapshot only the kernel below, before writing any heights. Copying the
+    // entire HeightField here would artificially share its delta table, forcing
+    // every stamp to detach all touched pages even with no background readers.
+    const auto &heights = world.heights;
+    const int halo = tool >= 2 && tool <= 4 ? 2 : (tool == 5 || o.filterEnabled ? 1 : 0);
+    const int cacheRadius = radius + halo;
+    const int cacheX = hit.x - cacheRadius, cacheZ = hit.z - cacheRadius, cacheSide = cacheRadius * 2 + 1;
     m_columnUpper.clear();
     if (!bed && (tool == 1 || tool == 5))
         for (int cz = std::max(0, floorDiv(cacheZ - world.originZ, 16));
@@ -670,7 +675,7 @@ bool Stroke::stamp(const Hit &hit, int tool, int radius, int strength, Block mat
                         auto [at, added] = m_columnUpper.try_emplace(column, y);
                         if (!added) at->second = std::max(at->second, y);
                     }
-    std::vector<int> cachedHeights(size_t(cacheSide) * cacheSide);
+    std::array<int, 37 * 37> cachedHeights; // Radius <= 16 plus two cells per edge.
     for (int z = 0; z < cacheSide; ++z)
         for (int x = 0; x < cacheSide; ++x)
         {

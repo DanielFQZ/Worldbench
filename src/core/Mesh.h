@@ -162,7 +162,11 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &world, uint64_t 
                                                    const QString &onlyPlacement = {}, uint64_t objectBudget = 0);
 MeshPtr buildTerrainAssetPreview(const TerrainInstance &terrain, int maxSamples = 129);
 using PreviewTints = std::map<std::tuple<int, int, int>, QVector3D>;
-MeshPtr buildAssetGhost(World world, const StructureAsset &asset, const PreviewTints &tints = {});
+// Isolated previews use their own voxel sampler. Keep only resources needed
+// to resolve block states instead of copying terrain and all scene assets.
+World assetPreviewWorld(const World &source);
+MeshPtr buildAssetGhost(World world, const StructureAsset &asset, const PreviewTints &tints = {},
+                        QVector3D translation = {});
 struct SculptMeshCache;
 std::shared_ptr<SculptMeshCache> makeSculptCache();
 std::vector<MeshPtr> sculptMeshes(SculptMeshCache &cache, World &world, const StructureAsset &asset,

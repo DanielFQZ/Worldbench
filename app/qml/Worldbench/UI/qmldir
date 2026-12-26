@@ -3,6 +3,7 @@ Arithmetic 1.0 Arithmetic.js
 BlueProgressBar 1.0 BlueProgressBar.qml
 ContextAction 1.0 ContextAction.qml
 GraphNodeBlock 1.0 GraphNodeBlock.qml
+GraphPortHint 1.0 GraphPortHint.qml
 HelpIcon 1.0 HelpIcon.qml
 MenuHighlight 1.0 MenuHighlight.qml
 MenuSurface 1.0 MenuSurface.qml

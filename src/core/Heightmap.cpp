@@ -232,7 +232,7 @@ bool validateTerrain(const std::vector<TerrainInstance> &instances, QString &err
             return false;
         }
         ids.insert(i.id);
-        for (auto image : i.rasters()) {
+        for (const auto &image : i.rasters()) {
             if (!image || images.contains(image.get()))
                 continue;
             if (image->width < 1 || image->depth < 1 || image->width > MaxHeightmapEdge ||

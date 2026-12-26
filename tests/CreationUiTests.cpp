@@ -9,6 +9,7 @@
 #include <QDropEvent>
 #include <QFile>
 #include <QGuiApplication>
+#include <QJSValue>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMimeData>
@@ -279,6 +280,8 @@ int main(int argc, char **argv) {
                     previous=key;
                 }
             }
+            cards.append(QVariantMap{{"id","offset7"},{"type","displace"},
+                                     {"parameters",QVariantMap{{"uiX",1870},{"uiY",480}}}});
             dense["nodes"]=cards;
             dense["connections"]=wires;
             check(QMetaObject::invokeMethod(board,"submitTerrain",Q_ARG(QVariant,QVariant(dense))) &&
@@ -289,11 +292,33 @@ int main(int argc, char **argv) {
                 auto entry=value.toMap();
                 auto *card=findItem(findItem,canvas,"pcgNode_"+entry["id"].toString());
                 const auto params=entry["parameters"].toMap();
-                check(card && card->width()<256 && card->height()<128 &&
+                check(card && card->width()<256 && card->height()<(entry["id"]=="offset7"?256:128) &&
                       card->x()==params["uiX"].toInt() && card->y()==params["uiY"].toInt() &&
                       canvas->boundingRect().contains(card->mapRectToItem(canvas,card->boundingRect())),
                       "compact terrain draft retains saved coordinates");
             }
+            const auto denseZoom=canvas->property("zoom"), densePan=canvas->property("pan");
+            canvas->setProperty("zoom",.20);
+            canvas->setProperty("pan",QPointF(canvas->width()/2-.20*1870,canvas->height()/2-.20*480));
+            auto *guide=area("pcgPin_offset7:guide"), *dx=area("pcgPin_offset7:dx");
+            check(guide && dx && center(guide).y()<center(dx).y(),"adjacent inputs on a seven-port terrain node");
+            QTest::mouseMove(window,center(guide),20);
+            check(QTest::qWaitFor([&]{
+                auto *hint=area("graphPortHint");
+                return hint && hint->property("portKey").toString()=="offset7:guide";
+            },1500),"terrain guide name visible at minimum port zoom");
+            if(qEnvironmentVariableIsSet("WB_CHROME_EVIDENCE"))
+                check(window->grabWindow().save(qEnvironmentVariable("WB_CHROME_EVIDENCE")+"/terrain-port-hint.png"),
+                      "capture seven-port terrain node hint");
+            QTest::mouseMove(window,center(dx),20);
+            QTest::mousePress(window,Qt::LeftButton,{},center(dx));
+            check(canvas->property("mode").toString()=="wire" &&
+                  canvas->property("sourcePin").value<QJSValue>().property("key").toString()=="offset7:dx" &&
+                  !area("graphPortHint"), "press the next terrain input without waiting for another tooltip");
+            QTest::keyClick(window,Qt::Key_Escape);
+            QTest::mouseRelease(window,Qt::LeftButton,{},center(dx));
+            canvas->setProperty("zoom",denseZoom);
+            canvas->setProperty("pan",densePan);
             auto *fractal=findItem(findItem,canvas,"pcgNode_fractal4");
             check(fractal,"dense terrain generator present");
             QTest::mouseClick(window,Qt::LeftButton,{},fractal->mapToScene({65,15}).toPoint());

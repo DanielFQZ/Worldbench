@@ -12,6 +12,8 @@
 #define STBI_MAX_DIMENSIONS 16384
 #include "../third_party/stb_image.h"
 #include <cmath>
+#include <cstdlib>
+#include <memory>
 namespace wb {
 QImage loadSkyImage(const QString &path, QString &error) {
     error.clear();
@@ -50,6 +52,10 @@ QImage loadSkyImage(const QString &path, QString &error) {
             error = "天空图超出32M像素或512MiB解码通道预算";
             return {};
         }
+        if (width != 2 * height) {
+            error = "天空图需要2:1经纬度投影";
+            return {};
+        }
         w = int(width);
         h = int(height);
         if (LoadEXRFromMemory(&pixels, &w, &h, data, bytes.size(), &msg) != 0) {
@@ -60,26 +66,32 @@ QImage loadSkyImage(const QString &path, QString &error) {
         }
     } else {
         if (stbi_info_from_memory(data, int(bytes.size()), &w, &h, &channels) && w > 0 && h > 0 &&
-            qint64(w) * h <= 32 * 1024 * 1024)
+            qint64(w) * h <= 32 * 1024 * 1024) {
+            if (w != 2 * qint64(h)) {
+                error = "天空图需要2:1经纬度投影";
+                return {};
+            }
             pixels = stbi_loadf_from_memory(data, int(bytes.size()), &w, &h, &channels, 4);
+        }
     }
     if (pixels) {
-        if (w != 2 * h) {
-            free(pixels);
+        // The decoders return tightly packed RGBA floats. Sanitize them in place
+        // and hand ownership to QImage instead of allocating a second 512 MiB sky.
+        const auto release = +[](void *p) { std::free(p); };
+        std::unique_ptr<float, void (*)(void *)> buffer(pixels, release);
+        if (w != 2 * qint64(h)) {
             error = "天空图需要2:1经纬度投影";
             return {};
         }
-        QImage image(w, h, QImage::Format_RGBA32FPx4);
+        for (qint64 i = 0; i < qint64(w) * h * 4; ++i)
+            pixels[i] = i % 4 == 3 ? 1.f :
+                (std::isfinite(pixels[i]) ? std::clamp(pixels[i], 0.f, 65504.f) : 0.f);
+        QImage image(reinterpret_cast<uchar *>(pixels), w, h, QImage::Format_RGBA32FPx4, release, pixels);
         if (image.isNull()) {
-            free(pixels);
             error = "内存不足，无法创建天空图";
             return {};
         }
-        auto *dst = reinterpret_cast<float *>(image.bits());
-        for (qint64 i = 0; i < qint64(w) * h * 4; ++i)
-            dst[i] =
-                i % 4 == 3 ? 1.f : (std::isfinite(pixels[i]) ? std::clamp(pixels[i], 0.f, 65504.f) : 0.f);
-        free(pixels);
+        buffer.release(); // Last shared image releases the decoder allocation.
         return image;
     }
     QImageReader reader(path);

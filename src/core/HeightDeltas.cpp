@@ -114,12 +114,25 @@ HeightDeltas::const_iterator HeightDeltas::end() const {
     return it;
 }
 bool HeightDeltas::operator==(const HeightDeltas &other) const {
-    if (m_size != other.m_size)
+    if (this == &other) return true;
+    if (m_size != other.m_size || m_pages != other.m_pages || m_groups.size() != other.m_groups.size())
         return false;
-    auto a = begin(), b = other.begin();
-    for (; a != end(); ++a, ++b)
-        if (*a != *b)
-            return false;
+    // Snapshots share untouched groups, and a detached group still shares
+    // untouched pages. No need to enumerate every sculpted column on equality.
+    auto peer = other.m_groups.cbegin();
+    for (const auto &[id, group] : m_groups) {
+        if (peer->first != id) return false;
+        const auto &otherGroup = (peer++)->second;
+        if (group == otherGroup) continue;
+        if (group->pages.size() != otherGroup->pages.size()) return false;
+        auto pagePeer = otherGroup->pages.cbegin();
+        for (const auto &[pageId, page] : group->pages) {
+            if (pagePeer->first != pageId) return false;
+            const auto &otherPage = (pagePeer++)->second;
+            if (page != otherPage && (page->count != otherPage->count || page->values != otherPage->values))
+                return false;
+        }
+    }
     return true;
 }
 } // namespace wb
