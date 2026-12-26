@@ -775,7 +775,24 @@ int main(int argc, char **argv) {
                                metrics->sharedToken.load() == metrics->sharedOutputToken.load();
                     },30000), "PCG shared baseline unavailable");
                 }
-                const auto base=window.grabWindow();
+                // Mesh completion can precede the last detail and lighting uploads.
+                // Require consecutive stable idle frames before changing the volume.
+                // Compare the very first settled drag frame below, without retries.
+                auto base=window.grabWindow();
+                int stableFrames=0, idleChanges=0;
+                for(int attempt=0;attempt<24 && stableFrames<4;++attempt) {
+                    settle();
+                    auto next=window.grabWindow();
+                    const int changed=pixelsChanged(base,next);
+                    if(changed)++idleChanges;
+                    const bool ready=!metrics->uploadPending && !v->navigatingEffects() &&
+                        (!shared || (metrics->sharedActive && !metrics->sharedPending && !metrics->rayPending &&
+                                     metrics->sharedToken.load()==metrics->sharedOutputToken.load()));
+                    stableFrames=ready && !changed ? stableFrames+1 : 0;
+                    base=std::move(next);
+                }
+                std::cout<<"Scatter idle changes before baseline="<<idleChanges<<std::endl;
+                check(stableFrames==4,"PCG idle frames failed to converge before drag");
                 check(base.pixelColor(4,4) == QColor(32,44,59), "PCG editor background changed");
                 auto volume=baseline.volumes.front();
                 const auto center=(volume.min+volume.max)*.5f;
