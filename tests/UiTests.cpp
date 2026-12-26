@@ -1209,9 +1209,9 @@ int main(int argc, char **argv) {
                   after["connections"].toList().size()==before["connections"].toList().size()+1 &&
                   editor.terrainPending(landId),"terrain macro inserted before the existing coverage output");
             auto *maskPad=named("isolatePad");
-            check(maskPad && maskPad->isVisible(),"terrain macro supports direct positioning on its preview");
-            check(QMetaObject::invokeMethod(named("pcgCanvas"),"frame",Q_ARG(QVariant,QVariant(true))),
-                  "frame the new macro including its bottom preview");
+            auto *inspector=named("pcgInspector");
+            check(maskPad && maskPad->isVisible() && inspector && inspector->isAncestorOf(maskPad),
+                  "terrain macro supports direct positioning in the inspector preview");
             QTest::mouseClick(win,Qt::LeftButton,Qt::NoModifier,
                               maskPad->mapToScene({maskPad->width()*.26,maskPad->height()*.65}).toPoint());
             QTest::qWait(350);

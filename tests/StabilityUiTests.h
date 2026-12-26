@@ -235,7 +235,7 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
     const auto graphId = graph["id"].toString();
     auto nodes = graph["nodes"].toArray();
     auto node = nodes[0].toObject(), parameters = node["parameters"].toObject();
-    // Leave room between the two full-height cards for an additional branch.
+    // Leave room between the source and sink for an additional branch.
     parameters["uiX"] = -160; node["parameters"] = parameters; nodes[0] = node; graph["nodes"] = nodes;
     const auto generated = editor.world().generated;
     check(editor.creationEdit("graph", graph.toVariantMap()) && editor.world().generated == generated,
@@ -334,17 +334,21 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
             auto center = [](QQuickItem *p) { return p->mapToScene({p->width()/2,p->height()/2}).toPoint(); };
             auto *card = named("pcgNode_constant"), *wire = named("pcgWire_surface_value");
             check(card && wire && (!named("pcgPin_surface:out") || !named("pcgPin_surface:out")->isVisible()), "graph with terminal sink");
-            auto *field = named("pcgFieldPreview_constant"), *surfaceField = named("pcgFieldPreview_surface");
-            check(field && surfaceField && QTest::qWaitFor([&]{
-                return field->property("status").toInt()==1 && surfaceField->property("status").toInt()==1;
-            },3000), "multiple node previews load together");
-            const auto previewTop=field->mapToItem(card,{0,0});
-            check(named("pcgCanvas")->width()==item->width() && control->mapToItem(card,{0,0}).y()>53 &&
-                  control->mapToItem(card,{0,control->height()}).y()<previewTop.y() &&
-                  qAbs(previewTop.y()+field->height()+12-card->height())<1,
-                  "full width canvas with parameters above the preview at the bottom of the node");
-            if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE"))
-                window->grabWindow().save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE")+"/pcg-cards.png");
+            auto *canvas = named("pcgCanvas"), *inspector = named("pcgInspector"), *field = named("pcgFieldPreview");
+            check(canvas && inspector && field && inspector->isAncestorOf(control) && inspector->isAncestorOf(field) &&
+                  canvas->mapToItem(item,{canvas->width(),0}).x()<=inspector->mapToItem(item,{0,0}).x() &&
+                  card->height()<=80, "compact canvas and separate right-hand inspector");
+            auto previewReady = [&](const QString &nodeId) {
+                return field->isVisible() && field->property("activeNode").toString()==nodeId &&
+                       field->property("status").toInt()==1;
+            };
+            check(QTest::qWaitFor([&]{return previewReady("constant");},3000), "selected node preview loads");
+            auto evidence = [&](const QString &name) {
+                const auto folder=qEnvironmentVariable("WB_CHROME_EVIDENCE",qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE"));
+                if (!folder.isEmpty())
+                    check(window->grabWindow().save(folder+"/"+name+".png"),"capture graph inspector");
+            };
+            evidence("pcg-cards");
             auto a = wire->property("a").toPointF();
             auto grab = card->mapToScene({60,14}).toPoint();
             auto move = grab + QPoint(-64,80);
@@ -379,8 +383,6 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
                 return center(p);
             };
             const auto input = pin("surface:value"), output = pin("constant:out");
-            auto *canvas = named("pcgCanvas");
-            check(canvas, "PCG canvas exists");
             check(input==other->mapToScene({0,53}).toPoint() && output==card->mapToScene({card->width(),53}).toPoint(),
                   "resting input and output straddle the card edges");
             auto dragPort = [&](QPoint from, QPoint to, Qt::KeyboardModifiers mods = Qt::NoModifier) {
@@ -395,12 +397,9 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
             check(preview && outputLabel, "output label and preview found");
             const auto labelOrigin = center(outputLabel), nearOutput = output+QPoint(24,-8);
             auto *surfaceLabel = named("pcgPinLabel_surface:value");
-            auto *depthLabel = named("pcgParamLabel_depth");
-            check(surfaceLabel && depthLabel && surfaceLabel->mapToItem(other,{0,0}).x()==12 &&
-                  depthLabel->mapToItem(other,{0,0}).x()==12 && previewTop.x()==12 &&
+            check(surfaceLabel && surfaceLabel->mapToItem(other,{0,0}).x()==12 &&
                   qAbs(card->width()-outputLabel->mapToItem(card,{outputLabel->width(),0}).x()-12)<.1 &&
-                  depthLabel->property("lineCount").toInt()==1 && depthLabel->width()>=depthLabel->implicitWidth()-1 &&
-                  other->width()>card->width(), "port and field labels share padding and expand a card for one line");
+                  other->height()==card->height(), "parameter count has no effect on the port rows or padding");
             QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,outsideInput);
             QTest::mouseMove(window,nearOutput,20);
             check(QTest::qWaitFor([&]{return canvas->property("snapped").toBool();},1000) &&
@@ -604,45 +603,44 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
             for (auto k : QByteArray("PERLIN")) QTest::keyClick(window,Qt::Key(k));
             QTest::keyClick(window,Qt::Key_Return);
             check(QTest::qWaitFor([&]{return editor.world().creation.graphs.front().nodes.size()==3;},1500),
-                  "add a noise node to the full-width canvas");
+                  "add a noise node to the canvas");
             const auto noiseId=editor.world().creation.graphs.front().nodes.back().id;
-            auto *noise=named("pcgNode_"+noiseId), *noisePreview=named("pcgFieldPreview_"+noiseId);
-            auto *seed=named("pcgParameter_seed"), *fold=named("pcgFold_"+noiseId);
-            check(noise && noisePreview && seed && fold &&
-                  QTest::qWaitFor([&]{return noisePreview->property("status").toInt()==1;},3000),
-                  "new noise card has a live field and seed control");
-            auto *scaleLabel=named("pcgParamLabel_scale");
-            check(scaleLabel && scaleLabel->property("lineCount").toInt()==1 &&
-                  scaleLabel->width()>=scaleLabel->implicitWidth()-1 && noise->width()>named("pcgNode_constant")->width() &&
+            auto *noise=named("pcgNode_"+noiseId);
+            check(noise && noise->height()==named("pcgNode_constant")->height() &&
                   pin(noiseId+":out")==noise->mapToScene({noise->width(),53}).toPoint(),
-                  "wide noise node keeps scale label on one line and socket on its right edge");
-            const auto beforeSeed=noisePreview->property("source").toUrl();
+                  "noise card retains its compact footprint and right-edge socket");
+            auto selectCard=[&](const QString &nodeId) {
+                auto *cardItem=named("pcgNode_"+nodeId);
+                check(cardItem && cardItem->isVisible(),"node available for selection");
+                QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,cardItem->mapToScene({50,15}).toPoint());
+            };
+            selectCard("constant");
+            check(QTest::qWaitFor([&]{return previewReady("constant") && !named("pcgParameter_seed");},3000),
+                  "selecting another card removes the noise controls");
+            selectCard(noiseId);
+            check(QTest::qWaitFor([&]{return previewReady(noiseId) && named("pcgParameter_seed");},3000),
+                  "clicking a noise card exposes its controls and preview");
+            auto *seed=named("pcgParameter_seed");
+            check(inspector->isAncestorOf(seed) && seed->isVisible() && seed->width()>30,
+                  "seed is edited in the right-hand inspector");
+            const auto beforeSeed=field->property("source").toUrl();
             const auto beforeEdit=editor.world().creation;
-            QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,named("pcgNode_constant")->mapToScene({50,15}).toPoint());
             QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,seed->mapToScene({seed->width()-10,seed->height()/2}).toPoint());
-            check(QTest::qWaitFor([&]{return noisePreview->property("source").toUrl()!=beforeSeed &&
-                                            noisePreview->property("status").toInt()==1;},3000) &&
+            check(QTest::qWaitFor([&]{return previewReady(noiseId) && field->property("source").toUrl()!=beforeSeed;},3000) &&
                   editor.world().creation.graphs.front().nodes.back().parameters["seed"].toInt()==43 &&
                   editor.world().creation.graphs.front().nodes.front()==beforeEdit.graphs.front().nodes.front(),
-                  "editing an unselected card changes its own seed and preview");
-            const auto bottom=center(named("pcgFieldPreview_surface"));
-            dragPort(pin(noiseId+":out"),bottom);
+                  "editing the selection changes only its own seed and preview");
+            const auto editedPreview=field->property("source").toUrl();
+            evidence("pcg-noise");
+            dragPort(pin(noiseId+":out"),named("pcgNode_surface")->mapToScene({90,15}).toPoint());
+            selectCard("surface");
             check(editor.world().creation.graphs.front().connections.front().fromNode==noiseId &&
-                  QTest::qWaitFor([&]{return named("pcgFieldPreview_surface")->property("status").toInt()==1 &&
-                      named("pcgFieldPreview_surface")->property("source")==noisePreview->property("source");},3000),
-                  "drop over the preview snaps to its card and refreshes the downstream image");
-            if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE")) {
-                QTest::qWait(100);
-                window->grabWindow().save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE")+"/pcg-noise.png");
-            }
-            const auto openHeight=noise->height();
-            QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,center(fold));
-            check(!noisePreview->isVisible() && noise->height()<openHeight, "fold node body but retain ports");
-            QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,center(fold));
-            check(noisePreview->isVisible() && noise->height()==openHeight, "restore full node height");
+                  QTest::qWaitFor([&]{return previewReady("surface") && field->property("source").toUrl()==editedPreview &&
+                      named("pcgRef_block") && inspector->isAncestorOf(named("pcgRef_block"));},3000),
+                  "selecting the rewired output shows the downstream preview and material picker");
             editor.undo();
             editor.undo();
-            check(editor.world().creation==beforeEdit,"rewiring and editing a card each undo once");
+            check(editor.world().creation==beforeEdit,"rewiring and editing the selection each undo once");
             editor.undo();
             check(editor.world().creation==original,"undo noise node creation");
 
@@ -656,55 +654,114 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
             item->setProperty("graphId",QString());
             item->setProperty("graphId",graphId);
             check(QTest::qWaitFor([&]{return !canvas->property("awaitingLayout").toBool();},2000),
-                  "reopening a graph fits its expanded cards");
+                  "reopening a graph fits the compact cards");
             card=named("pcgNode_constant");
             other=named("pcgNode_surface");
-            check(card && other && card->x()==other->x() && card->y()+card->height()<other->y() &&
+            check(card && other && card->x()==other->x() && other->y()-card->y()==160 && card->y()+card->height()<other->y() &&
                   card->mapToItem(canvas,{0,0}).y()>=0 &&
                   other->mapToItem(canvas,{0,other->height()}).y()<=canvas->height(),
-                  "stacked cards and bottom previews fit without overlap");
+                  "stacked cards fit without displacing their saved positions");
             const auto corner=other->mapToScene({0,other->height()}).toPoint();
             dragPort(corner+QPoint(-20,-6),corner+QPoint(28,-24));
             check(other->property("chosen").toBool() && !card->property("chosen").toBool(),
-                  "box selection reaches the bottom of the expanded card");
-            const auto constantPreview=center(named("pcgFieldPreview_constant"));
-            QTest::mouseClick(window,Qt::LeftButton,Qt::ShiftModifier,constantPreview);
+                  "box selection reaches the bottom of the compact card");
+            const auto constantCenter=center(card);
+            QTest::mouseClick(window,Qt::LeftButton,Qt::ShiftModifier,constantCenter);
             check(card->property("chosen").toBool() && other->property("chosen").toBool(),
-                  "Shift click on a read-only preview adds its card to the selection");
-            const auto surfacePreview=center(named("pcgFieldPreview_surface"));
+                  "Shift click adds a card to the selection");
+            const auto surfaceCenter=center(other);
             const auto fromY=card->y(), toY=other->y();
             if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE"))
                 window->grabWindow().save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE")+"/pcg-stacked.png");
-            QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,surfacePreview);
-            QTest::mouseMove(window,surfacePreview+QPoint(0,24),20);
+            QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,surfaceCenter);
+            QTest::mouseMove(window,surfaceCenter+QPoint(0,24),20);
             check(QTest::qWaitFor([&]{return card->y()>fromY && card->y()-fromY==other->y()-toY;},1000),
-                  "dragging a selected preview moves the entire group");
+                  "dragging a selected card moves the entire group");
             QTest::keyClick(window,Qt::Key_Escape);
-            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,surfacePreview);
-            QTest::mouseClick(window,Qt::LeftButton,Qt::ControlModifier,surfacePreview);
+            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,surfaceCenter);
+            QTest::mouseClick(window,Qt::LeftButton,Qt::ControlModifier,surfaceCenter);
             check(card->property("chosen").toBool() && !other->property("chosen").toBool(),
-                  "Ctrl click on a read-only preview removes only that card");
+                  "Ctrl click removes only that card");
             check(editor.graphData(graphId)==stackedLayout && editor.world().creation==original,
                   "opening and selecting cards leave saved positions and graph untouched");
             editor.undo();
             check(editor.graphData(graphId)==savedLayout && editor.world().creation==original,
-                  "automatic spacing takes no undo step");
+                  "reopening the saved layout takes no undo step");
+            selectCard("surface");
+            check(QTest::qWaitFor([&]{return previewReady("surface");},3000),"surface selected before language switch");
             editor.setLanguage("en");
-            const bool translated = QTest::qWaitFor([&] {
-                auto *label=named("pcgParamLabel_probability"), *node=named("pcgNode_surface");
-                return label && node && label->property("text").toString()=="Weight by probability" &&
-                       label->property("lineCount").toInt()==1 && label->width()>=label->implicitWidth()-1 &&
-                       qAbs(label->mapToItem(node,{0,0}).x()-12)<.1 && node->width()>=label->implicitWidth()+24+104;
-            },1500);
-            if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE"))
-                window->grabWindow().save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE")+"/pcg-en.png");
-            if (!translated) {
-                auto *label=named("pcgParamLabel_probability"), *node=named("pcgNode_surface");
-                if (label && node) qWarning() << "Translated label" << label->property("text") << label->width()
-                    << label->implicitWidth() << label->mapToItem(node,{0,0}) << node->width();
-            }
-            check(translated,"live language change expands the card for the longer translated parameter");
+            check(QTest::qWaitFor([&] {
+                auto *label=named("pcgParamLabel_probability");
+                return label && inspector->isAncestorOf(label) && label->property("text").toString()=="Weight by probability" &&
+                       label->width()>0 && !label->property("truncated").toBool() &&
+                       label->height()>=label->property("contentHeight").toDouble()-1;
+            },1500),"translated material label fits in the inspector");
+            evidence("pcg-en");
             editor.setLanguage("zh-CN");
+
+            // Ten compact chains stress the same canvas with a scatter graph.
+            // Even parameter-heavy nodes must fit their original 96-unit rows.
+            wb::PcgGraph dense;
+            dense.id="dense-inspector";
+            dense.version=2;
+            const QStringList chain={"perlin","remap","curve","range","invert","output_scatter"};
+            for (int row=0;row<10;++row) {
+                QString previous;
+                for (int col=0;col<chain.size();++col) {
+                    const auto nodeId=chain[col]+QString::number(row);
+                    QJsonObject params{{"uiX",col*256},{"uiY",row*96}};
+                    if (!col) params["seed"]=100+row;
+                    dense.nodes.push_back({nodeId,chain[col],params});
+                    if (col) dense.connections.push_back({previous,"value",nodeId,"value"});
+                    previous=nodeId;
+                }
+            }
+            check(editor.creationEdit("add",{{"kind","graphs"},{"changes",dense.toJson().toVariantMap()}}),
+                  "create a dense PCG graph");
+            item->setProperty("graphId",dense.id);
+            check(QTest::qWaitFor([&]{
+                return named("pcgNode_output_scatter9") && !canvas->property("awaitingLayout").toBool();
+            },3000),"dense graph fitted");
+            for (const auto &entry:dense.nodes) {
+                auto *n=named("pcgNode_"+entry.id);
+                check(n && n->height()<=80 && n->width()<256 &&
+                      n->x()==entry.parameters["uiX"].toInt() && n->y()==entry.parameters["uiY"].toInt() &&
+                      canvas->boundingRect().contains(n->mapRectToItem(canvas,n->boundingRect())),
+                      "compact cards retain coordinates and fit without overlap");
+            }
+            for (const auto &link:dense.connections)
+                check(named("pcgWire_"+link.toNode+"_value"),"dense graph retains its wires");
+            const auto denseBefore=editor.world().creation;
+            QSignalSpy fields(&editor,&Editor::fieldsReady);
+            selectCard("perlin0");
+            selectCard("perlin9");
+            selectCard("perlin5");
+            check(QTest::qWaitFor([&]{
+                auto *seedControl=named("pcgParameter_seed");
+                return seedControl && seedControl->property("value").toInt()==105000 && previewReady("perlin5");
+            },5000) && !fields.isEmpty() && fields.last().at(1).toMap().keys()==QStringList{"perlin5"} &&
+                  field->property("source").toUrl()==QUrl(editor.pcgPreview(dense.id,"perlin5")),
+                  "rapid selection shows only the final node's parameters and preview");
+            evidence("pcg-dense");
+            selectCard("output_scatter5");
+            check(QTest::qWaitFor([&]{
+                auto *spacing=named("pcgParameter_spacing");
+                return spacing && inspector->isAncestorOf(spacing) && spacing->width()>30 &&
+                       previewReady("output_scatter5");
+            },5000),"scatter settings replace the noise parameters in the inspector");
+            auto *spacing=named("pcgParameter_spacing");
+            QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,
+                              spacing->mapToScene({spacing->width()-10,spacing->height()/2}).toPoint());
+            auto denseAfter=denseBefore;
+            for (auto &n:denseAfter.graphs.back().nodes)
+                if (n.id=="output_scatter5") n.parameters["spacing"]=13;
+            check(editor.world().creation==denseAfter,"scatter edit targets only the selected output");
+            editor.undo();
+            check(editor.world().creation==denseBefore,"one undo restores the entire dense graph");
+            item->setProperty("graphId",graphId);
+            editor.undo();
+            check(editor.world().creation==original,"dense graph navigation takes no undo steps");
+
         }
         item->setVisible(false);
         object->deleteLater();

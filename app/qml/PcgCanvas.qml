@@ -13,16 +13,11 @@ Rectangle {
     readonly property var links: graph.connections || []
     readonly property int minCardWidth: 202
     readonly property int cardPadding: 12
-    readonly property int editorWidth: 104
-    readonly property int columnGap: 6
     readonly property int snapRadius: 32
     readonly property int pinY: 53
     readonly property int rowStep: 26
     readonly property int maxPullX: 30
     FontMetrics { id: labelMetrics }
-    // Controls can resolve a different font than plain Text on Windows.
-    Label { id: parameterSample; visible: false }
-    FontMetrics { id: parameterMetrics; font: parameterSample.font }
     FontMetrics { id: titleMetrics; font.bold: true }
     readonly property var inputNames: ({a:"A",b:"B",t:qsTr("权重"),mask:qsTr("遮罩"),guide:qsTr("引导图"),dx:qsTr("X 位移"),dz:qsTr("Z 位移"),sample:qsTr("采样图"),angle:qsTr("角度"),amount:qsTr("强度"),noise:qsTr("噪声"),hardness:qsTr("硬度"),deposit:qsTr("堆积"),rain:qsTr("降雨"),preserve:qsTr("保留区"),water:qsTr("水域"),sources:qsTr("源头"),distance:qsTr("岸距"),c:"C",d:"D",value:host.terrainMode?qsTr("高度"):qsTr("数值")})
     // Measure the same single-line labels for live nodes and menu placement.
@@ -31,7 +26,6 @@ Rectangle {
         const macro = n.type === "macro" ? host.macroTools.display(n.parameters.definition) : null
         const title = host.singleLine(spec.name)
         const labels = spec.inputs.map((key,i) => host.singleLine(macro?.inputs[i]?.label || inputNames[key] || key))
-        const fields = host.parameterFields(n,spec,macro)
         const summary = n.type === "constant" ? String(n.parameters.value ?? 1) :
                         n.type === "parameter" ? host.singleLine(n.parameters.name || "") : ""
         const outLabel = output ? qsTr("数值") : ""
@@ -39,18 +33,10 @@ Rectangle {
         let content = labelMetrics.advanceWidth(summary) + outWidth
         for (let i=0; i<labels.length; ++i)
             content = Math.max(content,labelMetrics.advanceWidth(labels[i]) + (i===0 ? outWidth : 0))
-        for (const key in fields) {
-            const f = fields[key]
-            content = Math.max(content,parameterMetrics.advanceWidth(f.label) + (f.inlineValue ? editorWidth+columnGap : 0))
-        }
-        const instructions = !host.terrainMode ? [] : n.type==="shapes" ?
-            qsTr("拖动白点 · 单击加点 · 右键删点\nShift 拖动或按住中键移动同组形状").split("\n") :
-            n.type==="point_curve" ? [qsTr("拖动调节 · 单击加点 · 右键删点")] :
-            n.type==="linear_gradient" ? [qsTr("拖动两端调整方向和范围")] : []
-        for (const line of instructions) content = Math.max(content,parameterMetrics.advanceWidth(line))
-        const width = Math.ceil(Math.max(minCardWidth, titleMetrics.advanceWidth(title)+70, content+2*cardPadding+2))
+        // Cap even user-defined macro labels inside the original 256-unit column pitch.
+        const width = Math.min(232, Math.ceil(Math.max(minCardWidth, titleMetrics.advanceWidth(title)+48, content+2*cardPadding+2)))
         return {width:width, title:title, labels:labels, inputs:spec.inputs, output:output,
-                outLabel:outLabel, summary:summary, fields:fields, instructions:instructions,
+                outLabel:outLabel, summary:summary,
                 portHeight:72 + rowStep * Math.max(0, spec.inputs.length - 1)}
     }
     property real zoom: 1
@@ -66,7 +52,7 @@ Rectangle {
         running: board.awaitingLayout && board.visible && !!board.graph.id && board.width>0 && board.height>0
         onTriggered: {
             board.awaitingLayout=false
-            board.arrangeCards()
+            board.frame(false)
         }
     }
     onWidthChanged: if (width>0) {
@@ -93,16 +79,13 @@ Rectangle {
     property var clipboard: null
     property int serial: 0
     property bool snapping: true
-    property var initialPlacement: ({})
     readonly property var picked: host.selected && !group.includes(host.selected) ? [host.selected] : group
     readonly property var table: {
         const rows = Object.create(null)
         for (let i = 0; i < nodes.length; ++i) {
             const n = nodes[i], p = n.parameters
             const x=p.uiX ?? (48 + 256 * (i % 4)), y=p.uiY ?? (64 + 160 * Math.floor(i / 4))
-            const initial=initialPlacement[n.id]
-            rows[n.id] = Object.assign(cardLayout(n), {id:n.id, index:i, type:n.type,
-                x:x, y:initial && initial.x===x && initial.y===y ? initial.top : y})
+            rows[n.id] = Object.assign(cardLayout(n), {id:n.id, x:x, y:y})
         }
         return rows
     }
@@ -164,7 +147,6 @@ Rectangle {
         const moving = mode === "move" && picked.includes(id)
         return Qt.point(row.x + (moving ? delta.x : 0), row.y + (moving ? delta.y : 0))
     }
-    function cardHeight(row) { return cards.itemAt(row.index)?.height || row.portHeight }
     function pin(id, output, index) {
         const p = position(id)
         return Qt.point(p.x + (output ? table[id].width : 0), p.y + pinY + index * rowStep)
@@ -187,7 +169,7 @@ Rectangle {
                 const row = table[nodes[i].id]
                 if (Number(picked.includes(row.id)) !== layer) continue
                 const x = q.x - row.x, y = q.y - row.y
-                if (x < -margin || x > row.width+margin || y < 0 || y > cardHeight(row)) continue
+                if (x < -margin || x > row.width+margin || y < 0 || y > row.portHeight) continue
                 if (row.output && Math.abs(x-row.width) <= margin && Math.abs(y-pinY) <= margin)
                     return {pin:socket(row.id,true,"value"), id:row.id}
                 const k = Math.round((y-pinY)/rowStep)
@@ -210,7 +192,7 @@ Rectangle {
             if (blocked.has(r.id) || !(sourcePin.output ? r.inputs.length : r.output)) continue
             const dx = Math.max(0,r.x-q.x,q.x-r.x-r.width)
             if (dx*dx > best) continue
-            const dy = Math.max(0,r.y-q.y,q.y-r.y-cardHeight(r))
+            const dy = Math.max(0,r.y-q.y,q.y-r.y-r.portHeight)
             const distance = dx*dx+dy*dy
             if (distance <= best) { best = distance; id = r.id }
         }
@@ -270,26 +252,7 @@ Rectangle {
         actions.close()
         choose([])
         clipboard = null
-        initialPlacement = Object.create(null)
         awaitingLayout=true
-    }
-    function arrangeCards() {
-        // Older graphs only reserved space for ports. Space out overlapping cards
-        // on open without modifying the asset, local layout history or a later drag.
-        const placed = Object.create(null)
-        const rows = nodes.map(n=>table[n.id]).sort((a,b)=>a.y-b.y)
-        for (let i=0; i<rows.length; ++i) {
-            const r=rows[i]
-            let top=r.y
-            for (let j=0; j<i; ++j) {
-                const above=rows[j]
-                if (above.x < r.x+r.width+cardPadding && r.x < above.x+above.width+cardPadding)
-                    top=Math.max(top,placed[above.id].bottom+28)
-            }
-            placed[r.id]={x:r.x,y:r.y,top:top,bottom:top+cardHeight(r)}
-        }
-        initialPlacement=placed
-        frame(false)
     }
     function frame(selection) {
         if (!nodes.length || width <= 0 || height <= 0) return
@@ -300,11 +263,11 @@ Rectangle {
             left = Math.min(left,r.x)
             top = Math.min(top,r.y)
             right = Math.max(right,r.x+r.width)
-            bottom = Math.max(bottom,r.y+cardHeight(r))
+            bottom = Math.max(bottom,r.y+r.portHeight)
         }
         if (!isFinite(left)) return
         zoom = Math.max(.15, Math.min(selection ? 1.25 : 1, (width-96)/(right-left), (height-96)/(bottom-top)))
-        pan = Qt.point((width-(left+right)*zoom)/2, (height-(top+bottom)*zoom)/2)
+        pan = Qt.point(Math.round((width-(left+right)*zoom)/2), Math.round((height-(top+bottom)*zoom)/2))
     }
     function zoomAt(p,factor) {
         const anchor = world(p)
@@ -464,7 +427,7 @@ Rectangle {
             const ids = nodes.filter(n=>{
                 const r = table[n.id]
                 return r.x <= Math.max(a.x,b.x) && r.x+r.width >= Math.min(a.x,b.x) &&
-                       r.y <= Math.max(a.y,b.y) && r.y+cardHeight(r) >= Math.min(a.y,b.y)
+                       r.y <= Math.max(a.y,b.y) && r.y+r.portHeight >= Math.min(a.y,b.y)
             }).map(n=>n.id)
             if (m.modifiers & Qt.ControlModifier) choose(beforeBox.filter(id=>!ids.includes(id)).concat(ids.filter(id=>!beforeBox.includes(id))))
             else if (m.modifiers & Qt.ShiftModifier) choose(beforeBox.concat(ids.filter(id=>!beforeBox.includes(id))))
@@ -644,8 +607,6 @@ Rectangle {
         objectName: "pcgPin_" + socketData.key
     }
     Item {
-        // Put the card controls above the canvas MouseArea. A wire drag keeps
-        // the original mouse grab while crossing the controls and preview.
         z: 1
         x: board.pan.x
         y: board.pan.y
@@ -667,7 +628,6 @@ Rectangle {
             }
         }
         Repeater {
-            id: cards
             model: board.nodes.length
             delegate: Rectangle {
                 id: card
@@ -675,21 +635,18 @@ Rectangle {
                 readonly property var modelData: board.nodes[index] || {id:"",type:"",parameters:{}}
                 objectName: "pcgNode_" + modelData.id
                 ToolTip.delay:450
-                ToolTip.visible:!board.mode && !menu.visible && titleHover.hovered
-                ToolTip.text:nodeBody.hint
+                ToolTip.visible:!board.mode && !menu.visible && titleHover.hovered && ToolTip.text.length>0
+                ToolTip.text:[titleText.truncated ? row.title : "", board.host.nodeSpec(modelData).description].filter(Boolean).join("\n")
                 readonly property var row: board.table[modelData.id] || {inputs:[],portHeight:72,width:board.minCardWidth,
-                    fields:{},instructions:[],labels:[],title:"",outLabel:"",summary:""}
+                    labels:[],title:"",outLabel:"",summary:""}
                 readonly property point spot: board.position(modelData.id)
                 readonly property bool chosen: board.picked.includes(modelData.id)
                 readonly property color accent: board.tone(modelData.type)
-                property bool expanded: true
-                property string nodeId: modelData.id
-                onNodeIdChanged:expanded=true
                 x: spot.x
                 y: spot.y
                 z: chosen ? 2 : 1
                 width: row.width
-                height: row.portHeight + (expanded ? nodeBody.implicitHeight+board.cardPadding : 0)
+                height: row.portHeight
                 radius: 6
                 color: "#292b2f"
                 border.color: chosen ? Theme.accent : "#484b50"
@@ -711,21 +668,15 @@ Rectangle {
                     color: Qt.tint("#27292b",Qt.rgba(card.accent.r,card.accent.g,card.accent.b,.23))
                     NodeGlyph { x:7; y:6; kind:card.modelData.type; ink:card.accent }
                     Text {
-                        anchors { left:parent.left; leftMargin:33; right:parent.right; rightMargin:31; verticalCenter:parent.verticalCenter }
+                        id: titleText
+                        elide: Text.ElideRight
+                        anchors { left:parent.left; leftMargin:33; right:parent.right; rightMargin:9; verticalCenter:parent.verticalCenter }
                         HoverHandler { id:titleHover }
                         text: card.row.title
                         textFormat: Text.PlainText
                         font.bold: true
                         color: Theme.text
                         wrapMode: Text.NoWrap
-                    }
-                    WorkbenchButton {
-                        objectName: "pcgFold_" + card.nodeId
-                        anchors.right:parent.right; anchors.verticalCenter:parent.verticalCenter
-                        width:28; height:28; padding:0; flat:true
-                        text:card.expanded ? "▾" : "▸"
-                        Accessible.name:card.row.title
-                        onClicked:{card.expanded=!card.expanded;board.forceActiveFocus()}
                     }
                 }
                 Socket {
@@ -748,7 +699,8 @@ Rectangle {
                     x: board.cardPadding
                     y: board.pinY-height/2
                     color: card.accent
-                    visible: !card.expanded
+                    width: Math.max(0,card.width - 2*board.cardPadding - outputLabel.width - 8)
+                    elide: Text.ElideRight
                     text: card.row.summary
                     textFormat: Text.PlainText
                 }
@@ -764,28 +716,13 @@ Rectangle {
                             x:board.cardPadding; y:-height/2
                             color: Theme.text
                             wrapMode: Text.NoWrap
+                            width: Math.max(0,card.width - 2*x - (index===0 && outputLabel.visible ? outputLabel.width+8 : 0))
+                            elide: Text.ElideRight
+                            ToolTip.visible: truncated && pinHover.hovered && !board.mode
+                            ToolTip.text: text
+                            HoverHandler { id: pinHover }
                             text: card.row.labels[index] || modelData
                             textFormat: Text.PlainText
-                        }
-                    }
-                }
-                PcgNodeBody {
-                    id:nodeBody
-                    host:board.host
-                    current:card.modelData
-                    boardView:board
-                    layoutData:card.row
-                    visible:card.expanded
-                    width:card.width
-                    y:card.row.portHeight
-                    height:implicitHeight
-                    PointHandler {
-                        // Select controls passively so the canvas can still drag a group.
-                        acceptedButtons:Qt.LeftButton
-                        acceptedModifiers:Qt.NoModifier
-                        onActiveChanged: {
-                            if (active && board.host.selected!==card.nodeId)
-                                board.choose(card.chosen ? board.picked : [card.nodeId],card.nodeId)
                         }
                     }
                 }

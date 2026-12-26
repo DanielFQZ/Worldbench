@@ -8,7 +8,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 REQUIRED_TESTS = {
-    "worldbench_map_workflow",
+    "worldbench_map_workflow", "worldbench_ui_kit", "worldbench_polygons",
     "worldbench_builder_ui", "worldbench_structure_model", "worldbench_window_frame",
     "worldbench_sea_level", "worldbench_library_filesystem", "worldbench_project_library",
     "worldbench_core", "worldbench_storage", "worldbench_creation", "worldbench_ui",

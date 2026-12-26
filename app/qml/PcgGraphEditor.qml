@@ -19,21 +19,30 @@ Rectangle {
      })
  }
  property string fieldSignature:""
- property var fields: ({})
+ property string fieldSource:""
  property int previewTicket:-1
- onFieldSignatureChanged:{previewTicket=-1;previewDelay.restart()}
+ function queueField(clear) {
+     previewTicket=-1
+     if(clear)fieldSource=""
+     if(visible && detailId)previewDelay.restart()
+     else previewDelay.stop()
+ }
+ onFieldSignatureChanged:queueField(false)
+ onDetailIdChanged:queueField(true)
  Timer {
      id:previewDelay
      interval:100
      onTriggered:{
-         if(!root.visible || !root.graph.id || !root.graph.nodes.length)return
+         if(!root.visible || !root.graph.id || !root.node(root.detailId))return
          if(canvasView.mode || root.parameterGesture || root.terrainScrubbing){restart();return}
-         root.previewTicket=editor.requestFields(root.graphId,root.graph.nodes.map(n=>n.id),root.terrainMode)
+         root.previewTicket=editor.requestFields(root.graphId,[root.detailId],root.terrainMode)
      }
  }
  Connections {
      target:editor
-     function onFieldsReady(number,urls){if(number===root.previewTicket)root.fields=urls}
+     function onFieldsReady(number,urls){
+         if(number===root.previewTicket)root.fieldSource=urls[root.detailId]||""
+     }
  }
  GraphMacros {id:macros;host:root;board:canvasView}
  readonly property alias macroTools:macros
@@ -90,15 +99,17 @@ Rectangle {
          pendingTerrain=null
          return
      }if(parameterGesture){parameterGesture=false;signature="";editor.endCreationParameterEdit(cancel)}}
- onVisibleChanged:if(!visible){finishParameter(true);canvasView.cancel()}else previewDelay.restart()
+ onVisibleChanged:{
+     if(!visible){finishParameter(true);canvasView.cancel()}
+     queueField(!visible)
+ }
  Component.onDestruction:finishParameter(true)
  function refresh(){if(editor.creationBusy)return;unbuilt=terrainMode && editor.terrainPending(graphId);let value=terrainMode?editor.terrainGraph(graphId):editor.graphData(graphId),sig=JSON.stringify(value);if(sig===signature)return;signature=sig;graph=value.nodes?value:{nodes:[],connections:[]}
      fieldSignature=JSON.stringify(graph,(key,v)=>key==="uiX"||key==="uiY"?undefined:v)
  }
 
  onGraphIdChanged: {
-     fields={}
-     previewTicket=-1
+     queueField(true)
      finishParameter(true)
      signature = ""
      refresh()
@@ -225,11 +236,48 @@ Rectangle {
    WorkbenchButton {text:qsTr("导入图…");visible:!root.terrainMode;onClicked:{graphFile.fileMode=FileDialog.OpenFile;graphFile.currentFolder=editor.dialogFolder("pcgGraphImport");graphFile.open()}}
    WorkbenchButton {text:qsTr("保存图…");visible:!root.rangePreset&&!root.terrainMode;enabled:!!root.graph.id;onClicked:{graphFile.fileMode=FileDialog.SaveFile;graphFile.currentFolder=editor.dialogFolder("pcgGraphSave");graphFile.open()}}
   }
-  PcgCanvas {
-   id: canvasView
-   host:root
+  SplitView {
    Layout.fillWidth:true;Layout.fillHeight:true
-   enabled:!!root.graph.id && !editor.creationBusy && !(root.terrainMode && editor.generatingTerrain)
+   PcgCanvas {
+    id:canvasView
+    host:root
+    SplitView.fillWidth:true;SplitView.minimumWidth:260
+    enabled:!!root.graph.id && !editor.creationBusy && !(root.terrainMode && editor.generatingTerrain)
+   }
+   ColumnLayout {
+    id:inspector
+    objectName:"pcgInspector"
+    SplitView.preferredWidth:285;SplitView.minimumWidth:240
+    spacing:6
+    PanelHeading {
+     Layout.leftMargin:12;Layout.rightMargin:8;Layout.topMargin:6
+     title:qsTr("节点信息")+(nodeBody.current?" · "+root.singleLine(root.nodeSpec(nodeBody.current).name):"")
+     glyph:root.terrainMode?"terrain":"graph"
+     nodeType:nodeBody.current?.type||""
+     nodeColor:canvasView.tone(nodeType)
+     hint:nodeBody.current?nodeBody.hint:""
+    }
+    Label {
+     visible:!nodeBody.current
+     Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
+     text:qsTr("选择节点以预览并编辑参数")
+     wrapMode:Text.Wrap;color:Theme.secondary
+    }
+    WorkbenchScrollView {
+     id:nodeDetailsScroll
+     Layout.fillWidth:true;Layout.fillHeight:true
+     clip:true;contentWidth:availableWidth
+     enabled:!editor.creationBusy && !(root.terrainMode && editor.generatingTerrain)
+     PcgNodeBody {
+      id:nodeBody
+      host:root
+      current:root.node(root.detailId)
+      visible:!!current
+      width:nodeDetailsScroll.availableWidth
+      onNodeIdChanged:nodeDetailsScroll.contentItem.contentY=0
+     }
+    }
+   }
   }
   Label {
    Layout.fillWidth:true

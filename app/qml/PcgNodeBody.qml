@@ -7,9 +7,21 @@ ColumnLayout {
     id: body
     required property var host
     required property var current
-    required property var boardView
-    required property var layoutData
-    readonly property int padding: boardView.cardPadding
+    readonly property int padding: 12
+    readonly property var fields: {
+        if(!current)return {}
+        const macro=current.type==="macro" ? macros.display(current.parameters.definition) : null
+        return host.parameterFields(current,host.nodeSpec(current),macro)
+    }
+    readonly property var instructions: {
+        if(!host.terrainMode)return []
+        switch(current?.type){
+        case "shapes":return qsTr("拖动白点 · 单击加点 · 右键删点\nShift 拖动或按住中键移动同组形状").split("\n")
+        case "point_curve":return [qsTr("拖动调节 · 单击加点 · 右键删点")]
+        case "linear_gradient":return [qsTr("拖动两端调整方向和范围")]
+        default:return []
+        }
+    }
     readonly property string nodeId: current?.id || ""
     readonly property var macros: host.macroTools
     readonly property string hint: {
@@ -35,12 +47,140 @@ ColumnLayout {
        }
       }
      }
+     Image {
+      id: fieldPreview
+      objectName: "pcgFieldPreview"
+      readonly property string activeNode: body.nodeId
+      Layout.fillWidth:true; Layout.leftMargin:body.padding;Layout.rightMargin:body.padding
+      Layout.preferredHeight:180
+      Layout.minimumWidth:0
+      fillMode:Image.PreserveAspectFit; cache:false
+      source:body.host.fieldSource
+      Rectangle { anchors.fill:parent; z:-1; color:Theme.field; radius:3 }
+      TerrainHandlePad {
+       id:pad
+       host:body.host
+       item:body.current
+       anchors.centerIn:parent
+       width:Math.min(parent.width,parent.height);height:width
+      }
+      Canvas {
+       id:curve
+       anchors.centerIn:parent
+       width:Math.min(parent.width,parent.height);height:width
+       property var pathNode:body.current
+       visible:body.host.terrainMode && !!pathNode && pathNode.type==="spline"
+       property var knots:visible?(pathNode.parameters.points||body.host.spec(pathNode.type).parameters.points):[]
+       property var activeKnots:knots
+       onKnotsChanged:{activeKnots=knots;requestPaint()}
+       onActiveKnotsChanged:requestPaint()
+       onPaint:{
+        const ctx=getContext("2d")
+        ctx.reset()
+        if(!visible||activeKnots.length<2)return
+        ctx.lineWidth=1.5;ctx.strokeStyle="#4fcaff";ctx.beginPath()
+        ctx.moveTo(activeKnots[0][0]*width,activeKnots[0][1]*height)
+        for(let p of activeKnots)ctx.lineTo(p[0]*width,p[1]*height)
+        ctx.stroke()
+        for(let p of activeKnots){
+         ctx.beginPath();ctx.arc(p[0]*width,p[1]*height,4,0,2*Math.PI)
+         ctx.fillStyle="#ffffff";ctx.fill();ctx.stroke()
+        }
+       }
+       MouseArea {
+        anchors.fill:parent;acceptedButtons:Qt.LeftButton|Qt.RightButton;preventStealing:true
+        property int handle:-1
+        function coord(m){return [Math.max(0,Math.min(1,m.x/width)),Math.max(0,Math.min(1,m.y/height))]}
+        onPressed:function(m){
+         const a=curve.knots.slice(),p=coord(m)
+         handle=a.findIndex(q=>Math.hypot(p[0]-q[0],p[1]-q[1])*width<10)
+         if(m.button===Qt.RightButton){
+          if(handle>=0&&a.length>2){a.splice(handle,1);body.patchParam("points",a)}
+          handle=-1;return
+         }
+         if(handle<0&&a.length<64){handle=a.length;a.push(p)}
+         if(handle>=0){curve.activeKnots=a;body.host.beginParameter();body.patchParam("points",a,true)}
+        }
+        onPositionChanged:function(m){
+         if(handle<0)return
+         const a=curve.activeKnots.slice();a[handle]=coord(m)
+         curve.activeKnots=a;body.patchParam("points",a,true)
+        }
+        onReleased:{if(handle>=0)body.host.finishParameter(false);handle=-1}
+        onCanceled:{curve.activeKnots=curve.knots;body.host.finishParameter(true);handle=-1}
+       }
+      }
+      MouseArea {
+       id:isolatePad;objectName:enabled?"isolatePad":""
+       anchors.centerIn:parent;width:Math.min(parent.width,parent.height);height:width
+       readonly property var selected:body.current
+       readonly property var maskKeys:{
+        if(selected?.type!=="macro")return null
+        const d=selected.parameters.definition
+        const masks=d.nodes.filter(n=>n.type==="isolate")
+        if(masks.length!==1)return null
+        const mapping={}
+        for(const field of d.fields)if(field.node===masks[0].id)mapping[field.param]=field.key
+        if(mapping.centerX && mapping.centerZ)return mapping
+        return null
+       }
+       enabled:body.host.terrainMode && (selected?.type==="isolate" || !!maskKeys)
+       visible:enabled;preventStealing:true;cursorShape:Qt.CrossCursor
+       function shiftCenter(m){
+        const g=body.host.clone(),p=g.nodes.find(n=>n.id===body.nodeId).parameters
+        p[maskKeys?.centerX||"centerX"]=Math.max(0,Math.min(1,m.x/width))
+        p[maskKeys?.centerZ||"centerZ"]=Math.max(0,Math.min(1,m.y/height))
+        body.host.pendingTerrain=g
+       }
+       onPressed:function(m){body.host.beginParameter();shiftCenter(m)}
+       onPositionChanged:function(m){if(pressed)shiftCenter(m)}
+       onReleased:body.host.finishParameter(false)
+       onCanceled:body.host.finishParameter(true)
+       readonly property var params:{
+        if(!enabled)return {}
+        const p=(body.host.pendingTerrain||body.host.graph).nodes.find(n=>n.id===body.nodeId)?.parameters||{}
+        if(!maskKeys)return p
+        const values=Object.assign({},p.definition?.nodes.find(n=>n.type==="isolate")?.parameters||{})
+        for(const k of Object.keys(maskKeys))values[k]=p[maskKeys[k]]
+        return values
+       }
+       clip:true
+       Canvas {
+        anchors.fill:parent
+        property var dataSet:isolatePad.params
+        onDataSetChanged:requestPaint()
+        onVisibleChanged:if(visible)requestPaint()
+        onPaint:{
+         const c=getContext("2d"),p=dataSet
+         c.reset()
+         c.strokeStyle="#8ed5ff"
+         c.lineWidth=1.5
+         const x=(p.centerX??.5)*width,y=(p.centerZ??.5)*height
+         for(let ratio of [1,1-Math.max(0,Math.min(1,p.feather??.2))]){
+          if(ratio<=0)continue
+          const rx=Math.max(.0001,p.radiusX??.34)*width*ratio,rz=Math.max(.0001,p.radiusZ??.34)*height*ratio
+          c.globalAlpha=ratio===1?1:.55
+          c.beginPath();c.ellipse(x-rx,y-rz,2*rx,2*rz);c.stroke()
+         }
+        }
+       }
+       Rectangle {
+        readonly property var params:isolatePad.params
+        x:(params.centerX??.5)*parent.width-5;y:(params.centerZ??.5)*parent.height-5
+        width:10;height:10;radius:5;border.color:"white";color:Theme.accent
+       }
+      }
+      MouseArea {anchors.fill:parent;enabled:!!body.current&&body.current.type==="paint_mask"
+       function paint(m){let vols=editor.pcgVolumes.filter(v=>v.graphId===body.host.graph.id),v=vols.length?vols[0]:{footprint:[-32,-32,64,64]};let size=Math.min(width,height),left=(width-size)/2,top=(height-size)/2;if(m.x<left||m.x>left+size||m.y<top||m.y>top+size)return;let pts=(body.current.parameters.points||[]).slice();pts.push([v.footprint[0]+(m.x-left)/size*v.footprint[2],v.footprint[1]+(m.y-top)/size*v.footprint[3]]);body.patchParam("points",pts)}
+       onClicked:function(m){paint(m)}
+      }
+     }
      ColumnLayout {
       Layout.fillWidth:true;Layout.leftMargin:body.padding;Layout.rightMargin:body.padding
       visible:pad.visible
       Repeater {
-       model:body.layoutData.instructions
-       Label {required property string modelData;text:modelData;wrapMode:Text.NoWrap;color:Theme.secondary}
+       model:body.instructions
+       Label {required property string modelData;text:modelData;Layout.fillWidth:true;wrapMode:Text.Wrap;color:Theme.secondary}
       }
       WorkbenchComboBox {
        visible:pad.remap;Layout.fillWidth:true
@@ -93,7 +233,7 @@ ColumnLayout {
          required property var modelData
          visible:modelData[0]!=="width" || pad.figure.kind===2
          Layout.fillWidth:true
-         Label {text:shapeRow.modelData[1];color:Theme.secondary;Layout.fillWidth:true;wrapMode:Text.NoWrap}
+         Label {text:shapeRow.modelData[1];color:Theme.secondary;Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap}
          WorkbenchSpinBox {
           objectName:"shape_"+shapeRow.modelData[0]
           readonly property int factor:shapeRow.modelData[0]==="group"?1:1000
@@ -156,13 +296,13 @@ ColumnLayout {
      Repeater {
       id:numericFields
       // Keep editors alive when the values or node positions change.
-      property string keys:Object.keys(body.layoutData.fields).join("|")
+      property string keys:Object.keys(body.fields).join("|")
       model:keys?keys.split("|"):[]
       delegate:GridLayout {
        id:row
-       readonly property var field:body.layoutData.fields[modelData] || {}
+       readonly property var field:body.fields[modelData] || {}
        readonly property bool inlineValue:!!field.inlineValue
-       columns:inlineValue?2:1;columnSpacing:body.boardView.columnGap;rowSpacing:2
+       columns:inlineValue?2:1;columnSpacing:6;rowSpacing:2
        required property string modelData
        Layout.fillWidth:true;Layout.leftMargin:body.padding;Layout.rightMargin:body.padding
        readonly property var current:body.current
@@ -179,10 +319,10 @@ ColumnLayout {
         objectName:"pcgParamLabel_"+row.modelData
         text:row.field.label || ""
         textFormat:Text.PlainText
-        Layout.fillWidth:true; wrapMode:Text.NoWrap; color:Theme.secondary
+        Layout.fillWidth:true; Layout.minimumWidth:0; wrapMode:Text.Wrap; color:Theme.secondary
        }
        Loader {
-        Layout.fillWidth:!row.inlineValue; Layout.preferredWidth:row.inlineValue?body.boardView.editorWidth:-1
+        Layout.fillWidth:!row.inlineValue; Layout.preferredWidth:row.inlineValue?104:-1
         sourceComponent:(row.modelData==="colorA"||row.modelData==="colorB")?colorField:row.modelData==="biome"?biomeField:row.weighted?weightsField:row.material||row.modelData==="assetId"?referenceField:row.blendMode?modeField:row.choices?choiceField:row.option?toggleField:typeof row.fieldValue==="number"?numberField:
                         typeof row.fieldValue==="boolean"?toggleField:textField
        }
@@ -316,133 +456,6 @@ ColumnLayout {
          }
         }
        }
-      }
-     }
-     Image {
-      id: fieldPreview
-      objectName: "pcgFieldPreview_" + body.nodeId
-      Layout.fillWidth:true; Layout.leftMargin:body.padding;Layout.rightMargin:body.padding
-      // Reserve the square even before the first layout assigns the image its width.
-      Layout.preferredHeight:body.width-Layout.leftMargin-Layout.rightMargin
-      fillMode:Image.PreserveAspectFit; cache:false
-      source:body.host.fields[body.nodeId] || ""
-      Rectangle { anchors.fill:parent; z:-1; color:Theme.field; radius:3 }
-      TerrainHandlePad {
-       id:pad
-       host:body.host
-       item:body.current
-       anchors.centerIn:parent
-       width:Math.min(parent.width,parent.height);height:width
-      }
-      Canvas {
-       id:curve
-       anchors.centerIn:parent
-       width:Math.min(parent.width,parent.height);height:width
-       property var pathNode:body.current
-       visible:body.host.terrainMode && !!pathNode && pathNode.type==="spline"
-       property var knots:visible?(pathNode.parameters.points||body.host.spec(pathNode.type).parameters.points):[]
-       property var activeKnots:knots
-       onKnotsChanged:{activeKnots=knots;requestPaint()}
-       onActiveKnotsChanged:requestPaint()
-       onPaint:{
-        const ctx=getContext("2d")
-        ctx.reset()
-        if(!visible||activeKnots.length<2)return
-        ctx.lineWidth=1.5;ctx.strokeStyle="#4fcaff";ctx.beginPath()
-        ctx.moveTo(activeKnots[0][0]*width,activeKnots[0][1]*height)
-        for(let p of activeKnots)ctx.lineTo(p[0]*width,p[1]*height)
-        ctx.stroke()
-        for(let p of activeKnots){
-         ctx.beginPath();ctx.arc(p[0]*width,p[1]*height,4,0,2*Math.PI)
-         ctx.fillStyle="#ffffff";ctx.fill();ctx.stroke()
-        }
-       }
-       MouseArea {
-        anchors.fill:parent;acceptedButtons:Qt.LeftButton|Qt.RightButton;preventStealing:true
-        property int handle:-1
-        function coord(m){return [Math.max(0,Math.min(1,m.x/width)),Math.max(0,Math.min(1,m.y/height))]}
-        onPressed:function(m){
-         const a=curve.knots.slice(),p=coord(m)
-         handle=a.findIndex(q=>Math.hypot(p[0]-q[0],p[1]-q[1])*width<10)
-         if(m.button===Qt.RightButton){
-          if(handle>=0&&a.length>2){a.splice(handle,1);body.patchParam("points",a)}
-          handle=-1;return
-         }
-         if(handle<0&&a.length<64){handle=a.length;a.push(p)}
-         if(handle>=0){curve.activeKnots=a;body.host.beginParameter();body.patchParam("points",a,true)}
-        }
-        onPositionChanged:function(m){
-         if(handle<0)return
-         const a=curve.activeKnots.slice();a[handle]=coord(m)
-         curve.activeKnots=a;body.patchParam("points",a,true)
-        }
-        onReleased:{if(handle>=0)body.host.finishParameter(false);handle=-1}
-        onCanceled:{curve.activeKnots=curve.knots;body.host.finishParameter(true);handle=-1}
-       }
-      }
-      MouseArea {
-       id:isolatePad;objectName:enabled?"isolatePad":""
-       anchors.centerIn:parent;width:Math.min(parent.width,parent.height);height:width
-       readonly property var selected:body.current
-       readonly property var maskKeys:{
-        if(selected?.type!=="macro")return null
-        const d=selected.parameters.definition
-        const masks=d.nodes.filter(n=>n.type==="isolate")
-        if(masks.length!==1)return null
-        const mapping={}
-        for(const field of d.fields)if(field.node===masks[0].id)mapping[field.param]=field.key
-        if(mapping.centerX && mapping.centerZ)return mapping
-        return null
-       }
-       enabled:body.host.terrainMode && (selected?.type==="isolate" || !!maskKeys)
-       visible:enabled;preventStealing:true;cursorShape:Qt.CrossCursor
-       function shiftCenter(m){
-        const g=body.host.clone(),p=g.nodes.find(n=>n.id===body.nodeId).parameters
-        p[maskKeys?.centerX||"centerX"]=Math.max(0,Math.min(1,m.x/width))
-        p[maskKeys?.centerZ||"centerZ"]=Math.max(0,Math.min(1,m.y/height))
-        body.host.pendingTerrain=g
-       }
-       onPressed:function(m){body.host.beginParameter();shiftCenter(m)}
-       onPositionChanged:function(m){if(pressed)shiftCenter(m)}
-       onReleased:body.host.finishParameter(false)
-       onCanceled:body.host.finishParameter(true)
-       readonly property var params:{
-        if(!enabled)return {}
-        const p=(body.host.pendingTerrain||body.host.graph).nodes.find(n=>n.id===body.nodeId)?.parameters||{}
-        if(!maskKeys)return p
-        const values=Object.assign({},p.definition?.nodes.find(n=>n.type==="isolate")?.parameters||{})
-        for(const k of Object.keys(maskKeys))values[k]=p[maskKeys[k]]
-        return values
-       }
-       clip:true
-       Canvas {
-        anchors.fill:parent
-        property var dataSet:isolatePad.params
-        onDataSetChanged:requestPaint()
-        onVisibleChanged:if(visible)requestPaint()
-        onPaint:{
-         const c=getContext("2d"),p=dataSet
-         c.reset()
-         c.strokeStyle="#8ed5ff"
-         c.lineWidth=1.5
-         const x=(p.centerX??.5)*width,y=(p.centerZ??.5)*height
-         for(let ratio of [1,1-Math.max(0,Math.min(1,p.feather??.2))]){
-          if(ratio<=0)continue
-          const rx=Math.max(.0001,p.radiusX??.34)*width*ratio,rz=Math.max(.0001,p.radiusZ??.34)*height*ratio
-          c.globalAlpha=ratio===1?1:.55
-          c.beginPath();c.ellipse(x-rx,y-rz,2*rx,2*rz);c.stroke()
-         }
-        }
-       }
-       Rectangle {
-        readonly property var params:isolatePad.params
-        x:(params.centerX??.5)*parent.width-5;y:(params.centerZ??.5)*parent.height-5
-        width:10;height:10;radius:5;border.color:"white";color:Theme.accent
-       }
-      }
-      MouseArea {anchors.fill:parent;enabled:!!body.current&&body.current.type==="paint_mask"
-       function paint(m){let vols=editor.pcgVolumes.filter(v=>v.graphId===body.host.graph.id),v=vols.length?vols[0]:{footprint:[-32,-32,64,64]};let size=Math.min(width,height),left=(width-size)/2,top=(height-size)/2;if(m.x<left||m.x>left+size||m.y<top||m.y>top+size)return;let pts=(body.current.parameters.points||[]).slice();pts.push([v.footprint[0]+(m.x-left)/size*v.footprint[2],v.footprint[1]+(m.y-top)/size*v.footprint[3]]);body.patchParam("points",pts)}
-       onClicked:function(m){paint(m)}
       }
      }
 }

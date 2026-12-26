@@ -118,22 +118,37 @@ int main(int argc, char **argv) {
             window->requestActivate();
             check(QTest::qWaitFor([&]{return window->findChild<QQuickItem *>("pcgGraphEditor")!=nullptr;},6000),"terrain editor ready");
             auto *board=window->findChild<QQuickItem *>("pcgGraphEditor");
-            board->setProperty("selected","shore");
-            // Repeater delegates belong to the visual tree. Scope the gestures
-            // to this card, since other nodes can have their own handles.
+            // Repeater delegates belong to the visual tree. Exercise a real
+            // canvas selection before editing the shape in the inspector.
             const auto findItem=[](auto &&self,QQuickItem *item,const QString &name)->QQuickItem * {
                 if(item->objectName()==name && item->isVisible())return item;
                 for(auto *child:item->childItems())if(auto *found=self(self,child,name))return found;
                 return nullptr;
             };
-            QQuickItem *shore=nullptr,*handles=nullptr;
+            check(QTest::qWaitForWindowActive(window),"terrain window active after closing build dialog");
+            settle();
+            QQuickItem *shore=nullptr,*inspector=nullptr,*handles=nullptr;
             check(QTest::qWaitFor([&]{
                 shore=findItem(findItem,board,"pcgNode_shore");
-                handles=shore?findItem(findItem,shore,"terrainHandlePad"):nullptr;
-                return handles && handles->width()>100;
-            },4000),"shore handles are visible on the card");
+                inspector=findItem(findItem,board,"pcgInspector");
+                auto *canvas=findItem(findItem,board,"pcgCanvas");
+                return shore && inspector && canvas && canvas->isEnabled() && !canvas->property("awaitingLayout").toBool() &&
+                       canvas->boundingRect().contains(shore->mapToItem(canvas,{60,15}));
+            },4000),"shore node and inspector ready");
+            auto *canvas=findItem(findItem,board,"pcgCanvas");
+            // The transient build dialog closes before Qt finishes restoring mouse input.
+            QTest::qWait(380);
+            QTest::mouseMove(window,shore->mapToScene({60,15}).toPoint(),50);
+            QTest::mouseClick(window,Qt::LeftButton,{},shore->mapToScene({60,15}).toPoint());
+            check(QTest::qWaitFor([&]{
+                handles=findItem(findItem,inspector,"terrainHandlePad");
+                return board->property("selected").toString()=="shore" && handles && handles->width()>100;
+            },4000),"shore handles are visible in the inspector");
             QTest::qWait(400);
-            check(window->grabWindow().save(out+"/shelf.png"),"shelf preview");
+            const auto shelf=window->grabWindow();
+            check(shelf.save(out+"/shelf.png"),"shelf preview");
+            if (qEnvironmentVariableIsSet("WB_CHROME_EVIDENCE"))
+                check(shelf.save(qEnvironmentVariable("WB_CHROME_EVIDENCE")+"/terrain-shelf.png"),"capture shape inspector");
             const auto xy=[&](double x,double z){return handles->mapToScene({x*handles->width(),z*handles->height()}).toPoint();};
             QTest::mousePress(window,Qt::LeftButton,{},xy(.21,.27));
             QTest::mouseMove(window,xy(.17,.15),50);
@@ -146,7 +161,7 @@ int main(int argc, char **argv) {
             editor.redo();
             check(editor.terrainGraph(id)==after,"redo shape edit");
             QQuickItem *rotate=nullptr;
-            check(QTest::qWaitFor([&]{rotate=findItem(findItem,shore,"shapeTransform1");return rotate && rotate->width()>0;},3000),
+            check(QTest::qWaitFor([&]{rotate=findItem(findItem,inspector,"shapeTransform1");return rotate && rotate->width()>0;},3000),
                   "shape rotation available");
             QTest::mouseClick(window,Qt::LeftButton,{},rotate->mapToScene(rotate->boundingRect().center()).toPoint());
             check(QTest::qWaitFor([&]{return editor.terrainGraph(id)!=after;},3000),"rotate shape as one edit");
@@ -159,6 +174,50 @@ int main(int argc, char **argv) {
                 auto &layers=editor.assetInspector()->world().heights.instances;
                 return !layers.empty()&&layers.front().previewMode==2 && bool(layers.front().previewField);
             },10000),"preview field overlays final relief");
+            // Fill the workspace with parameter-heavy branches at their saved positions.
+            auto dense=after;
+            auto cards=dense.value("nodes").toList(), wires=dense.value("connections").toList();
+            const QStringList chain={"fractal","levels","terrace","point_curve","crystallize","blur","invert"};
+            for(int row=0;row<8;++row) {
+                QString previous;
+                for(int col=0;col<chain.size();++col) {
+                    const auto key=chain[col]+QString::number(row);
+                    QVariantMap params{{"uiX",24+col*256},{"uiY",160+row*128}};
+                    if(!col)params["seed"]=row+101;
+                    cards.append(QVariantMap{{"id",key},{"type",chain[col]},{"parameters",params}});
+                    if(col)wires.append(QVariantMap{{"fromNode",previous},{"fromPort","value"},{"toNode",key},{"toPort","value"}});
+                    previous=key;
+                }
+            }
+            dense["nodes"]=cards;
+            dense["connections"]=wires;
+            check(QMetaObject::invokeMethod(board,"submitTerrain",Q_ARG(QVariant,QVariant(dense))) &&
+                  editor.terrainGraph(id)["nodes"].toList().size()==cards.size(),"stage dense terrain draft");
+            check(QTest::qWaitFor([&]{return findItem(findItem,canvas,"pcgNode_invert7");},3000) &&
+                  QMetaObject::invokeMethod(canvas,"frame",Q_ARG(QVariant,QVariant(false))),"frame dense terrain");
+            for(const auto &value:cards) {
+                auto entry=value.toMap();
+                auto *card=findItem(findItem,canvas,"pcgNode_"+entry["id"].toString());
+                const auto params=entry["parameters"].toMap();
+                check(card && card->width()<256 && card->height()<128 &&
+                      card->x()==params["uiX"].toInt() && card->y()==params["uiY"].toInt() &&
+                      canvas->boundingRect().contains(card->mapRectToItem(canvas,card->boundingRect())),
+                      "compact terrain draft retains saved coordinates");
+            }
+            auto *fractal=findItem(findItem,canvas,"pcgNode_fractal4");
+            check(fractal,"dense terrain generator present");
+            QTest::mouseClick(window,Qt::LeftButton,{},fractal->mapToScene({65,15}).toPoint());
+            check(QTest::qWaitFor([&]{
+                auto *seed=findItem(findItem,inspector,"pcgParameter_seed");
+                auto *image=findItem(findItem,inspector,"pcgFieldPreview");
+                return seed && seed->property("value").toInt()==105000 && image &&
+                       image->property("activeNode").toString()=="fractal4" && image->property("status").toInt()==1;
+            },5000),"dense terrain selection updates the inspector and preview");
+            if(qEnvironmentVariableIsSet("WB_CHROME_EVIDENCE"))
+                check(window->grabWindow().save(qEnvironmentVariable("WB_CHROME_EVIDENCE")+"/terrain-dense.png"),
+                      "capture dense terrain inspector");
+            editor.undo();
+            check(editor.terrainGraph(id)==after,"dense terrain selection does not add a history entry");
             editor.generateTerrain(id,after,0,4096);
             editor.cancelTerrainGeneration();
             check(QTest::qWaitFor([&]{return !editor.generatingTerrain();},8000)&&editor.terrainPending(id),"cancel leaves draft");
