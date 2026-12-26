@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.2.0-pre.5",
+      "tag_name": "v1.2.0-pre.6",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.5",
-      "body": "Worldbench 1.2.0-pre.5 是 Windows x64 预览版。升级前请先保存当前场景并备份整个项目目录。\n\n- 标记区域的轮廓和填色参与场景深度测试，避免穿透山体。缓存贴地几何，降低密集标记随镜头移动时的开销。\n- 地形材质和 PCG 范围支持编辑多边形、插入与移除顶点、调整影响高度，拖动预览在松手后统一应用。\n- 旧矩形范围可直接使用。多边形工程请使用本版或更新版本编辑，旧版本可能把多边形当作外接矩形。\n\n通过「帮助 → 检查更新」升级，也可以下载下方安装包。便携版请完整解压 ZIP。\n\n[测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.5/TESTING.md) · [开发文档](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.5/DEVELOPMENT.md) · [Wicked Engine](https://github.com/turanszkij/WickedEngine)",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.6",
+      "body": "Worldbench 1.2.0-pre.6 是 Windows x64 预览版。升级前请先保存当前场景并备份整个项目目录。\n\n- 优化近地飞行和转向时的图标遮挡检查与阴影更新。标记、PCG 和地表材质的编辑控件随相机同步移动。\n- 矩形和多边形范围统一线宽及颜色，移除矩形内侧重复线框，保持原有生成范围和过渡效果。\n- 地名、圈地与生物群系标记直接在可见地形和水面着色，改善陡坡穿过填色的问题。\n- 统一分区、标记和其他场景工具的标题及按钮布局。仓库提供独立 QML 模块 [Worldbench.UI](https://github.com/DanielFQZ/Worldbench/tree/v1.2.0-pre.6/app/qml/Worldbench/UI) 和使用示例。\n\n通过「帮助 → 检查更新」升级，也可以下载下方安装包。便携版请完整解压 ZIP。\n\n[测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.6/TESTING.md) · [开发文档](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.6/DEVELOPMENT.md) · [Wicked Engine](https://github.com/turanszkij/WickedEngine)",
       "assets": [
         {
-          "name": "Worldbench-1.2.0-pre.5-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.5/Worldbench-1.2.0-pre.5-setup.exe",
-          "size": 51685936,
-          "digest": "sha256:e3bce91e35b0018dbd5510598ea90c077327ab017ddb9a04e234b79292edcd83"
+          "name": "Worldbench-1.2.0-pre.6-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.6/Worldbench-1.2.0-pre.6-setup.exe",
+          "size": 51713280,
+          "digest": "sha256:829a74c84e59cabe5178d5572e5c16eb2f9f996eaa8787fb797d414604b0de08"
         },
         {
-          "name": "Worldbench-1.2.0-pre.5-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.5/Worldbench-1.2.0-pre.5-win-x64.zip",
-          "size": 65817554,
-          "digest": "sha256:af4a96c3f5c6de055fad98d75065d9c8b0b21fe415e0b5a8b2ff9bd707435113"
+          "name": "Worldbench-1.2.0-pre.6-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.6/Worldbench-1.2.0-pre.6-win-x64.zip",
+          "size": 65846956,
+          "digest": "sha256:8a8d60562e869d74c51c4dc48e95eb900ed07c0b8104f2baf881657394775110"
         }
       ]
     }
