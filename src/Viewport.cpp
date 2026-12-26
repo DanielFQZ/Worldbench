@@ -422,11 +422,23 @@ void Viewport::setEditor(Editor *e) {
     m_hit = {};
     m_editor = e;
     m_mapMarkerHeights.clear();
+    invalidateMapOverlay();
+    m_mapOcclusion.clear();
     refreshNavigationBindings();
     m_iconHeights.clear();
     m_centerRevision=~uint64_t(0);
     if (e) {
         e->setCameraController(this);
+        connect(e,&Editor::mapLayoutChanged,this,[this] {
+            m_savedOverlay.reset();
+            update();
+        });
+        connect(e,&Editor::changed,this,[this] {
+            if (m_editor->tool()!=8 && (m_savedOverlay || m_draftOverlay || !m_overlayDraft.isEmpty())) {
+                invalidateMapOverlay();
+                update();
+            }
+        });
         connect(e, &Editor::shortcutsChanged, this, &Viewport::refreshNavigationBindings);
         connect(e, &Editor::strokeFinishing, this, [this] {
             // Selection/tool changes finish the captured target before switching.
@@ -453,10 +465,13 @@ void Viewport::setEditor(Editor *e) {
             update();
         });
         connect(e, &Editor::worldReset, this, [this] {
+            m_volumeEdit.reset();
             m_planeBoundary = {};
             m_hit = {};
             m_iconHeights.clear();
             m_mapMarkerHeights.clear();
+            m_mapOcclusion.clear();
+            invalidateMapOverlay();
             m_anchorsDirty=m_iconsDirty=true;
             m_centerRevision=~uint64_t(0);
             m_detailRevision = ~uint64_t(0);
@@ -471,6 +486,10 @@ void Viewport::setEditor(Editor *e) {
             m_ghostId.clear();
         });
         connect(e, &Editor::placementChanged, this, [this] {
+            if (m_volumeEdit && (m_volumeEdit->revision != m_editor->revision() ||
+                m_editor->selectedNode() != m_volumeEdit->original.id || !editableVolume() ||
+                m_editor->commandBusy() || m_editor->exportBusy()))
+                m_volumeEdit.reset();
             // Editor::changed also emits this on preview streaming. Preserve
             // the voxel cache until the world or generated layer changes.
             refreshIcons(true);
@@ -567,6 +586,8 @@ QMatrix4x4 Viewport::viewProjection() const {
     p.perspective(60, float(std::max(1., width()) / std::max(1., height())), nearPlane, farPlane);
     return p * v;
 }
+#include "ViewportVolume.inc"
+
 QString Viewport::pickCreation(QPointF position) const {
     const auto &world = m_editor->pickWorld();
     QString selected;
@@ -584,49 +605,13 @@ QString Viewport::pickCreation(QPointF position) const {
     for (const auto &volume : m_editor->renderCreation().volumes) {
         if (!volume.visible)
             continue;
-        const auto pose = volume.orientation();
-        const float inset = std::min({volume.transition, (volume.max.x() - volume.min.x()) * .475f,
-                                      (volume.max.z() - volume.min.z()) * .475f});
-        for (float margin : {0.f, inset}) {
-            const auto lo = volume.min + QVector3D(margin, 0, margin),
-                       hi = volume.max - QVector3D(margin, 0, margin);
-            auto corner = [&](int i) {
-                return pose.map(
-                    QVector3D(i & 1 ? hi.x() : lo.x(), i & 2 ? hi.y() : lo.y(), i & 4 ? hi.z() : lo.z()));
-            };
-            for (int i = 0; i < 8; ++i)
-                for (int bit : {1, 2, 4}) {
-                    if (i & bit)
-                        continue;
-                    auto a = corner(i), b = corner(i | bit);
-                    float wa = (view * QVector4D(a, 1)).w(), wb = (view * QVector4D(b, 1)).w();
-                    if (wa <= .15f && wb <= .15f)
-                        continue;
-                    if (wa <= .15f) {
-                        a += (b - a) * ((.15f - wa) / (wb - wa));
-                        wa = .15f;
-                    }
-                    if (wb <= .15f) {
-                        b += (a - b) * ((.15f - wb) / (wa - wb));
-                        wb = .15f;
-                    }
-                    auto p = projectPoint(a), line = projectPoint(b) - p;
-                    const double length2 = QPointF::dotProduct(line, line);
-                    if (length2 < 1e-6)
-                        continue;
-                    const auto t = std::clamp(QPointF::dotProduct(position - p, line) / length2, 0., 1.);
-                    if (QLineF(position, p + line * t).length() > 5.)
-                        continue;
-                    const auto hit = a + (b - a) * float(t * wa / ((1 - t) * wb + t * wa));
-                    const float distance = (hit - m_camera).length();
-                    if (distance < limit) {
-                        limit = distance;
-                        selected = volume.id;
-                    }
-                }
-            if (inset <= 0)
-                break;
-        }
+        volumeEdgeHits(volume,view,size(),position,false,[&](QVector3D hit,int,double) {
+            const float distance = (hit-m_camera).length();
+            if (distance<limit) {
+                limit = distance;
+                selected = volume.id;
+            }
+        });
     }
     return selected;
 }
@@ -920,11 +905,7 @@ double Viewport::mapMarkerHeight(int x, int z, bool spawn) const {
     }
     // Camera movement only changes projection. A new terrain revision or
     // procedural layer can change both bed and water surface heights.
-    if (m_mapMarkerRevision!=m_editor->revision() || m_mapMarkerGeneration.lock()!=w.generated) {
-        m_mapMarkerHeights.clear();
-        m_mapMarkerRevision=m_editor->revision();
-        m_mapMarkerGeneration=w.generated;
-    }
+    checkMapSurface();
     const int column=w.column(x,z);
     const auto found=m_mapMarkerHeights.constFind(column);
     if (found!=m_mapMarkerHeights.cend()) return *found;
@@ -989,6 +970,8 @@ QVariantList Viewport::mapMarkerPath(const QVariantList &corners, bool closed, i
     }
     return path;
 }
+#include "ViewportMapOverlay.inc"
+
 void Viewport::framePartitions() {
     if(!m_editor || m_builder || m_editor->tool()<7)return;
     stopInput();
@@ -1189,6 +1172,7 @@ void Viewport::startNavigation(Gesture gesture, QPointF global, Qt::KeyboardModi
 }
 void Viewport::mousePressEvent(QMouseEvent *e) {
     m_toolCycleActive = false;
+    if (m_volumeEdit) finishVolumeEdit(true);
     forceActiveFocus();
     const auto gesture = navigationGesture(e->buttons(), e->modifiers());
     const bool blockClick = m_builder && m_builder->tool() == "block" && e->buttons() == Qt::RightButton &&
@@ -1205,6 +1189,12 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
         return;
     }
     const bool duplicate = e->modifiers().testFlag(Qt::AltModifier);
+    if (gesture == Gesture::None && e->buttons() == Qt::LeftButton &&
+        (e->modifiers() == Qt::NoModifier || e->modifiers() == Qt::ShiftModifier) &&
+        beginVolumeEdit(e->position(), e->modifiers().testFlag(Qt::ShiftModifier))) {
+        e->accept();
+        return;
+    }
     if ((gesture == Gesture::None || duplicate) && e->buttons() == Qt::LeftButton &&
         !(e->modifiers() & ~(Qt::ControlModifier | Qt::AltModifier)) &&
         pressGizmo(e->position(), duplicate)) {
@@ -1255,6 +1245,12 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
     e->accept();
 }
 void Viewport::mouseReleaseEvent(QMouseEvent *e) {
+    if (m_volumeEdit && e->button() == Qt::LeftButton) {
+        moveVolumeEdit(e->position());
+        finishVolumeEdit(false);
+        e->accept();
+        return;
+    }
     if (m_builderRightPending && e->button() == Qt::RightButton) {
         m_builderRightPending = false;
         m_builderRightTimer.stop();
@@ -1327,6 +1323,11 @@ void Viewport::mouseReleaseEvent(QMouseEvent *e) {
     e->accept();
 }
 void Viewport::mouseMoveEvent(QMouseEvent *e) {
+    if (m_volumeEdit) {
+        moveVolumeEdit(e->position());
+        e->accept();
+        return;
+    }
     if (m_builderRightPending) {
         if (QLineF(e->position(), m_builderRightStart).length() >= 6)
             beginBuilderNavigation();
@@ -1397,6 +1398,10 @@ void Viewport::mouseMoveEvent(QMouseEvent *e) {
     e->accept();
 }
 void Viewport::wheelEvent(QWheelEvent *e) {
+    if (m_volumeEdit) {
+        e->accept();
+        return;
+    }
     const float steps = e->angleDelta().y() / 120.f;
     if (m_builder && m_builder->tool() == "sculpt" && m_buttons == Qt::NoButton &&
         (e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier))) {
@@ -1474,6 +1479,12 @@ void Viewport::clearBuilderSelection() {
     m_builder->clearSelectionBoxes();
 }
 void Viewport::keyPressEvent(QKeyEvent *e) {
+    if (m_volumeEdit && m_editor) {
+        if (e->key() == Qt::Key_Escape || matchesShortcut(e, m_editor->shortcut("cancelSelection")))
+            finishVolumeEdit(true);
+        e->accept();
+        return;
+    }
     if (!m_editor) {
         e->ignore();
         return;
@@ -1697,6 +1708,7 @@ void Viewport::keyReleaseEvent(QKeyEvent *e) {
     e->accept();
 }
 void Viewport::stopInput() {
+    if (m_volumeEdit) finishVolumeEdit(true);
     finishSculpt(true);
     m_builderRightPending = false;
     m_builderRightTimer.stop();
@@ -2043,6 +2055,14 @@ bool Viewport::dropAsset(const QString &id, double x, double y) {
     if (m_ghostVolume && !preview) clearAssetPreview();
     const bool ok = m_hit.valid && m_editor->placeAssetInstance(id, m_hit.x, m_hit.y + 1, m_hit.z);
     if (ok) {
+        const auto &volumes = m_editor->world().creation.volumes;
+        if (std::any_of(volumes.begin(), volumes.end(), [this](const auto &v) {
+                return v.id == m_editor->selectedNode();
+            })) {
+            if (m_editor->tool()!=-1 || !m_editor->placementAsset().isEmpty())
+                m_editor->beginPlacement({});
+            if (m_gizmoMode!=0) setGizmoMode(0);
+        }
         // Publishing a new catalog can clear the drag during placement.
         if (preview) {
             m_ghostVisible = true;
@@ -2058,6 +2078,7 @@ bool Viewport::dropAsset(const QString &id, double x, double y) {
 void Viewport::clearAssetPreview() {
     m_ghostVisible = false;
     m_ghostVolume = false;
+    m_ghostPolygon.clear();
     m_ghostUntilRevision = 0;
     update();
     emit cameraChanged();
@@ -2078,7 +2099,7 @@ void Viewport::previewAsset(const QString &id, double x, double y) {
     auto &state = m_editor->world().creation;
     const QVector3D at(m_hit.x, m_hit.y + 1, m_hit.z);
     auto showBox = [&](const QString &glyph, const QVector3D &low, const QVector3D &high, const QString &name,
-                       QVector3D angles = {}) {
+                       QVector3D angles = {}, const wb::PcgVolume *shape = nullptr) {
         m_ghostVisible = false;
         m_ghostVolume = true;
         m_ghostName = name;
@@ -2090,6 +2111,12 @@ void Viewport::previewAsset(const QString &id, double x, double y) {
         volume.max = m_ghostMax;
         volume.rotation = angles;
         m_ghostBoundsPose = volume.orientation();
+        m_ghostPolygon.clear();
+        if (shape && !shape->polygon.empty()) {
+            m_ghostPolygon = shape->polygonPoints();
+            for (auto &p : m_ghostPolygon)
+                p += QPointF(at.x(), at.z());
+        }
         update();
         emit cameraChanged();
     };
@@ -2097,7 +2124,7 @@ void Viewport::previewAsset(const QString &id, double x, double y) {
         if (a.id == id) {
             const auto *g = wb::libraryGraph(state, id);
             return showBox(g && g->surfaceMaterial ? "materialRange" : "range",
-                           a.volume.min, a.volume.max, "PCG 范围预览", a.volume.rotation);
+                           a.volume.min, a.volume.max, "PCG 范围预览", a.volume.rotation, &a.volume);
         }
     for (const auto &g : state.graphs)
         if (g.id == id)

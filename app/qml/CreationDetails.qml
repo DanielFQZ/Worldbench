@@ -32,7 +32,7 @@ ColumnLayout {
   Layout.leftMargin:12;Layout.rightMargin:8
   title:root.objectKind==="roadNetworks"?qsTr("路网 · ")+root.detailsData.count+qsTr(" 个节点"):root.objectKind==="roadNodes"?qsTr("道路节点"):root.objectKind==="waterSystems"?qsTr("水系 · ")+root.detailsData.count+qsTr(" 个节点"):root.objectKind==="volumes"?(root.detailsData.surfaceMaterial?qsTr("地表材质范围"):qsTr("PCG 范围")):root.objectKind==="presets"?qsTr("结构实例"):root.objectKind==="waterNodes"?(root.detailsData.excludeSea?qsTr("排除海水"):root.detailsData.basin?qsTr("湖泊"):qsTr("河道节点")):""
   glyph:["roadNetworks","roadNodes"].includes(root.objectKind)?"road":root.objectKind==="waterSystems"?"water":root.objectKind==="waterNodes"?(root.detailsData.excludeSea?"excludeSea":root.detailsData.basin?"lake":"river"):root.objectKind==="presets"?"open":root.objectKind==="volumes"?(root.detailsData.surfaceMaterial?"material":"graph"):""
-  hint:root.objectKind==="volumes"?qsTr("资产保留节点图、依赖、尺寸、过渡和参数。跨工程时解除地貌绑定，从资产库拖入后可重新绑定。"):
+  hint:root.objectKind==="volumes"?qsTr("在移动模式下拖动顶点，拖动加号插点，Shift + 单击删除顶点。拖动顶边或高度箭头调整上下界。保存为资产后保留轮廓和参数，跨工程使用时可重新绑定地貌。"):
        ""
  }
  WorkbenchTextField {visible:!["roadNetworks","waterSystems"].includes(root.objectKind);Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;text:root.detailsData.name||"";onEditingFinished:root.patch("name",text)}
@@ -62,6 +62,16 @@ ColumnLayout {
    filterKind:reference.range?(root.detailsData.surfaceMaterial?"material":"graph"):""
    selected:reference.range?(root.detailsData.graphId||""):(root.detailsData.assetId||"")
    onChosen:id=>root.patch(reference.range?"graphId":"assetId",id)
+  }
+ }
+ RowLayout {
+  visible:reference.range
+  Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
+  Label {text:qsTr("轮廓 · %1 个顶点").arg(root.detailsData.polygon?.length||4);color:Theme.secondary;Layout.fillWidth:true;elide:Text.ElideRight}
+  WorkbenchButton {
+   objectName:"resetVolumePolygon"
+   visible:!!root.detailsData.polygon?.length;enabled:!editor.commandBusy && !editor.exportBusy
+   text:qsTr("恢复矩形");onClicked:root.patch("polygon",[])
   }
  }
  Repeater {

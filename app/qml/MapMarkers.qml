@@ -148,7 +148,7 @@ Item {
     property var heights: new Map()
     property var handles: []
     property var inserts: []
-    property var projected: []
+    property var labels: []
     readonly property bool canClose: drawing && polygon && points.length>=3
     readonly property var firstHandle: canClose && handles.length && handles[0].index===0 ? handles[0] : null
     readonly property bool closeHovered: firstHandle!==null && mouse.containsMouse &&
@@ -156,10 +156,14 @@ Item {
     clip:true
 
     function ix(kind) { return Math.max(0,kinds.indexOf(kind)) }
-    function paint() { if(ready && visible) plane.requestPaint() }
+    function paint() { if(ready && visible) Qt.callLater(root.updateOverlay) }
     function refresh() {
         if(!ready || !visible || !view)return
-        camera=view.partitionCamera()
+        const c=view.partitionCamera()
+        if(camera && camera.focal===c.focal && camera.eye.x===c.eye.x && camera.eye.y===c.eye.y &&
+           camera.eye.z===c.eye.z && camera.front.x===c.front.x && camera.front.y===c.front.y &&
+           camera.front.z===c.front.z)return
+        camera=c
         paint()
     }
     function clear() {
@@ -282,26 +286,63 @@ Item {
         const depth=c.front.x*a+c.front.y*b+c.front.z*d
         if(depth<.15)return null
         const scale=c.focal/depth
-        return {x:width*.5+(c.right.x*a+c.right.y*b+c.right.z*d)*scale,
-                y:height*.5-(c.up.x*a+c.up.y*b+c.up.z*d)*scale}
-    }
-    function inside(poly,x,y) {
-        let hit=false
-        for(let i=0,j=poly.length-1;i<poly.length;j=i++){
-            const a=poly[i],b=poly[j]
-            if(!a || !b)continue
-            if((a.y>y)!==(b.y>y) && x<(b.x-a.x)*(y-a.y)/(b.y-a.y)+a.x)hit=!hit
-        }
-        return hit
+        const x=width*.5+(c.right.x*a+c.right.y*b+c.right.z*d)*scale
+        const sy=height*.5-(c.up.x*a+c.up.y*b+c.up.z*d)*scale
+        if(x < -12 || x>width+12 || sy < -12 || sy>height+12 ||
+           !view.mapOverlayVisible(Qt.vector3d(p[0]+.5,y,p[1]+.5)))return null
+        return {x:x,y:sy}
     }
     function hitMarker(x,y) {
-        let area=null
-        for(let i=projected.length-1;i>=0;i--){
-            const r=projected[i],a=r.poly[0]
-            if(a && r.poly.length===1 && Math.hypot(a.x-x,a.y-y-(r.mark.kind==="spawn"?16:0))<19)return r.mark
-            if(!area && r.poly.length>1 && inside(r.poly,x,y))area=r.mark
+        for(const label of labels) {
+            if((label.kind==="spawn" || label.kind==="note") &&
+               Math.hypot(label.x-x,label.y-y)<(label.kind==="spawn"?18:12))
+                return markers.find(m=>m.id===label.id)
         }
-        return area
+        const id=view.mapOverlayAt(Qt.point(x,y))
+        return id?markers.find(m=>m.id===id):null
+    }
+    function updateOverlay() {
+        if(!ready || !visible || !view || !camera || width<1 || height<1)return
+        const knobs=[],plus=[]
+        let next={}
+        let loop=!drawing
+        if(editing) {
+            const rectangle=!drawing && points.length===2
+            const corners=rectangle ? rectangleCorners(points) : points
+            const poly=corners.map(p=>project(draft,p))
+            for(let i=0;i<points.length;i++) {
+                const p=poly[rectangle?i*2:i]
+                if(p)knobs.push({x:p.x,y:p.y,index:i})
+            }
+            if(!drawing && polygon && points.length<256) {
+                for(let i=0;i<poly.length;i++) {
+                    const j=(i+1)%poly.length,p=poly[i],q=poly[j]
+                    if(p && q && Math.hypot(q.x-p.x,q.y-p.y)<36)continue
+                    const mid=[Math.round((corners[i][0]+corners[j][0])/2),Math.round((corners[i][1]+corners[j][1])/2)]
+                    if(corners.some(c=>c[0]===mid[0] && c[1]===mid[1]))continue
+                    const location=project(draft,mid)
+                    if(location)plus.push({x:location.x,y:location.y,index:i,point:mid})
+                }
+            }
+            handles=knobs;inserts=plus
+            let outline=points
+            if(drawing && mouse.containsMouse) {
+                if(closeHovered)loop=true
+                else {
+                    const target=readPoint(mouse.mouseX,mouse.mouseY,true)
+                    if(target) {
+                        if(points.length===1 && (mouse.tracking || draft.kind==="fill")) {
+                            outline=[points[0],target]
+                            loop=true
+                        } else outline=points.concat([target])
+                    }
+                }
+            }
+            next={id:draft.id,name:draft.name,kind:draft.kind,points:outline,yaw:draft.yaw||0}
+            if(draft.y!==undefined)next.y=draft.y
+        }
+        view.setMapOverlayDraft(next,loop)
+        labels=view.mapOverlayLabels()
     }
     onSceneChanged:{
         if(ready && !sending)clear()
@@ -318,8 +359,8 @@ Item {
         function onCameraChanged(){root.refresh()}
     }
     Component.onCompleted:{ready=true;refresh()}
-    onVisibleChanged:refresh()
-    onWidthChanged:refresh()
+    onVisibleChanged:{camera=null;refresh()}
+    onWidthChanged:paint()
     onHeightChanged:refresh()
     onDraftChanged:paint()
     onVertexChanged:paint()
@@ -491,7 +532,7 @@ Item {
                         from:1;to:Math.max(1,root.points.length)
                         value:root.vertex+1
                         Layout.fillWidth:true
-                        onValueModified:{root.vertex=value-1;plane.requestPaint()}
+                        onValueModified:{root.vertex=value-1;root.paint()}
                     }
                     Label {text:"/ "+root.points.length;color:Theme.secondary}
                 }
@@ -650,113 +691,65 @@ Item {
             }
         }
     }
-    Canvas{
-        id:plane
-        objectName:"markerCanvas"
-        anchors.fill:parent
-        onPaint:{
-            const ctx=getContext("2d")
-            ctx.reset()
-            if(!root.camera || !root.view || width<1 || height<1)return
-            ctx.lineJoin="round";ctx.lineCap="round"
-            ctx.font="12px sans-serif"
-            const projected=[],knobs=[],plus=[]
-            // Allocate work across the scene, with a separate allowance for
-            // the active outline. Never sample the interior of an 8K region.
-            const budget=Math.max(1,Math.floor(24576/Math.max(1,root.markers.length)))
-            function paintMarker(m,selected){
-                const points=m.points
-                const open=selected && root.drawing
-                const anchor=m.kind==="spawn" || m.kind==="note"
-                const rectangle=!open && points.length===2
-                const corners=rectangle?root.rectangleCorners(points):points
-                const poly=corners.map(p=>root.project(m,p))
-                if(anchor && !poly[0])return
-                if(anchor)projected.push({poly:poly,mark:m})
-                const color=root.inks[root.ix(m.kind)]
-                const a=poly[0]
-                ctx.save()
-                ctx.lineWidth=selected?2.5:1.5;ctx.strokeStyle=color;ctx.fillStyle=color
-                ctx.beginPath()
-                if(anchor && a){
-                    const spawn=m.kind==="spawn"
-                    const y=a.y-(spawn?18:0)
-                    if(spawn){
-                        ctx.moveTo(a.x,a.y);ctx.lineTo(a.x,y)
-                        ctx.stroke();ctx.beginPath()
-                    }
-                    ctx.arc(a.x,y,spawn?13:7,0,Math.PI*2)
-                    ctx.fillStyle="#183040";ctx.fill();ctx.stroke()
-                    if(spawn){
-                        const yaw=(m.yaw||0)*Math.PI/180
-                        const f=root.camera.front
-                        ctx.translate(a.x,y)
-                        ctx.rotate(yaw+Math.atan2(f.x,-f.z)+Math.PI)
-                        ctx.beginPath();ctx.moveTo(0,-9);ctx.lineTo(7,7);ctx.lineTo(0,4);ctx.lineTo(-7,7);ctx.closePath()
-                        ctx.fillStyle=color;ctx.fill()
-                    }
-                }else{
-                    let outline=corners,loop=!open
-                    if(open && mouse.containsMouse){
-                        const target=root.closeHovered ? points[0] : root.readPoint(mouse.mouseX,mouse.mouseY,true)
-                        if(root.closeHovered)loop=true
-                        else if(target){
-                            if(points.length===1 && (mouse.tracking || m.kind==="fill")){
-                                outline=root.rectangleCorners([points[0],target])
-                                loop=true
-                            }else outline=points.concat([target])
-                        }
-                    }
-                    if(outline.length>1){
-                        const trace=root.view.mapMarkerPath(outline,loop,selected?8192:budget)
-                        let prev=null,complete=trace.length>2
-                        for(const p of trace){
-                            if(!p)complete=false
-                            else if(prev)ctx.lineTo(p.x,p.y)
-                            else ctx.moveTo(p.x,p.y)
-                            prev=p
-                        }
-                        if(loop && complete){
-                            ctx.closePath()
-                            ctx.globalAlpha=selected ? .24 : .11
-                            ctx.fill();ctx.globalAlpha=1
-                            projected.push({poly:trace,mark:m})
-                        }
-                        ctx.stroke()
-                    }
-                }
-                ctx.restore()
-                if(a && (selected || root.markers.length<120 || m.kind==="spawn")){
-                    const x=a.x+16,y=a.y-(m.kind==="spawn"?18:12)
-                    const label=String(m.name||"")
-                    const l=Math.min(144,ctx.measureText(label).width)
-                    ctx.fillStyle="rgba(12,22,30,.84)";ctx.fillRect(x,y-10,l+12,20)
-                    ctx.fillStyle=color;ctx.fillText(label,x+6,y+4,144)
-                }
-                if(!selected)return
-                for(let i=0;i<points.length;i++){
-                    const p=poly[rectangle?i*2:i]
-                    if(p)knobs.push({x:p.x,y:p.y,index:i})
-                }
-                if(open || !root.polygon || points.length>=256)return
-                for(let i=0;i<poly.length;i++){
-                    const j=(i+1)%poly.length,p=poly[i],q=poly[j]
-                    if(!p || !q || Math.hypot(q.x-p.x,q.y-p.y)<36)continue
-                    const mid=[Math.round((corners[i][0]+corners[j][0])/2),Math.round((corners[i][1]+corners[j][1])/2)]
-                    if(corners.some(c=>c[0]===mid[0] && c[1]===mid[1]))continue
-                    const location=root.project(m,mid)
-                    if(location)plus.push({x:location.x,y:location.y,index:i,point:mid})
+    // Pool the small, collision-filtered label set. The region fill and
+    // outline run in the same depth-tested pass as native scene bounds.
+    property int labelCapacity: 0
+    onLabelsChanged: {
+        if (labels.length>labelCapacity)
+            labelCapacity=Math.ceil(labels.length/8)*8
+    }
+    Repeater {
+        model:root.labelCapacity
+        delegate:Item {
+            id:badge
+            required property int index
+            readonly property var item:root.labels[index] || ({})
+            readonly property bool spawn:item.kind==="spawn"
+            readonly property color ink:root.inks[root.ix(item.kind)]
+            visible:index<root.labels.length
+            x:item.x || 0
+            y:item.y || 0
+            Rectangle {
+                visible:badge.spawn
+                width:2;height:18;x:-1;y:0
+                color:badge.ink
+            }
+            Rectangle {
+                visible:badge.spawn || badge.item.kind==="note"
+                width:badge.spawn?27:15;height:width;radius:width/2
+                x:-width/2;y:-width/2
+                color:"#183040";border.width:2;border.color:badge.ink
+                Text {
+                    visible:badge.spawn
+                    anchors.centerIn:parent
+                    text:"▲";font.pixelSize:16
+                    color:badge.ink
+                    rotation:badge.spawn && root.camera ?
+                        badge.item.yaw+Math.atan2(root.camera.front.x,-root.camera.front.z)*180/Math.PI+180 : 0
                 }
             }
-            for(const m of root.markers)if(m.id!==root.draft.id)paintMarker(m,false)
-            if(root.editing)paintMarker(root.draft,true)
-            root.handles=knobs;root.inserts=plus;root.projected=projected
+            Rectangle {
+                visible:!!badge.item.name
+                x:badge.item.left?-14-width:14
+                y:badge.item.tagY || 0
+                width:Math.min(152,caption.implicitWidth)+12;height:22
+                color:"#d70c161e";radius:2
+                Text {
+                    id:caption
+                    x:6;width:parent.width-12;anchors.verticalCenter:parent.verticalCenter
+                    text:badge.item.name || ""
+                    textFormat:Text.PlainText
+                    font.pixelSize:12;color:badge.ink
+                    elide:Text.ElideRight
+                }
+            }
         }
     }
     Repeater{
-        model:root.handles
+        model:root.handles.length
         delegate:Rectangle{
-            required property var modelData
+            required property int index
+            readonly property var modelData:root.handles[index] || ({index:-1,x:0,y:0})
             objectName:"markerVertex_"+modelData.index
             x:modelData.x-width/2;y:modelData.y-height/2
             readonly property bool finish:modelData.index===0 && root.canClose
@@ -776,9 +769,10 @@ Item {
         }
     }
     Repeater{
-        model:root.inserts
+        model:root.inserts.length
         delegate:Rectangle{
-            required property var modelData
+            required property int index
+            readonly property var modelData:root.inserts[index] || ({index:-1,x:0,y:0})
             objectName:"markerInsert_"+modelData.index
             x:modelData.x-width/2;y:modelData.y-height/2
             width:16;height:16;radius:4;color:"#273b47"

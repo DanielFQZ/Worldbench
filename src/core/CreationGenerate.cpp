@@ -1468,24 +1468,14 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                             }
                             return baseHeight(x,z);
                         };
+                        const PcgVolumeMask volumeMask(volume);
                         auto computeSample = [&](int x, int z, auto &&ground) -> PcgSample {
                                 const int index = w.column(x,z);
                                 const int h = ground(x,z);
                                 const auto local = inverse.map(QVector3D(x + .5f, h, z + .5f));
-                                if (local.x() < volume.min.x() || local.x() >= volume.max.x() ||
-                                    local.z() < volume.min.z() || local.z() >= volume.max.z() ||
-                                    local.y() < volume.min.y() || local.y() >= volume.max.y())
+                                double mask = volumeMask.sample(local);
+                                if (mask <= 0)
                                     return {double(x), double(z), double(h), 0, 0, 0, 0, 0};
-                                double mask =
-                                    volume.transition > 0
-                                        ? std::clamp(std::min({local.x() - double(volume.min.x()),
-                                                               double(volume.max.x()) - local.x(),
-                                                               local.z() - double(volume.min.z()),
-                                                               double(volume.max.z()) - local.z()}) /
-                                                         volume.transition,
-                                                     0., 1.)
-                                        : 1;
-                                mask = mask * mask * (3 - 2 * mask);
                                 if (bound && volume.contributionOnly) {
                                     double change = std::abs(int(w.heights[w.column(x, z)]) -
                                                              int(without[w.column(x, z)]));

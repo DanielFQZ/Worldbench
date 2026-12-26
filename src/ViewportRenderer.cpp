@@ -4,6 +4,9 @@
 #include "Dx12Interop.h"
 #endif
 #include "Viewport.h"
+#include "MapOverlayMesh.h"
+#include "OverlayPolygon.h"
+#include "VolumeContact.h"
 #include "core/RenderSupport.h"
 #include "core/LiquidSurface.h"
 #include "core/SkyImage.h"
@@ -261,6 +264,7 @@ class Renderer final : public QQuickRhiItemRenderer {
     std::unique_ptr<QRhiBuffer> m_boundsBuffer;
     std::vector<wb::Vertex> m_boundsVertices;
     bool m_boundsDirty = true;
+    std::shared_ptr<const wb::MapOverlayMesh> m_savedOverlay, m_draftOverlay;
     std::array<Target, 2> m_shadows;
     Target m_reflection, m_selectionMask;
     std::unique_ptr<QRhiBuffer> m_maskUniform, m_occlusionUniform;
@@ -423,6 +427,9 @@ class Renderer final : public QQuickRhiItemRenderer {
     int m_draws = 0, m_shadowQuality = 2;
     std::array<int, 2> m_shadowSizes{4096, 2048};
     wb::CreationState m_creation;
+    wb::VolumeContact m_contact;
+    std::vector<QPointF> m_capPoints;
+    std::vector<std::array<int, 3>> m_capTriangles;
     QVector3D m_duplicateOffset;
     wb::MeshPtr m_buildingMesh;
     QMatrix4x4 m_buildingMatrix;
@@ -585,7 +592,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (!m_opaque)
             m_opaque = pipeline(":/shaders/voxel.vert.qsb", ":/shaders/voxel.frag.qsb", m_mainBindings.get(),
                                 sceneTarget());
-        if (m_builderActive && !m_fillPipe)
+        if (!m_fillPipe)
             m_fillPipe = pipeline(":/shaders/bounds.vert.qsb", ":/shaders/bounds.frag.qsb",
                                   m_boundsBindings.get(), sceneTarget(), true);
         if (!m_boundsPipe)
@@ -749,33 +756,110 @@ class Renderer final : public QQuickRhiItemRenderer {
                         vertex(i | bit);
                     }
         };
-        for (const auto &v : m_creation.volumes)
-            if (v.visible) {
-                box(v.min, v.max, m_selectedIds.contains(v.id), m_selectedIds.contains(v.id) ? 1.f : .85f, v.orientation());
-                const float inset = std::min(
-                    {v.transition, (v.max.x() - v.min.x()) * .475f, (v.max.z() - v.min.z()) * .475f});
-                if (inset > 0)
-                    box(v.min + QVector3D(inset, 0, inset), v.max - QVector3D(inset, 0, inset),
-                        m_selectedIds.contains(v.id), .45f, v.orientation());
+        std::vector<wb::Vertex> fills;
+        // Bounds are recorded during synchronize(), while the GUI thread is
+        // blocked. Keep only the emitted vertices, not a copy of every ring.
+        const auto &creation = viewport.editor()->renderCreation();
+        auto prism = [&](const std::vector<QPointF> &ring, float low, float high, const QMatrix4x4 &pose,
+                         bool selected, bool cap, bool surface) {
+            if (ring.size() < 3) return;
+            const auto ink = !selected ? QVector3D(.41f,.55f,.60f) :
+                             surface ? QVector3D(1.f,.78f,.42f) : QVector3D(.44f,.89f,.74f);
+            auto point = [&](size_t i, float y, float alpha) {
+                const auto p = pose.map(QVector3D(float(ring[i].x()), y, float(ring[i].y())));
+                return wb::Vertex{p.x(),p.y(),p.z(),0,1,0,ink.x(),ink.y(),ink.z(),alpha,-1,-1};
+            };
+            const float opacity = selected ? 1.f : .85f;
+            for (size_t i = 0, j = ring.size()-1; i < ring.size(); j = i++) {
+                vertices.push_back(point(j,low,opacity));
+                vertices.push_back(point(i,low,opacity));
+                vertices.push_back(point(j,high,opacity));
+                vertices.push_back(point(i,high,opacity));
+                vertices.push_back(point(i,low,opacity));
+                vertices.push_back(point(i,high,opacity));
             }
+            if (!cap) return;
+            if (ring != m_capPoints) {
+                m_capPoints = ring;
+                m_capTriangles = wb::triangulateOverlay(ring);
+            }
+            for (const auto &tri : m_capTriangles)
+                for (int index : tri)
+                    fills.push_back(point(index,high,.095f));
+        };
+        for (const auto &stored : creation.volumes) {
+            if (!stored.visible) continue;
+            const auto &v = viewport.volumeForDisplay(stored);
+            const auto pose = v.orientation();
+            const bool selected = m_selectedIds.contains(v.id);
+            const bool active = selected && m_selectedIds.size()==1 && !m_builderActive &&
+                                viewport.editor()->tool()==-1;
+            const auto *graph = selected ? wb::libraryGraph(creation,v.graphId) : nullptr;
+            const bool material = graph && graph->surfaceMaterial;
+            const bool duplicate = selected && !m_duplicateOffset.isNull() && !m_builderActive;
+            if (active || duplicate || !v.polygon.empty()) {
+                auto ring = v.polygonPoints();
+                prism(ring, v.min.y(), v.max.y(), pose, selected, active, material);
+                if (active)
+                    m_contact.append(vertices,v,material ? QVector3D(1.f,.78f,.42f) : QVector3D(.44f,.89f,.74f),
+                                     viewport.editor()->world(),m_requestedScene);
+                if (duplicate) {
+                    QMatrix4x4 shift;
+                    shift.translate(m_duplicateOffset);
+                    prism(ring, v.min.y(), v.max.y(), shift*pose, true, false, material);
+                }
+            } else {
+                box(v.min, v.max, selected, selected ? 1.f : .85f, pose);
+            }
+            // Concave offsets may have multiple components. Never present a
+            // rectangular falloff outline for a polygonal mask.
+            if (!v.polygon.empty()) continue;
+            const float inset = std::min(
+                {v.transition, (v.max.x() - v.min.x()) * .475f, (v.max.z() - v.min.z()) * .475f});
+            if (inset > 0)
+                box(v.min + QVector3D(inset, 0, inset), v.max - QVector3D(inset, 0, inset),
+                    selected, .45f, pose);
+        }
         if (!m_duplicateOffset.isNull() && !m_builderActive) {
             QMatrix4x4 shift;
             shift.translate(m_duplicateOffset);
-            for (const auto &v : m_creation.volumes)
-                if (v.visible && m_selectedIds.contains(v.id))
-                    box(v.min, v.max, true, 1.f, shift * v.orientation());
             for (const auto &t : viewport.editor()->world().heights.instances)
                 if (!t.libraryOnly && m_selectedIds.contains(t.id))
                     box({0, float(t.low), 0}, {float(t.width), float(t.high), float(t.depth)},
                         true, 1.f, shift * t.localToWorld());
         }
-        if (viewport.hasGhostBounds())
-            box(viewport.ghostMin(), viewport.ghostMax(), true, .85f, viewport.ghostBoundsPose());
-        std::vector<wb::Vertex> fills;
+        if (viewport.hasGhostBounds()) {
+            if (viewport.ghostPolygon().empty())
+                box(viewport.ghostMin(), viewport.ghostMax(), true, .85f, viewport.ghostBoundsPose());
+            else
+                prism(viewport.ghostPolygon(), viewport.ghostMin().y(), viewport.ghostMax().y(),
+                      viewport.ghostBoundsPose(), true, false, false);
+        }
         if (m_builderActive) viewport.builderOverlayGeometry(&vertices,&fills);
+        const auto saved=viewport.mapOverlayMesh(false), draft=viewport.mapOverlayMesh(true);
+        if (saved || draft) {
+            // Retain the combined GPU buffer while navigating. Compare just
+            // the independent native line prefix and fill suffix, never copy
+            // or scan the entire cached marker geometry on a camera update.
+            const auto lines=vertices.size()+(saved?saved->lines.size():0)+(draft?draft->lines.size():0);
+            const auto total=lines+fills.size()+(saved?saved->fills.size():0)+(draft?draft->fills.size():0);
+            if (saved==m_savedOverlay && draft==m_draftOverlay && lines==size_t(m_lineCount) &&
+                total==m_boundsVertices.size() &&
+                (vertices.empty() || std::memcmp(vertices.data(),m_boundsVertices.data(),vertices.size()*sizeof(wb::Vertex))==0) &&
+                (fills.empty() || std::memcmp(fills.data(),m_boundsVertices.data()+total-fills.size(),fills.size()*sizeof(wb::Vertex))==0))
+                return;
+            vertices.reserve(total);
+            for (const auto &mesh:{saved,draft})
+                if (mesh) vertices.insert(vertices.end(),mesh->lines.begin(),mesh->lines.end());
+        }
+        m_savedOverlay=saved;
+        m_draftOverlay=draft;
+        const bool splitChanged=m_lineCount!=int(vertices.size());
         m_lineCount=int(vertices.size());
+        for (const auto &mesh:{saved,draft})
+            if (mesh) vertices.insert(vertices.end(),mesh->fills.begin(),mesh->fills.end());
         vertices.insert(vertices.end(),fills.begin(),fills.end());
-        if (vertices.size() != m_boundsVertices.size() ||
+        if (splitChanged || vertices.size() != m_boundsVertices.size() ||
             (!vertices.empty() && std::memcmp(vertices.data(), m_boundsVertices.data(),
                                               vertices.size() * sizeof(wb::Vertex)) != 0)) {
 #ifdef Q_OS_WIN
@@ -841,11 +925,10 @@ class Renderer final : public QQuickRhiItemRenderer {
             m_selectedId = v->editor()->selectedNode();
             m_selectedIds = v->editor()->selectedNodes();
             m_proxy = v->selectionProxy();
-            // Only these three collections are read by the render thread.
+            // Only these two collections are needed after synchronization.
             // Copying the entire PCG graph and water network stalls GUI sync.
             const auto &creation = v->editor()->renderCreation();
             m_creation.presets = creation.presets;
-            m_creation.volumes = creation.volumes;
             m_creation.assets = creation.assets;
             m_duplicateOffset = v->duplicateOffset();
             updateBounds(*v);

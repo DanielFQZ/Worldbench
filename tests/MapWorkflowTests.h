@@ -1,4 +1,6 @@
 #pragma once
+#include "MapOverlayMesh.h"
+#include "OverlayPolygon.h"
 // Uses an isolated project. Never write to a file passed to --map-workflow.
 static void runMapWorkflow(Editor &ed,QQuickWindow *window,const QString &fixture) {
     QTemporaryDir root;
@@ -278,6 +280,49 @@ static void runMapWorkflow(Editor &ed,QQuickWindow *window,const QString &fixtur
     };
     check(distanceToTrace(flatPath)>1 && distanceToTrace(ridgePath)<1,
           "outline follows raised terrain between endpoints");
+    {
+        std::vector<QPointF> outline{{0,0},{4,0},{8,0},{8,2},{2,2},{2,8},{0,8},{0,0}};
+        for (int i=0;i<2;++i) {
+            double twice=0;
+            for (const auto &tri:wb::triangulateOverlay(outline)) {
+                const auto a=outline[tri[1]]-outline[tri[0]],b=outline[tri[2]]-outline[tri[0]];
+                twice+=std::abs(a.x()*b.y()-a.y()*b.x());
+            }
+            check(std::abs(twice-56)<1.e-6,"concave fill excludes notch in either winding");
+            std::reverse(outline.begin(),outline.end());
+        }
+        const auto before=view->cameraState();
+        ed.setTool(8);
+        auto layout=QJsonObject::fromVariantMap(ed.mapLayout());
+        auto marks=layout["markers"].toArray();
+        marks.append(QJsonObject{{"id","behind"},{"kind","region"},{"name","Valley"},{"regionId","valley"},
+                                 {"points",QJsonArray{QJsonArray{-2,-22},QJsonArray{2,-18}}}});
+        layout["markers"]=marks;
+        check(ed.updateMapLayout(layout.toVariantMap()),"create region behind ridge");
+        settle();
+        auto look=[&](double y,double pitch) {
+            view->applyCamera({{"position",QJsonArray{.5,y,20.5}},{"yaw",0},{"pitch",pitch}});
+            const auto ndc=(view->viewProjection()*QVector4D(.5f,35.f,-19.5f,1)).toVector3DAffine();
+            return QPointF((1+ndc.x())*view->width()/2,(1-ndc.y())*view->height()/2);
+        };
+        const auto low=look(36,-1.4);
+        const auto batch=view->mapOverlayMesh(false);
+        check(batch && !batch->lines.empty() && !batch->fills.empty() && batch->lines.size()%2==0 &&
+              batch->fills.size()%3==0,"closed region is in depth-tested line and triangle batches");
+        check(view->mapOverlayVisible({.5f,35.f,15.5f}) && !view->mapOverlayVisible({.5f,35.f,-19.5f}),
+              "ridge masks far handles without hiding near ones");
+        check(view->mapOverlayAt(low).isEmpty(),"cannot select a region through terrain");
+        screenshot("markers-ridge");
+        const auto high=look(180,-74.6);
+        check(view->mapOverlayMesh(false)==batch,"camera motion reuses world-space region geometry");
+        check(view->mapOverlayVisible({.5f,35.f,-19.5f}) && view->mapOverlayAt(high)=="behind",
+              "revealed region is selectable at actual surface");
+        screenshot("markers-above");
+        ed.undo();settle();
+        check(mapMarks()==spawnMoved && view->mapOverlayMesh(false)!=batch,"undo invalidates cached markers");
+        ed.setTool(0);
+        view->applyCamera(before);
+    }
     ed.undo();settle();
     check(view->mapMarkerPath(edgeSamples,false,128)==flatPath,"undo clears sampled ridge");
     ed.setTool(8);QTest::qWait(160);

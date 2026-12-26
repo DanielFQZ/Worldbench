@@ -13,6 +13,7 @@
 <file alias="main.qml">qml/main.qml</file>
 <file alias="MapPartitions.qml">qml/MapPartitions.qml</file>
 <file alias="MapMarkers.qml">qml/MapMarkers.qml</file>
+<file alias="VolumePolygon.qml">qml/VolumePolygon.qml</file>
 <file alias="ToolRail.qml">qml/ToolRail.qml</file>
 <file alias="SettingsPanel.qml">qml/SettingsPanel.qml</file>
 <file alias="HelpIcon.qml">qml/HelpIcon.qml</file>

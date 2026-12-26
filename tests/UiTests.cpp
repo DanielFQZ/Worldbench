@@ -207,6 +207,8 @@ class UpdateServiceTests {
         win->setProperty("allowClose", false);
     }
 };
+#include "MarkerBenchmark.h"
+#include "PolygonWorkflowTests.h"
 int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
     app.setOrganizationName("WorldbenchTest");
@@ -346,6 +348,16 @@ int main(int argc, char **argv) {
             return 0;
         }
 #endif
+        if (app.arguments().contains("--polygon-workflow")) {
+            polygonWorkflow(editor,win);
+            std::cout<<"PASS "<<checks<<" polygon checks"<<std::endl;
+            return 0;
+        }
+        if (app.arguments().contains("--marker-benchmark")) {
+            const int at = app.arguments().indexOf("--marker-benchmark");
+            markerBenchmark(editor,win,app.arguments().value(at+1),app.arguments().value(at+2));
+            return 0;
+        }
         if (app.arguments().contains("--asset-shelf-performance")) {
             const int at = app.arguments().indexOf("--asset-shelf-performance");
             assetShelfPerformance(editor, win, app.arguments().value(at + 1), settingsRoot);

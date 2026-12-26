@@ -513,6 +513,11 @@ bool decodeProjectMetadata(const QJsonObject &o, World &world, QString &error, P
         // Keep the cache for projects whose surface evaluation is unchanged.
         if (!w.creation.roadEdges.empty())
             stamp = projectDigest(stamp + "/road-surface-v1");
+        // A client predating polygonal volumes could have cached the same
+        // manifest after painting its enclosing box. Never share those tiles.
+        if (std::any_of(w.creation.volumes.begin(), w.creation.volumes.end(),
+                        [](const auto &v) { return !v.polygon.empty(); }))
+            stamp = projectDigest(stamp + "/volume-polygon-v1");
         cache = paintFile(stamp);
     }
     const size_t paletteCount=w.palette.size();

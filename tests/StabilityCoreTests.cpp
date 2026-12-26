@@ -2,15 +2,18 @@
 #include "core/Perlin.h"
 #include "core/TerrainSurface.h"
 #include "core/WorldCreation.h"
+#include "core/Project.h"
 #include "core/MinecraftExport.h"
 #include "core/NbtPayload.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
+#include <QPolygonF>
 #include <QTemporaryDir>
 #include <QtEndian>
 #include <iostream>
+#include <numbers>
 #include <stdexcept>
 
 namespace {
@@ -18,6 +21,118 @@ int checks = 0;
 void check(bool ok, const char *message) {
     ++checks;
     if (!ok) throw std::runtime_error(message);
+}
+void polygonVolumeChecks(const QTemporaryDir &temp) {
+    using namespace wb;
+    QString error;
+    PcgVolume volume;
+    volume.id = "paint-area";
+    volume.graphId = "paint";
+    volume.min.setY(26);
+    volume.max.setY(27);
+    volume.transition = 0;
+    const auto legacy = volume.toJson();
+    const std::vector<QPointF> shape{{-24,-24},{24,-24},{24,0},{0,0},{0,24},{-24,24}};
+    check(volume.setPolygon(shape, error) && volume.polygonPoints() == shape &&
+          volume.min == QVector3D(-24,26,-24) && volume.max == QVector3D(24,27,24),
+          "concave volume sets XZ bounds and preserves both height limits");
+    auto edited = volume;
+    check(!edited.setPolygon({{0,0},{10,10},{0,10},{10,0}},error) && edited == volume &&
+          !edited.setPolygon({{0,0},{10,0},{10,0},{0,10}},error) && edited == volume &&
+          !edited.setPolygon({{0,0},{10,0},{20,0}},error) && edited == volume,
+          "failed shape edits cannot move the original instance");
+    auto invalid = volume.toJson();
+    invalid["polygon"] = QJsonArray{QJsonArray{0,0},QJsonArray{1,0},QJsonArray{1,2}};
+    check(!PcgVolume::fromJson(invalid,edited,error), "reject corrupt local coordinates");
+    check(PcgVolume::fromJson(legacy,edited,error) && edited.polygon.empty() &&
+          edited.polygonPoints().size()==4 && edited.toJson()==legacy,
+          "legacy volume keeps exact rectangular serialization");
+    edited = volume;
+    edited.transition = 4;
+    const PcgVolumeMask mask(edited);
+    check(mask.sample({-2,26,8}) == .5 && mask.sample({2,26,8}) == 0 &&
+          mask.sample({-10,26,8}) == 1 && mask.sample({-10,27,8}) == 0 &&
+          mask.sample({-10,25,8}) == 0, "transition follows concave edge and height interval is half open");
+    edited.min.setX(100); edited.max.setX(196);
+    check(edited.polygonPoints().at(3)==QPointF(148,0), "contour follows translated nonuniform scale");
+    edited.max.setZ(edited.min.z());
+    check(PcgVolumeMask(edited).sample({120,26,0})==0, "collapsed live preview is empty");
+    edited=volume;
+    edited.polygon[1]={0,0};
+    check(!edited.validPolygon(error) && PcgVolumeMask(edited).sample({-10,26,8})==0,
+          "duplicate edge cannot paint enclosing box");
+    std::vector<QPointF> star;
+    for (size_t i=0;i<PcgVolume::MaxPolygonPoints;++i) {
+        const auto a=2*std::numbers::pi*i/PcgVolume::MaxPolygonPoints;
+        const double r=(i&1)?31:55;
+        star.emplace_back(r*std::cos(a),r*std::sin(a));
+    }
+    for (int winding=0;winding<2;++winding) {
+        std::reverse(star.begin(),star.end());
+        check(edited.setPolygon(star,error),"maximum-sized concave volume");
+        QPolygonF reference;
+        for (auto p:edited.polygonPoints()) reference.append(p);
+        const PcgVolumeMask field(edited);
+        bool same=true;
+        for (int z=-56;z<56;++z)
+            for (int x=-56;x<56;++x)
+                same &= (field.sample({x+.5f,26,z+.5f})>0) ==
+                        reference.containsPoint({x+.5,z+.5},Qt::OddEvenFill);
+        check(same,"banded polygon mask matches independent odd-even test in either winding");
+    }
+    star.emplace_back(58,-1);
+    check(!edited.setPolygon(star,error),"reject oversized contour before allocating edge bands");
+
+    WorldOptions options;
+    options.width=options.depth=128; options.flat=true; options.baseHeight=26; options.seaLevel=-60;
+    auto w=World::create(options);
+    PcgGraph paint, trees;
+    paint.id="paint"; paint.surfaceMaterial=true;
+    paint.nodes={{"one","constant",{{"value",1}}},
+                 {"out","output_surface",{{"block","minecraft:stone"},{"depth",1}}}};
+    paint.connections={{"one","value","out","value"}};
+    trees.id="trees";
+    trees.nodes={{"out","output_scatter",{{"assetId","sapling"},{"spacing",4},{"density",1}}}};
+    StructureAsset asset;
+    asset.id="sapling"; asset.name="Sapling"; asset.category="open";
+    asset.width=asset.depth=asset.height=1;
+    asset.blocks.push_back({0,0,0,"minecraft:oak_log[axis=y]"});
+    w.creation.assets={asset};
+    w.creation.graphs={paint,trees};
+    auto grove=volume;
+    grove.id="forest"; grove.graphId=trees.id;
+    w.creation.volumes={volume,grove};
+    w.creation.pcgAssets={{"template","Grove",grove}};
+    check(w.rebuildCreation(error) && w.block(-8,26,8)==Stone && w.block(8,26,-8)==Stone &&
+          w.block(8,26,8)==Grass && w.block(-25,26,-8)==Grass,
+          "concave paint skips its notch and bounds exterior");
+    const auto roots=w.generated->scatterPoints;
+    check(roots.size()>40 && std::all_of(roots.begin(),roots.end(),[](const auto &p){
+              return (p.x()<0 || p.z()<0) && p.x()>=-24 && p.x()<24 && p.z()>=-24 && p.z()<24;
+          }), "all scatter anchors are in the same polygon as the material");
+    World reopened;
+    const auto path=temp.filePath("polygon.wbench");
+    check(saveProject(path,w,error) && loadProject(path,reopened,error) &&
+          reopened.creation.volumes==w.creation.volumes && reopened.creation.pcgAssets==w.creation.pcgAssets &&
+          reopened.generated->scatterPoints==roots && reopened.block(8,26,8)==Grass &&
+          reopened.block(-8,26,8)==Stone, "saved contours and library template regenerate identical output");
+    Command edit;
+    edit.creationBefore=std::make_shared<CreationState>(w.creation);
+    for (auto &v:w.creation.volumes) {
+        v.min.setY(20);
+        v.max.setY(26);
+    }
+    edit.creationAfter=std::make_shared<CreationState>(w.creation);
+    check(w.rebuildCreation(error) && w.generated->scatterPoints.empty() && w.block(-8,26,8)==Grass,
+          "lowering upper contour removes both outputs");
+    w.apply(edit,false);
+    check(w.rebuildCreation(error) && w.generated->scatterPoints==roots && w.block(-8,26,8)==Stone,
+          "undo restores generated paint and exact scatter locations");
+    for (auto &v:w.creation.volumes) v.rotation.setY(90);
+    check(w.rebuildCreation(error) && w.block(8,26,8)==Stone && w.block(8,26,-8)==Grass &&
+          !w.generated->scatterPoints.empty() && std::all_of(w.generated->scatterPoints.begin(),
+              w.generated->scatterPoints.end(), [](const auto &p){return p.x()<0 || p.z()>=0;}),
+          "rotating a concave volume moves the notch for paint and scatter together");
 }
 QByteArray entityChunk(const QString &path, int cx, int cz) {
     QFile f(path + QString("/entities/r.%1.%2.mca").arg(wb::floorDiv(cx, 32)).arg(wb::floorDiv(cz, 32)));
@@ -64,6 +179,7 @@ int main(int argc, char **argv) {
         }
         terrainDesignChecks();
         terrainWaterChecks();
+        polygonVolumeChecks(temp);
         wb::StructureAsset asset;
         asset.id = "audit-asset"; asset.name = "Audit";
         asset.width = asset.height = asset.depth = 4;

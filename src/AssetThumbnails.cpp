@@ -175,6 +175,7 @@ void drawGraph(QPainter &p, const wb::PcgGraph &graph, const wb::PcgVolume &volu
     QString error;
     if (!wb::compileGraph(graph, plan, error))
         return;
+    const wb::PcgVolumeMask footprint(volume);
     constexpr int n = 36;
     QHash<QString, QColor> colors;
     QHash<QString, QImage> textures;
@@ -198,11 +199,9 @@ void drawGraph(QPainter &p, const wb::PcgGraph &graph, const wb::PcgVolume &volu
             const double ridge = std::clamp(u + .11 * std::sin(v * 8.) + .045 * std::sin(v * 19.), 0., 1.);
             const double slope = 7. + 73. * std::exp(-std::pow((ridge - .66) / .23, 2.));
             const double h = std::lerp(volume.min.y(), double(volume.max.y()), .06 + .88 * ridge);
-            double mask =
-                std::clamp(std::min({u, 1 - u, v, 1 - v}) *
-                               std::min(volume.max.x() - volume.min.x(), volume.max.z() - volume.min.z()) /
-                               std::max(1.f, volume.transition),
-                           0., 1.);
+            const double mask = footprint.sample({float(volume.min.x() + localX), float(h),
+                                                  float(volume.min.z() + localZ)});
+            if (mask <= 0) continue;
             wb::PcgSample sample{volume.min.x() + localX, volume.min.z() + localZ, h, h, slope, localX,
                                  localZ, mask, volume.seed, 1, &volume.overrides};
             const double dz=.88*std::cos(v*8.)+.855*std::cos(v*19.);

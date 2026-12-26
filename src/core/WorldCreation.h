@@ -63,11 +63,51 @@ struct PcgVolume {
     QJsonObject overrides;
     QVector3D rotation;
     QString seedDomain; // Preserve random field identity when separating a legacy mixed graph.
+    // Normalized local XZ. Empty keeps legacy boxes on their original fast path.
+    // The same contour applies at min.y and max.y and follows the instance transform.
+    static constexpr size_t MaxPolygonPoints = 256;
+    std::vector<QPointF> polygon;
+    std::vector<QPointF> polygonPoints() const; // Unrotated world coordinates, including box corners.
+    bool setPolygon(const std::vector<QPointF> &points, QString &error);
+    bool validPolygon(QString &error) const;
     QRectF footprint() const;
     QMatrix4x4 orientation() const; // Rotate world-aligned min/max around their midpoint.
     bool operator==(const PcgVolume &) const = default;
     QJsonObject toJson() const;
     static bool fromJson(const QJsonObject &, PcgVolume &, QString &error);
+};
+
+// Prepared once per volume, shared by the graph preview and generation workers.
+// Sample in unrotated coordinates, after applying the inverse instance pose.
+class PcgVolumeMask {
+    struct Edge {
+        QPointF start, delta;
+        double endZ, invLength2, left, right;
+    };
+    QVector3D lo, hi;
+    double fade, rowScale = 0;
+    std::vector<Edge> edges;
+    std::vector<std::vector<size_t>> bands;
+    size_t band(double z) const;
+    double polygonWeight(double x, double z) const;
+
+  public:
+    explicit PcgVolumeMask(const PcgVolume &volume);
+    double sample(const QVector3D &local) const {
+        if (local.x() < lo.x() || local.x() >= hi.x() || local.z() < lo.z() || local.z() >= hi.z() ||
+            local.y() < lo.y() || local.y() >= hi.y())
+            return 0;
+        double t;
+        if (!edges.empty())
+            t = polygonWeight(local.x(), local.z());
+        else {
+            if (fade <= 0) return 1;
+            t = std::clamp(std::min({local.x() - double(lo.x()), double(hi.x()) - local.x(),
+                                     local.z() - double(lo.z()), double(hi.z()) - local.z()}) / fade,
+                           0., 1.);
+        }
+        return t * t * (3 - 2 * t);
+    }
 };
 
 struct StructureBlock {

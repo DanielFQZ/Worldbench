@@ -633,7 +633,7 @@ bool validateCreation(const CreationState &s, QString &error) {
             v.min.x() >= v.max.x() || v.min.y() >= v.max.y() || v.min.z() >= v.max.z() ||
             !std::isfinite(v.transition) || v.transition < 0)
             return fail("PCG范围或图引用无效");
-        return true;
+        return v.validPolygon(error);
     };
     for (const auto &v : s.volumes)
         if (!validVolume(v))

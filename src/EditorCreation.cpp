@@ -2138,6 +2138,7 @@ static QVariantMap renderFields(const wb::World &m_world, const QString &graphId
     };
     const auto footprint = volume.footprint();
     const auto inverse = volume.orientation().inverted();
+    const wb::PcgVolumeMask volumeMask(volume);
     std::vector<double> values;
     for (int z = 0; z < 128; ++z)
         for (int x = 0; x < 128; ++x) {
@@ -2148,18 +2149,9 @@ static QVariantMap renderFields(const wb::World &m_world, const QString &graphId
                 continue;
             int h = m_world.height(wx, wz), column = m_world.column(wx, wz);
             auto local = inverse.map(QVector3D(wx + .5f, h, wz + .5f));
-            if (local.x() < volume.min.x() || local.x() >= volume.max.x() || local.y() < volume.min.y() ||
-                local.y() >= volume.max.y() || local.z() < volume.min.z() || local.z() >= volume.max.z())
+            double mask = volumeMask.sample(local);
+            if (mask <= 0.)
                 continue;
-            double mask =
-                volume.transition > 0
-                    ? std::clamp(
-                          std::min({local.x() - double(volume.min.x()), double(volume.max.x()) - local.x(),
-                                    local.z() - double(volume.min.z()), double(volume.max.z()) - local.z()}) /
-                              volume.transition,
-                          0., 1.)
-                    : 1.;
-            mask = mask * mask * (3 - 2 * mask);
             if (bound && volume.contributionOnly)
                 mask *=
                     std::clamp(double(std::abs(int(m_world.heights[column]) - int(without[column]))), 0., 1.);

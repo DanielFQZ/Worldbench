@@ -10,6 +10,9 @@
 #include <QSet>
 #include <QTimer>
 #include <deque>
+#include <optional>
+
+namespace wb { struct MapOverlayMesh; }
 
 struct RenderMetrics {
     // 0 Qt, 1 loading, 2 Wicked, 3 Wicked DXR, 4 Qt fallback,
@@ -162,6 +165,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
                m_metrics->renderedSourceRevision.load() < m_ghostUntilRevision) ? m_ghostMesh : wb::MeshPtr{};
     }
     QMatrix4x4 ghostBoundsPose() const { return m_ghostBoundsPose; }
+    const std::vector<QPointF> &ghostPolygon() const { return m_ghostPolygon; }
     bool hasGhostBounds() const { return m_ghostVolume && (!m_ghostVisible || !m_ghostMesh); }
     QVector3D ghostMin() const { return m_ghostMin; }
     QVector3D ghostMax() const { return m_ghostMax; }
@@ -182,6 +186,8 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     // Invokable return values are snapshots. QML list-property indexing can
     // otherwise re-enter a C++ property reader once per element.
     Q_INVOKABLE QVariantMap gizmoSnapshot() const { return gizmoOverlay(); }
+    Q_INVOKABLE QVariantMap volumePolygonOverlay() const;
+    const wb::PcgVolume &volumeForDisplay(const wb::PcgVolume &stored) const;
     Q_INVOKABLE QVariantMap networkSnapshot() const;
     Q_PROPERTY(QVariantList waterfallHandles READ waterfallHandles NOTIFY cameraChanged)
     QVariantList waterfallHandles() const;
@@ -209,6 +215,11 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     Q_INVOKABLE QVariantMap mapMarkerPoint(QPointF point, bool allowGap) const;
     Q_INVOKABLE double mapMarkerHeight(int x, int z, bool spawn) const;
     Q_INVOKABLE QVariantList mapMarkerPath(const QVariantList &corners, bool closed, int budget) const;
+    Q_INVOKABLE void setMapOverlayDraft(const QVariantMap &draft, bool closed);
+    Q_INVOKABLE bool mapOverlayVisible(QVector3D target) const;
+    Q_INVOKABLE QVariantList mapOverlayLabels() const;
+    Q_INVOKABLE QString mapOverlayAt(QPointF screen) const;
+    std::shared_ptr<const wb::MapOverlayMesh> mapOverlayMesh(bool draft) const;
     Q_INVOKABLE void framePartitions();
     Q_INVOKABLE void movePartitionCamera(QPointF from, QPointF to, double zoom);
     Q_INVOKABLE bool handlesNavigation(int buttons, int modifiers) const;
@@ -234,6 +245,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     void transparentWaterChanged();
     void instanceIconOptionsChanged();
     void iconProjectionChanged();
+    void volumePreviewChanged();
     void cameraChanged();
     void navigationSourceChanged();
     void navigationSettingsChanged();
@@ -370,6 +382,12 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     mutable uint64_t m_iconWorldRevision=~uint64_t(0);
     mutable std::weak_ptr<const wb::GeneratedCreation> m_iconGeneration;
     mutable QHash<int, double> m_mapMarkerHeights;
+    void invalidateMapOverlay();
+    void checkMapSurface() const;
+    mutable std::vector<OcclusionCell> m_mapOcclusion;
+    mutable std::shared_ptr<const wb::MapOverlayMesh> m_savedOverlay, m_draftOverlay;
+    QJsonObject m_overlayDraft;
+    bool m_overlayClosed=false;
     mutable uint64_t m_mapMarkerRevision = ~uint64_t(0);
     mutable std::weak_ptr<const wb::GeneratedCreation> m_mapMarkerGeneration;
     struct MarkerAnchor {
@@ -425,6 +443,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     std::shared_ptr<const wb::AssetLibrary> m_proxyLibrary;
     wb::MeshPtr m_ghostMesh;
     QMatrix4x4 m_ghostTransform, m_ghostBoundsPose;
+    std::vector<QPointF> m_ghostPolygon;
     bool m_ghostVisible = false;
     bool m_ghostVolume = false;
     QVector3D m_ghostMin, m_ghostMax;
@@ -465,6 +484,20 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     };
     mutable PlaneBoundary m_planeBoundary;
     QVector3D m_gizmoVolumeSize;
+    struct VolumeEdit {
+        enum Kind { Vertex, Insert, Remove, Lower, Upper } kind = Vertex;
+        wb::PcgVolume original, preview;
+        int index = -1;
+        uint64_t revision = 0;
+        QPointF start;
+        QVector3D anchor;
+        bool valid = true;
+    };
+    std::optional<VolumeEdit> m_volumeEdit;
+    const wb::PcgVolume *editableVolume() const;
+    bool beginVolumeEdit(QPointF position, bool remove);
+    void moveVolumeEdit(QPointF position);
+    void finishVolumeEdit(bool cancel);
     QVector3D forward() const;
     QVector3D right() const;
     QString pickCreation(QPointF position) const;

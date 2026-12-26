@@ -1,0 +1,229 @@
+#pragma once
+#include "OverlayPolygon.h"
+#include <QTemporaryDir>
+
+static void polygonWorkflow(Editor &ed,QQuickWindow *window) {
+    QTemporaryDir tmp;
+    check(tmp.isValid(),"polygon temporary project");
+    const auto evidence=qEnvironmentVariable("WB_MAP_EVIDENCE");
+    auto *view=window->findChild<Viewport *>("voxelViewport");
+    check(view,"scene for polygon gestures");
+    window->requestActivate();
+    check(QTest::qWaitForWindowActive(window),"focus polygon window");
+    auto settle=[&] {
+        const auto frame=view->frameCounter()->load();
+        view->update();
+        check(QTest::qWaitFor([&] {
+            return !ed.commandBusy() && !ed.meshBusy() && !ed.assetBusy() &&
+                   view->frameCounter()->load()>frame && view->renderMetrics()->renderedMeshRevision.load()==ed.scene()->revision;
+        },30000),"polygon scene ready");
+        QTest::qWait(100);
+    };
+    auto capture=[&](const QString &name) {
+        const auto image=window->grabWindow().convertToFormat(QImage::Format_RGB32);
+        check(!image.isNull(),"read polygon viewport");
+        if(!evidence.isEmpty()) check(image.save(evidence+"/"+name+".png"),"save polygon evidence");
+        return image;
+    };
+    auto project=[&](QVector3D p) {
+        const auto ndc=(view->viewProjection()*QVector4D(p,1)).toVector3DAffine();
+        return QPointF((ndc.x()+1)*.5*view->width(),(1-ndc.y())*.5*view->height());
+    };
+    // A concave L must leave its missing quadrant transparent.
+    const std::vector<QPointF> ring{{0,0},{4,0},{4,1},{1,1},{1,4},{0,4}};
+    double area=0;
+    for(auto tri:wb::triangulateOverlay(ring)) {
+        const auto a=ring[tri[1]]-ring[tri[0]],b=ring[tri[2]]-ring[tri[0]];
+        area+=std::abs(a.x()*b.y()-a.y()*b.x())*.5;
+    }
+    check(area==7.,"concave polygon triangles have no outward fan");
+    settle();
+    const auto map=tmp.filePath("ridge.wbench");
+    auto w=wb::World::create({192,22,-60,10,0,true,192});
+    const int mode = qEnvironmentVariableIntValue("WB_POLYGON_RENDERER");
+    // A flat default scene with no lighting or specular geometry does not
+    // request ray effects. Keep reflectors away from the occlusion probes.
+    if(mode) {
+        w.environment.enabled=true;
+        w.environment.clouds=false;
+        w.environment.waterWaves=false;
+        const auto lamp=w.intern({"minecraft:sea_lantern",{}});
+        for(int x=-8;x<=8;++x) {
+            w.setBlock(x,11,25,wb::Glass);
+            w.setBlock(x,11,24,x==0?lamp:wb::Stone);
+        }
+        view->setScreenGI(true);
+        view->setMotionBlur(false);
+        view->setNavigationScale(false);
+        view->setAntialiasing(false);
+    }
+    const auto plane=w;
+    for(int z=-7;z<=7;++z)
+        for(int x=-16;x<=16;++x)
+            w.heights.set(w.column(x,z),45-std::abs(z)*4-std::max(0,std::abs(x)-9)*3);
+    QString error;
+    check(wb::saveProject(map,w,error) && ed.open(QUrl::fromLocalFile(map)),"open occlusion ridge");
+    settle();
+    ed.setTool(8);
+    view->applyCamera({{"position",QJsonArray{0,42,73}},{"yaw",0},{"pitch",-18}});
+    settle();
+    auto layout=ed.mapLayout();
+    auto waitRenderer=[&] {
+        if (!mode) return;
+        const auto stats=view->renderMetrics();
+        const auto frames=view->frameCounter()->load();
+        const bool present=QTest::qWaitFor([&]{
+            view->update();
+            return stats->sharedActive && !stats->sharedPending && !stats->rayPending &&
+                   stats->rendererStatus.load()==mode+1 && view->frameCounter()->load()>frames+2 &&
+                   stats->sharedToken.load()==stats->sharedOutputToken.load();
+        },20000);
+        std::cout<<"mode "<<mode<<" actual "<<stats->rendererStatus.load()<<" frame "<<stats->rayFrames.load()
+                 <<" instances "<<stats->rayInstances.load()<<" triangles "<<stats->rayTriangles.load()<<std::endl;
+        check(present,"requested polygon renderer is presenting the current mesh");
+    };
+    if (mode) { view->setRendererMode(mode); waitRenderer(); }
+    const auto clean=capture("ridge-clear");
+    const QVariantList points{QVariantList{-53,-53},QVariantList{53,-53},QVariantList{53,-14},QVariantList{-53,-14}};
+    const QVariantMap region{{"name","Ridge"},{"id","ridge"},{"regionId","ridge"},{"kind","region"},{"points",points}};
+    layout["markers"]=QVariantList{region};
+    check(ed.updateMapLayout(layout),"place region behind ridge");
+    settle();
+    waitRenderer();
+    const auto marked=capture("ridge-marked");
+    check(marked.size()==clean.size(),"stable occlusion camera");
+    auto diff=[&](QVector3D p){
+        const auto center=(view->mapToScene(project(p))*marked.devicePixelRatio()).toPoint();
+        int different=0;
+        for(int x=center.x()-6;x<=center.x()+6;++x)
+            for(int y=center.y()-6;y<=center.y()+6;++y){
+                check(marked.valid(x,y),"sample within image");
+                auto a=marked.pixelColor(x,y),b=clean.pixelColor(x,y);
+                different+=std::abs(a.red()-b.red())+std::abs(a.green()-b.green())+std::abs(a.blue()-b.blue())>15;
+            }
+        return different;
+    };
+    const auto back=QVector3D(0,11,-29), flank=QVector3D(37,11,-29);
+    const int occluded=diff(back), visible=diff(flank);
+    std::cout<<"ridge covered "<<occluded<<" exposed "<<visible<<" of 169 px"<<std::endl;
+    check(visible>100 && occluded<10,"terrain depth hides only the occluded part of a marker");
+    check(view->mapOverlayAt(project(back)).isEmpty() && view->mapOverlayAt(project(flank))=="ridge",
+          "hidden area is not pickable through ridge");
+    ed.setTool(-1);
+    for(bool material:{false,true}) {
+        if(mode) {
+            const auto path=tmp.filePath(material?"flat-a.wbench":"flat-b.wbench");
+            check(wb::saveProject(path,plane,error) && ed.open(QUrl::fromLocalFile(path)),"polygon ray plane");
+        } else check(ed.createWorld(192,11,10,0,-60,true),"polygon plane");
+        settle();
+        ed.setTool(-1);
+        view->setGizmoMode(0);
+        view->setRawInput(false);
+        check(ed.createPcgGraph(material?"Paint":"Scatter",material),"polygon source");
+        settle();
+        const QString graph=ed.world().creation.graphs.back().id;
+        view->applyCamera({{"position",QJsonArray{0,123,113}},{"yaw",0},{"pitch",-45}});
+        settle();
+        const QPointF middle(view->width()/2,view->height()/2);
+        view->previewAsset(graph,middle.x(),middle.y());
+        check(view->hasGhostBounds() && view->dropAsset(graph,middle.x(),middle.y()),"drag graph onto terrain");
+        settle();
+        check(ed.world().creation.volumes.size()==1,"one dropped volume");
+        auto volume=[&]{return ed.world().creation.volumes.front();};
+        const auto box=volume();
+        check(ed.selectedNode()==box.id && box.polygon.empty(),"new placement is selected and rectangular");
+        view->forceActiveFocus();
+        auto handle=[&](const QString &kind,int index) {
+            auto overlay=view->volumePolygonOverlay();
+            for(auto row:overlay[kind].toList()) {
+                auto item=row.toMap();
+                if(item["index"].toInt()==index)
+                    return view->mapToScene({item["x"].toDouble(),item["y"].toDouble()}).toPoint();
+            }
+            std::cerr<<kind.toStdString()<<" "<<index<<" missing: "
+                     <<QJsonDocument(QJsonObject::fromVariantMap(overlay)).toJson().toStdString()<<std::endl;
+            throw std::runtime_error("visible polygon handle");
+        };
+        auto drag=[&](QPoint at,QPoint delta) {
+            const auto before=volume();
+            const auto revision=ed.revision();
+            const auto generated=ed.world().generated;
+            QTest::mouseMove(window,at);
+            QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,at);
+            QTest::mouseMove(window,at+delta/2,25);
+            QTest::mouseMove(window,at+delta,30);
+            QTest::qWait(45);
+            check(ed.revision()==revision && ed.world().generated==generated && !ed.commandBusy() && volume()==before,
+                  "drag only changes preview");
+            check(view->volumeForDisplay(ed.world().creation.volumes.front())!=before,"preview follows pointer");
+            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,at+delta);
+            settle();
+            check(ed.revision()==revision+1 && volume()!=before,"single committed volume change");
+        };
+        {
+            const auto revision=ed.revision();
+            const auto at=handle("handles",0);
+            QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,at);
+            QTest::mouseMove(window,at+QPoint(22,30),35);
+            QTest::qWait(50);
+            check(view->volumeForDisplay(ed.world().creation.volumes.front())!=box,"preview before Esc");
+            QTest::keyClick(window,Qt::Key_Escape);
+            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,at+QPoint(22,30));
+            settle();
+            check(ed.revision()==revision && volume()==box &&
+                  view->volumeForDisplay(ed.world().creation.volumes.front())==box,
+                  "Esc cancels preview without committing");
+        }
+        drag(handle("inserts",0),{0,48});
+        const auto concave=volume();
+        check(concave.polygon.size()==5,"insert one point on edge");
+        drag(handle("handles",1),{23,8});
+        check(volume().polygon.size()==5 && volume().polygon!=concave.polygon,"move individual vertex");
+        ed.undo();settle();
+        check(volume()==concave,"undo one corner");
+        ed.setSelectedNode(box.id);
+        settle();
+        const auto high=handle("heights",1);
+        drag(high,{0,-38});
+        const auto lifted=volume();
+        check(lifted.max.y()>concave.max.y() && lifted.min==concave.min && lifted.polygon==concave.polygon,
+              "drag cap vertically without changing outline");
+        waitRenderer();
+        capture(material?"polygon-paint":"polygon-scatter");
+        drag(handle("heights",0),{0,30});
+        check(volume().min.y()<lifted.min.y() && volume().max==lifted.max && volume().polygon==lifted.polygon,
+              "drag lower plane independently");
+        ed.undo();settle();
+        check(volume()==lifted,"undo lower bound only");
+        ed.setSelectedNode(box.id);
+        settle();
+        QTest::mouseClick(window,Qt::LeftButton,Qt::ShiftModifier,handle("handles",1));
+        settle();
+        check(volume().polygonPoints().size()==4,"remove a polygon vertex");
+        ed.undo();settle();
+        check(volume()==lifted,"restore removed vertex and cap");
+        ed.setSelectedNode(box.id);
+        settle();
+        auto *reset=window->findChild<QQuickItem *>("resetVolumePolygon");
+        check(reset && reset->isVisible(), "details offers rectangular reset");
+        QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,reset->mapToScene(reset->boundingRect().center()).toPoint());
+        settle();
+        check(volume().polygon.empty() && volume().min==lifted.min && volume().max==lifted.max,"restore bounding rectangle");
+        ed.undo();settle();
+        check(volume()==lifted,"undo rectangle reset");
+        ed.setSelectedNode(box.id);
+        settle();
+        drag(handle("heights",1),{0,260});
+        check(volume().max.y()<ed.world().height(0,0) && view->volumePolygonOverlay()["handles"].toList().isEmpty(),
+              "underground corners are not visible through terrain");
+        drag(handle("heights",1),{0,-270});
+        check(volume().max.y()>ed.world().height(0,0) && !view->volumePolygonOverlay()["handles"].toList().isEmpty(),
+              "raise a buried cap from surface controls");
+        ed.undo();settle();ed.undo();settle();
+        check(volume()==lifted,"restore vertical interval");
+        const auto path=tmp.filePath(material?"surface.wbench":"scatter.wbench");
+        check(ed.save(QUrl::fromLocalFile(path)) && ed.open(QUrl::fromLocalFile(path)),"save and reopen edited shape");
+        settle();
+        check(ed.world().creation.volumes.size()==1 && volume()==lifted,"preserve polygon and height");
+    }
+}

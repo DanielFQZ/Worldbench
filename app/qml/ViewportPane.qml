@@ -141,6 +141,12 @@ Rectangle {
             CreationBoundsOverlay {anchors.fill:parent;viewport:viewport;visible:editor.tool<7}
             GizmoOverlay {anchors.fill:parent;viewport:viewport;visible:editor.tool<7}
             Loader {
+                anchors.fill: parent
+                active: root.visible && editor.tool===-1 && !editor.placementAsset &&
+                        editor.selectedNodes.length===1 && editor.creationDetails.kind==="volumes"
+                sourceComponent: VolumePolygon { view: viewport }
+            }
+            Loader {
                 anchors.fill:parent
                 active:editor.tool===7 && !!root.mapToolPanel && root.visible
                 sourceComponent:MapPartitions {view:viewport;panel:root.mapToolPanel}

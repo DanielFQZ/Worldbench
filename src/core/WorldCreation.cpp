@@ -1,4 +1,5 @@
 #include "WorldCreation.h"
+#include "MapMarkerData.h"
 #include "StructureModel.h"
 #include <QFile>
 #include <QFileInfo>
@@ -127,6 +128,133 @@ bool PcgGraph::fromJson(const QJsonObject &o, PcgGraph &out, QString &error) {
     return out.validate(error);
 }
 
+std::vector<QPointF> PcgVolume::polygonPoints() const {
+    if (polygon.empty())
+        return {{min.x(), min.z()}, {max.x(), min.z()}, {max.x(), max.z()}, {min.x(), max.z()}};
+    std::vector<QPointF> points;
+    points.reserve(polygon.size());
+    for (auto p : polygon)
+        points.emplace_back(std::lerp(double(min.x()), double(max.x()), p.x()),
+                            std::lerp(double(min.z()), double(max.z()), p.y()));
+    return points;
+}
+
+bool PcgVolume::validPolygon(QString &error) const {
+    if (polygon.empty()) return true;
+    if (polygon.size() < 3 || polygon.size() > MaxPolygonPoints) {
+        error = "范围轮廓需要 3 至 256 个顶点";
+        return false;
+    }
+    // Reuse the marker topology checks on a fixed-point lattice. Even the
+    // worst 256-vertex shoelace sum fits in qint64. Sampling keeps full precision.
+    std::vector<QPoint> lattice;
+    lattice.reserve(polygon.size());
+    bool left = false, right = false, top = false, bottom = false;
+    for (auto p : polygon) {
+        if (!(p.x() >= 0 && p.x() <= 1 && p.y() >= 0 && p.y() <= 1)) {
+            error = "范围轮廓的局部坐标必须在 0 至 1 之间";
+            return false;
+        }
+        left |= p.x() == 0;
+        right |= p.x() == 1;
+        top |= p.y() == 0;
+        bottom |= p.y() == 1;
+        lattice.emplace_back(qRound(p.x() * 1e8), qRound(p.y() * 1e8));
+    }
+    if (!left || !right || !top || !bottom || !mapdata::simplePolygon(lattice)) {
+        error = "范围轮廓须与包围盒一致，不能自交、重叠或缺少面积";
+        return false;
+    }
+    return true;
+}
+
+bool PcgVolume::setPolygon(const std::vector<QPointF> &points, QString &error) {
+    if (points.size() < 3 || points.size() > MaxPolygonPoints) {
+        error = "范围轮廓需要 3 至 256 个顶点";
+        return false;
+    }
+    double x0 = points.front().x(), x1 = x0, z0 = points.front().y(), z1 = z0;
+    for (auto p : points) {
+        if (!(std::abs(p.x()) < 1e7 && std::abs(p.y()) < 1e7)) {
+            error = "范围轮廓顶点超出有效坐标";
+            return false;
+        }
+        x0 = std::min(x0, p.x()); x1 = std::max(x1, p.x());
+        z0 = std::min(z0, p.y()); z1 = std::max(z1, p.y());
+    }
+    if (float(x0) >= float(x1) || float(z0) >= float(z1)) {
+        error = "范围轮廓的宽度和长度必须大于零";
+        return false;
+    }
+    PcgVolume next;
+    next.polygon.reserve(points.size());
+    for (auto p : points)
+        next.polygon.emplace_back((p.x() - x0) / (x1 - x0), (p.y() - z0) / (z1 - z0));
+    if (!next.validPolygon(error)) return false;
+    polygon = std::move(next.polygon);
+    min = {float(x0), min.y(), float(z0)};
+    max = {float(x1), max.y(), float(z1)};
+    return true;
+}
+
+PcgVolumeMask::PcgVolumeMask(const PcgVolume &v) : lo(v.min), hi(v.max), fade(v.transition) {
+    if (v.polygon.empty()) return;
+    // Live previews can precede commit-time validation. A collapsed or
+    // malformed prism must never turn into its rectangular bounding box.
+    if (v.polygon.size() < 3 || v.polygon.size() > PcgVolume::MaxPolygonPoints ||
+        !(lo.z() < hi.z()) || !std::isfinite(fade) || fade < 0) {
+        lo = hi = {};
+        return;
+    }
+    const auto points = v.polygonPoints();
+    // Index by local Z. A column needs only segments that can cross its
+    // horizontal ray or reach it through the transition band. No raster mask
+    // proportional to the map area is allocated, even for tilted volumes.
+    bands.resize(std::min(size_t(128), points.size() * 2));
+    rowScale = bands.size() / (double(hi.z()) - lo.z());
+    edges.reserve(points.size());
+    auto a = points.back();
+    for (auto b : points) {
+        const auto d = b - a;
+        const auto length2 = QPointF::dotProduct(d, d);
+        if (!std::isfinite(length2) || length2 <= 0) {
+            lo = hi = {};
+            return;
+        }
+        const auto first = band(std::min(a.y(), b.y()) - fade), last = band(std::max(a.y(), b.y()) + fade);
+        for (size_t i = first; i <= last; ++i)
+            bands[i].push_back(edges.size());
+        edges.push_back({a, d, b.y(), 1. / length2,
+                         std::min(a.x(), b.x()) - fade, std::max(a.x(), b.x()) + fade});
+        a = b;
+    }
+}
+
+size_t PcgVolumeMask::band(double z) const {
+    return size_t(std::clamp((z - lo.z()) * rowScale, 0., double(bands.size() - 1)));
+}
+
+double PcgVolumeMask::polygonWeight(double x, double z) const {
+    if (!std::isfinite(z)) return 0;
+    bool inside = false;
+    double distance2 = fade * fade;
+    for (const auto index : bands[band(z)]) {
+        const auto &e = edges[index];
+        if (x > e.right) continue;
+        const auto p = QPointF(x,z) - e.start;
+        if ((e.start.y() > z) != (e.endZ > z)) {
+            const double cross = e.delta.x() * p.y() - e.delta.y() * p.x();
+            if ((e.delta.y() > 0) ? cross > 0 : cross < 0) inside = !inside;
+        }
+        if (fade <= 0 || x < e.left) continue;
+        const auto t = std::clamp(QPointF::dotProduct(p, e.delta) * e.invLength2, 0., 1.);
+        const auto offset = p - e.delta * t;
+        distance2 = std::min(distance2, QPointF::dotProduct(offset, offset));
+    }
+    if (!inside) return 0;
+    return distance2 >= fade * fade ? 1. : std::sqrt(distance2) / fade;
+}
+
 QMatrix4x4 PcgVolume::orientation() const {
     QMatrix4x4 m;
     if (!rotation.isNull()) {
@@ -153,7 +281,7 @@ QRectF PcgVolume::footprint() const {
     return {lo.x(), lo.z(), hi.x() - lo.x(), hi.z() - lo.z()};
 }
 QJsonObject PcgVolume::toJson() const {
-    return {{"id", id},
+    QJsonObject out{{"id", id},
             {"name", name},
             {"graphId", graphId},
             {"min", vec3(min)},
@@ -167,6 +295,12 @@ QJsonObject PcgVolume::toJson() const {
             {"sourceId", sourceId},
             {"contributionOnly", contributionOnly},
             {"overrides", overrides}};
+    if (!polygon.empty()) {
+        QJsonArray points;
+        for (auto p : polygon) points.append(QJsonArray{p.x(), p.y()});
+        out["polygon"] = points;
+    }
+    return out;
 }
 bool PcgVolume::fromJson(const QJsonObject &o, PcgVolume &out, QString &error) {
     if (!text(o, "id", out.id) || !text(o, "name", out.name, false) ||
@@ -177,6 +311,23 @@ bool PcgVolume::fromJson(const QJsonObject &o, PcgVolume &out, QString &error) {
         !o["transition"].isDouble()) {
         error = "PCG 范围数据无效";
         return false;
+    }
+    out.polygon.clear();
+    if (o.contains("polygon")) {
+        const auto points = o["polygon"].toArray();
+        if (!o["polygon"].isArray() || points.size() > qsizetype(MaxPolygonPoints)) {
+            error = "范围轮廓格式无效或超过 256 个顶点";
+            return false;
+        }
+        for (const auto p : points) {
+            const auto pair = p.toArray();
+            if (pair.size() != 2 || !pair.at(0).isDouble() || !pair.at(1).isDouble()) {
+                error = "范围轮廓顶点必须包含两个数值";
+                return false;
+            }
+            out.polygon.emplace_back(pair.at(0).toDouble(), pair.at(1).toDouble());
+        }
+        if (!out.validPolygon(error)) return false;
     }
     out.transition = std::clamp(float(o["transition"].toDouble()), 0.f, 4096.f);
     double seed = o["seed"].toDouble(1);
