@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.2.0-pre.10",
+      "tag_name": "v1.2.0-pre.11",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.10",
-      "body": "Worldbench 1.2.0-pre.10 · Windows x64 预览版\n\n- 修复地形图和 PCG 图在 20% 到不足 50% 缩放时接口名称挡住相邻接口的问题。悬停名称会避开接口列，拖线时自动收起。\n- 减少大图框选、拖动节点组、结构预览和连续笔刷中的重复查询与数据复制。\n- 切换场景后及时释放旧网格、预览、贴图和结构分析结果。取消的地形任务不会把旧图像写回新场景的缓存。\n- 降低浮点天空图解码和软件更新下载时的内存峰值。取消安装后可重试，重新检查或退出会清理尚未交接的安装包。\n- 同步更新 [Worldbench.UI](https://github.com/DanielFQZ/Worldbench/tree/v1.2.0-pre.10/app/qml/Worldbench/UI) 和独立示例。\n\n升级前请先保存并备份完整项目目录。1.1.0 无法读取新的分区格式，早期预览版可能丢失多边形轮廓。通过「帮助 → 检查更新」升级，也可以下载安装器或完整解压便携版 ZIP。\n\n[测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.10/TESTING.md) · [开发文档](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.10/DEVELOPMENT.md) · [Wicked Engine](https://github.com/turanszkij/WickedEngine)",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.11",
+      "body": "Worldbench 1.2.0-pre.11 · Windows x64 预览版\n\n- 修复整组、多选和单实例拖动预览。结构及 PCG 散布跟随选择移动，地形拖动时优先显示低精度预览。\n- 优化连续编辑和后台网格更新，减少集中上传时的停顿与显存占用。\n- 支持移动后继续操作，保留取消、撤销和重做。\n\n升级前请先保存并备份完整项目目录。1.1.0 无法读取新的分区格式，早期预览版可能丢失多边形轮廓。通过「帮助 → 检查更新」升级，也可以下载安装器或完整解压便携版 ZIP。\n\n[测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.11/TESTING.md) · [开发文档](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.11/DEVELOPMENT.md) · [Wicked Engine](https://github.com/turanszkij/WickedEngine)",
       "assets": [
         {
-          "name": "Worldbench-1.2.0-pre.10-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.10/Worldbench-1.2.0-pre.10-setup.exe",
-          "size": 51747176,
-          "digest": "sha256:718bd027975c3d2bc586a295e8040f948fa41d989c06b17c81616c1e51e55eb7"
+          "name": "Worldbench-1.2.0-pre.11-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.11/Worldbench-1.2.0-pre.11-setup.exe",
+          "size": 51772304,
+          "digest": "sha256:b3837ca2ea11f65fb00eca8dd7a65996812fbea5e386c796252fb3f02103eb88"
         },
         {
-          "name": "Worldbench-1.2.0-pre.10-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.10/Worldbench-1.2.0-pre.10-win-x64.zip",
-          "size": 65894307,
-          "digest": "sha256:dac139eb1fbdf91ad9477bb9f366dacbf6c0d6d2e978cf619b7889c7e494aed0"
+          "name": "Worldbench-1.2.0-pre.11-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.11/Worldbench-1.2.0-pre.11-win-x64.zip",
+          "size": 65931222,
+          "digest": "sha256:910d80af4b6828384d1d06497ad1edb497864a8b947ef683f78d54996d5d1a9b"
         }
       ]
     }
