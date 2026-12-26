@@ -14,15 +14,16 @@ RowLayout {
     property alias titleName: label.objectName
     property alias helpName: info.objectName
     property alias hint: info.hint
-    spacing: 6
+    property alias actions: trailing.data
+    spacing: Theme.rowGap
     Layout.fillWidth: true
-    Layout.preferredHeight: 40
+    Layout.preferredHeight: Theme.headingHeight
     WorkbenchGlyph {
         visible: !heading.nodeType && !!heading.glyph
         kind: heading.glyph
         ink: Theme.accent
-        Layout.preferredWidth: 24
-        Layout.preferredHeight: 24
+        Layout.preferredWidth: Theme.headingIconSize
+        Layout.preferredHeight: Theme.headingIconSize
     }
     NodeGlyph {
         visible: !!heading.nodeType
@@ -40,16 +41,21 @@ RowLayout {
         id: label
         text: heading.title
         color: Theme.text
-        font.pixelSize: 16
+        font.pixelSize: Theme.headingSize
         font.bold: true
         elide: Text.ElideRight
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         ToolTip.visible: truncated && hover.hovered
-        ToolTip.delay: 350
+        ToolTip.delay: Theme.helpDelay
         ToolTip.text: text
         HoverHandler { id: hover }
     }
     Label { text: heading.shortcut; visible: !!text; color: Theme.muted }
+    Row {
+        id: trailing
+        visible: implicitWidth > 0
+        spacing: 2
+    }
     HelpIcon { id: info; hint: "" }
 }

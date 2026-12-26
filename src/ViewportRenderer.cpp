@@ -1,5 +1,6 @@
 #include "ViewportRenderer.h"
 #include <QtGlobal>
+#include <QtEndian>
 #ifdef Q_OS_WIN
 #include "Dx12Interop.h"
 #endif
@@ -61,6 +62,7 @@ struct WaterFootprint {
     float y, x0, x1, z0, z1, area;
 };
 struct GpuChunk {
+    uint64_t retainedFrame = 0;
     std::vector<WaterFootprint> pools;
     void cachePools(const std::vector<wb::Vertex> &water) {
         for (size_t i=0; i+2<water.size(); i+=3) {
@@ -252,7 +254,10 @@ class Renderer final : public QQuickRhiItemRenderer {
     std::unique_ptr<QRhiBuffer> m_uniform, m_reflectionUniform;
     std::array<std::unique_ptr<QRhiBuffer>, 2> m_shadowUniform;
     std::unique_ptr<QRhiTexture> m_atlas, m_white, m_skyTexture;
-    std::unique_ptr<QRhiTexture> m_seaMask;
+    std::unique_ptr<QRhiTexture> m_seaMask, m_tintTexture;
+    QImage m_tintImage;
+    QRect m_tintBounds;
+    bool m_tintDirty=false;
     std::shared_ptr<const wb::SeaExclusion> m_uploadedSeaMask;
     std::unique_ptr<QRhiSampler> m_atlasSampler, m_nearest, m_surfaceSampler, m_linear, m_skySampler;
     std::unique_ptr<QRhiShaderResourceBindings> m_mainBindings, m_reflectionBindings, m_skyBindings,
@@ -403,13 +408,14 @@ class Renderer final : public QQuickRhiItemRenderer {
     std::vector<wb::MeshPtr> m_upcoming;
 #endif
     size_t m_stageCursor = 0;
-    std::set<wb::MeshPtr, std::owner_less<wb::MeshPtr>> m_uploadedThisFrame;
+    uint64_t m_residencyFrame = 0;
     unsigned m_uploadRetry = 0;
     std::shared_ptr<std::atomic_int> m_frames;
     QMatrix4x4 m_matrix, m_skyRays, m_reflectedView, m_reflectionSample;
     std::array<QMatrix4x4, 2> m_shadowView, m_shadowSample;
     QVector3D m_camera, m_shadowSun;
     QRectF m_shadowFootprint;
+    float m_groundClearance = 100000.f;
     wb::Hit m_hit;
     QRect m_selection;
     int m_radius = 4, m_tool = 0, m_brushShape = 0;
@@ -417,7 +423,12 @@ class Renderer final : public QQuickRhiItemRenderer {
     double m_decay = 0;
     QElapsedTimer m_clock;
     bool m_shadowReady = false, m_reflectionReady = false;
-    bool m_qtShadowStale = false, m_qtMirrorStale = false;
+    bool m_navigating = false, m_hadLivePlacement = false, m_deferredFarShadow = false;
+    std::array<bool, 2> m_qtShadowStale{};
+    bool m_qtMirrorStale = false;
+    bool m_reusedAerialMirror = false;
+    QVector3D m_mirrorEye, m_mirrorDirection;
+    float m_capturedPlane = 0;
     // Slot zero is a zero offset for ordinary geometry. Scatter draws select
     // contiguous runs of offsets in the same frame buffer, one run per LOD/pass.
     struct InstanceRange { quint32 offset = 0, count = 1; };
@@ -471,7 +482,9 @@ class Renderer final : public QQuickRhiItemRenderer {
              QRhiShaderResourceBinding::sampledTexture(4, QRhiShaderResourceBinding::FragmentStage,
                                                        m_reflection.color.get(), m_surfaceSampler.get()),
              QRhiShaderResourceBinding::sampledTexture(6, QRhiShaderResourceBinding::FragmentStage,
-                                                       m_seaMask ? m_seaMask.get() : m_white.get(), m_nearest.get())});
+                                                       m_seaMask ? m_seaMask.get() : m_white.get(), m_nearest.get()),
+             QRhiShaderResourceBinding::sampledTexture(7, QRhiShaderResourceBinding::FragmentStage,
+                                                       m_tintTexture.get(), m_nearest.get())});
         if (!result->create())
             qFatal("Unable to bind water effects");
         return result;
@@ -494,6 +507,9 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (shadows)
             list.push_back(QRhiShaderResourceBinding::sampledTexture(6, QRhiShaderResourceBinding::FragmentStage,
                 m_seaMask ? m_seaMask.get() : m_white.get(), m_nearest.get()));
+        if (shadows)
+            list.push_back(QRhiShaderResourceBinding::sampledTexture(7, QRhiShaderResourceBinding::FragmentStage,
+                m_tintTexture.get(), m_nearest.get()));
         b->setBindings(list.begin(), list.end());
         if (!b->create()) {
             if (required)
@@ -675,7 +691,9 @@ class Renderer final : public QQuickRhiItemRenderer {
             m_atlas.reset(rhi()->newTexture(QRhiTexture::RGBA8, QSize(1, 1)));
             m_white.reset(rhi()->newTexture(QRhiTexture::RGBA8, QSize(1, 1)));
             m_skyTexture.reset(rhi()->newTexture(QRhiTexture::RGBA32F, QSize(2048, 1024)));
-            if (!m_atlas->create() || !m_white->create() || !m_skyTexture->create())
+            // Stable SRB across edits. Only the populated rows are uploaded.
+            m_tintTexture.reset(rhi()->newTexture(QRhiTexture::RGBA8, QSize(1024,1024)));
+            if (!m_atlas->create() || !m_white->create() || !m_skyTexture->create() || !m_tintTexture->create())
                 qFatal("Unable to create fallback texture");
             auto sampler = [&](QRhiSampler::Filter filter, QRhiSampler::Filter mip) {
                 auto s = std::unique_ptr<QRhiSampler>(rhi()->newSampler(
@@ -763,20 +781,30 @@ class Renderer final : public QQuickRhiItemRenderer {
         auto prism = [&](const std::vector<QPointF> &ring, float low, float high, const QMatrix4x4 &pose,
                          bool selected, bool cap, bool surface) {
             if (ring.size() < 3) return;
-            const auto ink = !selected ? QVector3D(.41f,.55f,.60f) :
+            const auto ink = !selected ? QVector3D(.57f,.75f,.81f) :
                              surface ? QVector3D(1.f,.78f,.42f) : QVector3D(.44f,.89f,.74f);
-            auto point = [&](size_t i, float y, float alpha) {
-                const auto p = pose.map(QVector3D(float(ring[i].x()), y, float(ring[i].y())));
-                return wb::Vertex{p.x(),p.y(),p.z(),0,1,0,ink.x(),ink.y(),ink.z(),alpha,-1,-1};
+            auto point = [&](size_t i, float y) {
+                return pose.map(QVector3D(float(ring[i].x()),y,float(ring[i].y())));
             };
-            const float opacity = selected ? 1.f : .85f;
-            for (size_t i = 0, j = ring.size()-1; i < ring.size(); j = i++) {
-                vertices.push_back(point(j,low,opacity));
-                vertices.push_back(point(i,low,opacity));
-                vertices.push_back(point(j,high,opacity));
-                vertices.push_back(point(i,high,opacity));
-                vertices.push_back(point(i,low,opacity));
-                vertices.push_back(point(i,high,opacity));
+            auto line = [&](QVector3D p, QVector3D q) {
+                const auto d=q-p;
+                if (d.isNull()) return;
+                // Equal screen-space width for the implicit rectangle and
+                // every edited contour, including slanted edges and pillars.
+                const float radius=selected?.9f:.5f;
+                const auto stroke=[&](float offset) {
+                    for (const auto &v : {p,q})
+                        vertices.push_back({v.x(),v.y(),v.z(),d.x(),d.y(),d.z(),
+                                            ink.x(),ink.y(),ink.z(),1,-2.f,offset});
+                };
+                stroke(-radius);
+                stroke(radius);
+                if (selected) stroke(0);
+            };
+            for (size_t i=0,j=ring.size()-1;i<ring.size();j=i++) {
+                line(point(j,low),point(i,low));
+                line(point(j,high),point(i,high));
+                line(point(i,low),point(i,high));
             }
             if (!cap) return;
             if (ring != m_capPoints) {
@@ -784,8 +812,10 @@ class Renderer final : public QQuickRhiItemRenderer {
                 m_capTriangles = wb::triangulateOverlay(ring);
             }
             for (const auto &tri : m_capTriangles)
-                for (int index : tri)
-                    fills.push_back(point(index,high,.095f));
+                for (int index : tri) {
+                    const auto p=point(index,high);
+                    fills.push_back({p.x(),p.y(),p.z(),0,1,0,ink.x(),ink.y(),ink.z(),.095f,-1,-1});
+                }
         };
         for (const auto &stored : creation.volumes) {
             if (!stored.visible) continue;
@@ -797,28 +827,17 @@ class Renderer final : public QQuickRhiItemRenderer {
             const auto *graph = selected ? wb::libraryGraph(creation,v.graphId) : nullptr;
             const bool material = graph && graph->surfaceMaterial;
             const bool duplicate = selected && !m_duplicateOffset.isNull() && !m_builderActive;
-            if (active || duplicate || !v.polygon.empty()) {
-                auto ring = v.polygonPoints();
-                prism(ring, v.min.y(), v.max.y(), pose, selected, active, material);
-                if (active)
-                    m_contact.append(vertices,v,material ? QVector3D(1.f,.78f,.42f) : QVector3D(.44f,.89f,.74f),
-                                     viewport.editor()->world(),m_requestedScene);
-                if (duplicate) {
-                    QMatrix4x4 shift;
-                    shift.translate(m_duplicateOffset);
-                    prism(ring, v.min.y(), v.max.y(), shift*pose, true, false, material);
-                }
-            } else {
-                box(v.min, v.max, selected, selected ? 1.f : .85f, pose);
+            // Transition controls generation strength, not a second selectable volume.
+            const auto ring=v.polygonPoints();
+            prism(ring, v.min.y(), v.max.y(), pose, selected, active, material);
+            if (active)
+                m_contact.append(vertices,v,material ? QVector3D(1.f,.78f,.42f) : QVector3D(.44f,.89f,.74f),
+                                 viewport.editor()->world(),m_requestedScene,viewport.editor()->revision());
+            if (duplicate) {
+                QMatrix4x4 shift;
+                shift.translate(m_duplicateOffset);
+                prism(ring, v.min.y(), v.max.y(), shift*pose, true, false, material);
             }
-            // Concave offsets may have multiple components. Never present a
-            // rectangular falloff outline for a polygonal mask.
-            if (!v.polygon.empty()) continue;
-            const float inset = std::min(
-                {v.transition, (v.max.x() - v.min.x()) * .475f, (v.max.z() - v.min.z()) * .475f});
-            if (inset > 0)
-                box(v.min + QVector3D(inset, 0, inset), v.max - QVector3D(inset, 0, inset),
-                    selected, .45f, pose);
         }
         if (!m_duplicateOffset.isNull() && !m_builderActive) {
             QMatrix4x4 shift;
@@ -852,6 +871,39 @@ class Renderer final : public QQuickRhiItemRenderer {
             for (const auto &mesh:{saved,draft})
                 if (mesh) vertices.insert(vertices.end(),mesh->lines.begin(),mesh->lines.end());
         }
+        // Moving a point on an open sketch, renaming it or changing a label
+        // does not invalidate a potentially large, unchanged coverage table.
+        const auto sameTint=[](const auto &a,const auto &b) {
+            if (a==b) return true;
+            if (!a || !b) return (a?a:b)->tint.texels.empty();
+            return a->tint.step==b->tint.step && a->tint.texels==b->tint.texels;
+        };
+        const auto &world=viewport.editor()->world();
+        const QRect tintBounds(world.originX,world.originZ,world.width,world.depth);
+        if (!sameTint(saved,m_savedOverlay) || !sameTint(draft,m_draftOverlay) ||
+            (!m_tintImage.isNull() && m_tintBounds!=tintBounds)) {
+            const auto count=(saved?saved->tint.texels.size():0)+(draft?draft->tint.texels.size():0);
+            m_tintImage={};
+            m_tintDirty=false;
+            if (count && count<=1024*1024) {
+                m_tintBounds=tintBounds;
+                m_tintImage=QImage(1024,int((count+1023)/1024),QImage::Format_RGBA8888);
+                if (!m_tintImage.isNull()) {
+                    auto *out=m_tintImage.bits();
+                    for (const auto &mesh:{saved,draft}) {
+                        if (!mesh || mesh->tint.texels.empty()) continue;
+                        const auto &table=mesh->tint.texels;
+                        qToLittleEndian<quint32>(table.data(),qsizetype(table.size()),out);
+                        out+=4*table.size();
+                    }
+                    std::memset(out,0,m_tintImage.sizeInBytes()-4*count);
+                    m_tintDirty=true;
+                }
+            }
+#ifdef Q_OS_WIN
+            ++m_boundsRevision;
+#endif
+        }
         m_savedOverlay=saved;
         m_draftOverlay=draft;
         const bool splitChanged=m_lineCount!=int(vertices.size());
@@ -872,6 +924,7 @@ class Renderer final : public QQuickRhiItemRenderer {
     bool m_inspection = false;
     void synchronize(QQuickRhiItem *item) override {
         auto *v = static_cast<Viewport *>(item);
+        m_navigating = v->navigatingEffects();
 #ifdef Q_OS_WIN
         configureRenderer(v->rendererMode());
         m_navigatingRays = v->navigatingRays();
@@ -915,6 +968,12 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (v->editor()) {
             m_inspection = v->editor()->inspectionOnly();
             m_requestedScene = v->editor()->scene();
+            const auto &ground=v->editor()->world();
+            const int eyeX=qFloor(m_camera.x()),eyeZ=qFloor(m_camera.z());
+            m_groundClearance=!m_inspection && !m_builderActive && std::max(ground.width,ground.depth)>=2048 &&
+                m_camera.y()<wb::World::MaxY+128 && ground.visiblePartition(eyeX,eyeZ)
+                ? m_camera.y()-std::max(float(ground.height(eyeX,eyeZ)+1),float(ground.seaLevel))
+                : 100000.f;
             // Resource-pack replacement still owns its atlas transition. Terrain
             // changes with the same atlas stage separately from the displayed scene.
             if (!m_scene || m_scene->assets != m_requestedScene->assets) {
@@ -1080,6 +1139,16 @@ class Renderer final : public QQuickRhiItemRenderer {
         u[25] = m_tool == 5 ? 1.f : float(m_tool);
         u[26] = float(m_brushShape);
         u[27] = (m_tool == 0 || m_tool == 1 || m_tool == 5) ? float(1 - m_decay) : 1.f;
+        if (!reflection && m_tool==8 && !m_tintImage.isNull()) {
+            u[20]=float(m_tintBounds.x());
+            u[21]=float(m_tintBounds.y());
+            u[22]=float(m_tintBounds.width());
+            u[23]=float(m_tintBounds.height());
+            u[24]=-1;
+            u[25]=m_savedOverlay?float(m_savedOverlay->tint.step):0.f;
+            u[26]=m_draftOverlay?float(m_draftOverlay->tint.step):0.f;
+            u[27]=m_savedOverlay?float(m_savedOverlay->tint.texels.size()):0.f;
+        }
         u[28] = float(m_selection.left());
         u[29] = float(m_selection.top());
         u[30] = float(m_selection.right() + 1);
@@ -1180,10 +1249,19 @@ class Renderer final : public QQuickRhiItemRenderer {
     uint64_t uploadCost(const wb::MeshPtr &src) const {
         return residentGeometry(src) ? src->surfaceColorBytes() : meshGpuBytes(*src);
     }
+    // Mark the existing resident entry directly. A separate ordered set of all
+    // terrain tiles used to allocate and free thousands of nodes on every turn.
+    bool retain(const wb::MeshPtr &src) {
+        auto it = m_chunks.find(src);
+        if (it == m_chunks.end()) return false;
+        it->second.retainedFrame = m_residencyFrame;
+        return true;
+    }
     bool upload(const wb::MeshPtr &src, QRhiResourceUpdateBatch *updates) {
-        if (m_chunks.contains(src))
+        if (retain(src))
             return true;
         GpuChunk dst;
+        dst.retainedFrame = m_residencyFrame;
         auto vertices = [&](const std::vector<wb::Vertex> &data, std::shared_ptr<QRhiBuffer> &buffer,
                             int &count) -> bool {
             count = int(data.size());
@@ -1256,7 +1334,6 @@ class Renderer final : public QQuickRhiItemRenderer {
         }
         m_chunks.emplace(src, std::move(dst));
         if (src->surfaceGeometry) m_surfaceSources[src->surfaceGeometry] = src;
-        m_uploadedThisFrame.insert(src);
         return true;
     }
     void stageScene(QRhiResourceUpdateBatch *updates) {
@@ -1401,7 +1478,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         QElapsedTimer timer;
         timer.start();
         m_uploadBytes = 0;
-        m_uploadedThisFrame.clear();
+        ++m_residencyFrame;
         m_draws = 0;
         prepareScenePass();
         auto *updates = rhi()->nextResourceUpdateBatch();
@@ -1473,6 +1550,12 @@ class Renderer final : public QQuickRhiItemRenderer {
         }
         stageScene(updates);
         uploadSeaMask(updates);
+        if (m_tintDirty) {
+            updates->uploadTexture(m_tintTexture.get(),QRhiTextureUploadDescription({QRhiTextureUploadEntry(
+                0,0,QRhiTextureSubresourceUploadDescription(m_tintImage))}));
+            m_uploadBytes+=m_tintImage.sizeInBytes();
+            m_tintDirty=false;
+        }
         if (m_buildingCommit && m_scene && m_scene->sourceRevision >= m_buildingCommit)
             m_buildingMesh.reset();
         if (m_ghostCommit && m_scene && m_scene->sourceRevision >= m_ghostCommit)
@@ -1510,7 +1593,10 @@ class Renderer final : public QQuickRhiItemRenderer {
                 if (p.enabled && !published.contains(p.id) && sources.contains(p.assetId))
                     pending.insert(sources.value(p.assetId), p);
         }
+        m_objectTransforms.swap(m_lastObjectTransforms);
         m_objectTransforms.clear();
+        bool livePlacement = m_builderActive || m_buildingMesh || m_ghost ||
+                             !m_duplicateOffset.isNull() || !pending.isEmpty();
         int objectTriangles = 0, objectLods = 0;
         int batches = 0;
         struct Batch { wb::MeshPtr mesh; std::vector<QVector3D> offsets; };
@@ -1557,6 +1643,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                 // The common case is a pure mesh offset. Test before adding
                 // the offset so QMatrix4x4 can use its identity flag.
                 const bool translated = transform.isIdentity();
+                livePlacement |= !translated;
                 if (!object.instanced) transform.translate(object.meshOffset);
                 const auto *chosen = &object.mesh;
                 const auto &original = object.mesh;
@@ -1671,11 +1758,15 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (m_ghost)
             m_objectTransforms[m_ghost] = m_ghostMatrix;
         const bool movedObjects = m_objectTransforms != m_lastObjectTransforms;
-        if (movedObjects)
-            m_shadowReady = m_reflectionReady = false;
-        m_lastObjectTransforms = m_objectTransforms;
+        m_lastObjectTransforms.clear();
         const bool shadows = m_scene && m_environment.enabled && m_environment.sun && m_environment.shadows &&
                              m_environment.sunIntensity > 0;
+        if (movedObjects) {
+            m_reflectionReady = false;
+            if (!shadows) m_shadowReady = false;
+        }
+        const bool editingPlacement = livePlacement || m_hadLivePlacement;
+        m_hadLivePlacement = livePlacement;
         bool visibleWater = m_environment.water && m_seaPreview && !m_seaPreview->water.empty() &&
                             wb::visibleMesh(*m_seaPreview,m_matrix);
         if (m_scene && m_environment.water) {
@@ -1697,12 +1788,15 @@ class Renderer final : public QQuickRhiItemRenderer {
         bool updateShadow = false;
         std::array<bool, 2> updateCascades{};
         if (shadows) {
-            const auto inverse = m_matrix.inverted();
-            const auto far = inverse.map(QVector3D(0, 0, 1));
-            const auto forward = (far - m_camera).normalized();
-            const float distance =
-                std::clamp((m_camera.y() - seaSurface()) / std::max(.1f, -forward.y()), 64.f, 20000.f);
-            const auto focus = m_camera + forward * distance;
+            // Close to a mountain, intersecting the view ray with sea level
+            // pushes the near cascade hundreds of blocks away on every turn.
+            // Keep it centred over the player. Blend back to the projected
+            // footprint when climbing to an overview, without a mode switch.
+            const auto forward=m_skyRays.column(3).toVector3D().normalized();
+            const float aerial=std::clamp((m_groundClearance-48.f)/80.f,0.f,1.f);
+            const float distance=aerial*std::clamp(
+                (m_camera.y()-seaSurface())/std::max(.1f,-forward.y()),64.f,20000.f);
+            const auto focus=m_camera+forward*distance;
             const float radius = std::clamp(distance * .65f, 192.f, 4096.f);
             // Keep a padded receiver box in world space. Small turns and steps
             // reuse the same near shadow map instead of moving every texel.
@@ -1714,12 +1808,25 @@ class Renderer final : public QQuickRhiItemRenderer {
             }
             shadowViews[0] = lightView(m_shadowFootprint, m_shadowSizes[0]);
             shadowViews[1] = lightView(QRectF(m_scene->worldArea), m_shadowSizes[1]);
-            updateShadow =
-                !m_shadowReady || m_shadowScene != m_scene || m_shadowSun != m_environment.sunDirection();
+            // On large maps the far cascade covers the entire world. Streaming
+            // the camera cutout and switching object LODs do not move casters.
+            // Keep the near pass exact and reconcile the far pass once at rest.
+            const bool geometryChanged = movedObjects || m_shadowScene != m_scene;
+            const bool canDeferFar = m_navigating && !editingPlacement && !m_inspection &&
+                std::max(m_scene->worldArea.width(), m_scene->worldArea.height()) >= 2048 &&
+                m_shadowScene && !m_shadowScene->provisional && !m_scene->provisional &&
+                m_shadowScene->epoch == m_scene->epoch &&
+                m_shadowScene->sourceRevision == m_scene->sourceRevision &&
+                m_shadowScene->worldArea == m_scene->worldArea &&
+                m_shadowScene->partitions == m_scene->partitions &&
+                m_shadowScene->generated == m_scene->generated &&
+                m_shadowScene->assets == m_scene->assets &&
+                m_shadowScene->objectBuffers == m_scene->objectBuffers;
+            const bool lightChanged = !m_shadowReady || m_shadowSun != m_environment.sunDirection();
             for (int i = 0; i < 2; ++i) {
-                updateCascades[i] = !m_shadowReady || m_shadowScene != m_scene ||
-                                    m_shadowSun != m_environment.sunDirection() ||
-                                    m_shadowView[i] != shadowViews[i].view;
+                const bool refresh = i == 0 ? geometryChanged
+                                            : !canDeferFar && (geometryChanged || m_deferredFarShadow);
+                updateCascades[i] = lightChanged || refresh || m_shadowView[i] != shadowViews[i].view;
                 updateShadow |= updateCascades[i];
                 m_shadowView[i] = shadowViews[i].view;
                 m_shadowSample[i] = textureMatrix(m_shadowView[i]);
@@ -1736,12 +1843,24 @@ class Renderer final : public QQuickRhiItemRenderer {
             reflectedView = m_matrix * mirror;
             reflectedCamera.setY(2 * m_mirrorPlane - m_camera.y());
         }
-        // Waves perturb the sampling normal, not scene geometry. A static camera
-        // and scene reuse their reflection/shadows indefinitely during animation.
-        const bool updateReflection = reflection && (!m_reflectionReady || m_reflectedScene != m_scene ||
-                                                     m_reflectedView != reflectedView ||
-                                                     m_reflectedEnvironment != m_environment || updateShadow);
+        // An aerial marker view sees thousands of tiles twice. For one
+        // small camera step the previous planar projection is still valid
+        // in world space. Keep its matrix with the texture, not the new eye.
+        // A new surface, sun, plane or camera cut always renders immediately.
+        const auto direction=m_skyRays.column(3).toVector3D().normalized();
+        const float altitude=m_camera.y()-m_mirrorPlane;
+        const bool movedMirror=m_reflectedView!=reflectedView;
+        const bool refreshMirror=!m_reflectionReady || m_reflectedScene!=m_scene ||
+            m_reflectedEnvironment!=m_environment || updateShadow || m_mirrorPlane!=m_capturedPlane;
+        m_reusedAerialMirror=reflection && !refreshMirror && movedMirror && !m_reusedAerialMirror &&
+            m_navigating && m_tool==8 && !m_qtMirrorStale && altitude>2048.f && direction.y()<-.65f &&
+            (m_camera-m_mirrorEye).lengthSquared()<altitude*altitude*.0001f &&
+            QVector3D::dotProduct(direction,m_mirrorDirection)>.99984f;
+        const bool updateReflection=reflection && (refreshMirror || (movedMirror && !m_reusedAerialMirror));
         if (updateReflection) {
+            m_mirrorEye=m_camera;
+            m_mirrorDirection=direction;
+            m_capturedPlane=m_mirrorPlane;
             m_reflectedView = reflectedView;
             m_reflectionSample = textureMatrix(reflectedView);
             m_reflectionReady = true;
@@ -1760,7 +1879,6 @@ class Renderer final : public QQuickRhiItemRenderer {
                     m_sceneMeshes.insert(cluster.mesh);
             }
         }
-        std::set<wb::MeshPtr, std::owner_less<wb::MeshPtr>> retained;
         std::vector<wb::MeshPtr> visible, reflected, rayObjects;
         std::array<std::vector<wb::MeshPtr>, 2> casters;
 #ifdef Q_OS_WIN
@@ -1777,7 +1895,8 @@ class Renderer final : public QQuickRhiItemRenderer {
         constexpr bool sharedEffects = false, traceExtras = false;
 #endif
         const bool collectMirror = updateReflection || ((sharedEffects || m_qtMirrorStale) && reflection);
-        const bool collectShadow = updateShadow || ((sharedEffects || m_qtShadowStale) && shadows);
+        const bool staleShadow = m_qtShadowStale[0] || m_qtShadowStale[1];
+        const bool collectShadow = updateShadow || ((sharedEffects || staleShadow) && shadows);
         auto isVisible = [&](const wb::MeshPtr &mesh, const QMatrix4x4 &view) {
             auto found = m_objectTransforms.find(mesh);
             return wb::visibleMesh(*mesh, found == m_objectTransforms.end() ? view : view * found->second);
@@ -1794,7 +1913,6 @@ class Renderer final : public QQuickRhiItemRenderer {
         auto collect = [&](const wb::MeshPtr &mesh) {
             if (!mesh)
                 return;
-            retained.insert(mesh);
             if (haze && !mesh->emitters.empty()) {
                 auto pose = m_objectTransforms.find(mesh);
                 m_lights.add(*mesh,m_camera,pose == m_objectTransforms.end() ? QMatrix4x4{} : pose->second);
@@ -1805,10 +1923,11 @@ class Renderer final : public QQuickRhiItemRenderer {
             std::array<bool,2> casts{};
             if (collectShadow && !mesh->opaque.empty())
                 for (int i = 0; i < 2; ++i) {
-                    casts[i]=(sharedEffects || m_qtShadowStale || updateCascades[i]) && isVisible(mesh,m_shadowView[i]);
+                    casts[i]=(sharedEffects || m_qtShadowStale[i] || updateCascades[i]) && isVisible(mesh,m_shadowView[i]);
                     needed |= casts[i];
                 }
-            if (needed && !upload(mesh, updates)) {
+            if (!needed) retain(mesh); // Preserve off-camera buffers for the return flight.
+            else if (!upload(mesh, updates)) {
                 if (m_metrics)
                     m_metrics->uploadFailed = true;
                 return;
@@ -1824,7 +1943,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                     if (casts[i]) casters[i].push_back(mesh);
         };
         if (m_scene && !replaceScene) {
-            for (auto mesh : m_scene->chunks)
+            for (const auto &mesh : m_scene->chunks)
                 collect(mesh);
             for (const auto &t : m_scene->farTiles)
                 collect(t.mesh);
@@ -1884,7 +2003,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                 gather(mesh, positions, rayVolume, rayRuns, rayObjects);
             if (collectMirror) gather(mesh, positions, reflectedView, mirrorRuns, reflected);
             for (int i = 0; i < 2; ++i)
-                if (collectShadow && (sharedEffects || m_qtShadowStale || updateCascades[i])) gather(mesh, positions, m_shadowView[i], shadowRuns[i], casters[i]);
+                if (collectShadow && (sharedEffects || m_qtShadowStale[i] || updateCascades[i])) gather(mesh, positions, m_shadowView[i], shadowRuns[i], casters[i]);
         }
         batches += int(mainRuns.size());
         const int instanceBytes = int(offsets.size() * 12);
@@ -1908,12 +2027,10 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (selected && !upload(selected, updates))
             selected.reset();
         if (selected) {
-            retained.insert(selected);
             std::erase_if(extraSelections, [&](const auto &entry) { return !upload(entry.first, updates); });
             m_extraMasks.resize(extraSelections.size());
             for (size_t i = 0; i < extraSelections.size(); ++i) {
                 const auto &[mesh, transform] = extraSelections[i];
-                retained.insert(mesh);
                 auto &mask = m_extraMasks[i];
                 if (!mask.uniform) {
                     mask.uniform.reset(rhi()->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 64));
@@ -1952,10 +2069,9 @@ class Renderer final : public QQuickRhiItemRenderer {
                 updates->updateDynamicBuffer(m_occlusionUniform.get(), 0, 64, occlusionMvp.constData());
             }
         }
-        retained.insert(m_stageMeshes.begin(), m_stageMeshes.end());
-        retained.insert(m_uploadedThisFrame.begin(), m_uploadedThisFrame.end());
+        for (const auto &mesh : m_stageMeshes) retain(mesh);
         std::erase_if(m_chunks, [&](const auto &pair) {
-            return !retained.contains(pair.first) && !m_sceneMeshes.contains(pair.first);
+            return pair.second.retainedFrame != m_residencyFrame && !m_sceneMeshes.contains(pair.first);
         });
         rebuildPipelines();
         if (m_lights.count) m_lights.project(m_matrix,m_environment.haze/100.f);
@@ -1996,7 +2112,9 @@ class Renderer final : public QQuickRhiItemRenderer {
             auto objectUniform = main;
             if (c.waterCount && !c.objectWaterBindings)
                 c.objectWaterBindings = waterBindings(c.objectUniform.get());
-            objectUniform[24] = 0; // Brush overlays belong to terrain only.
+            // Regions describe columns (including visible structures and
+            // foliage). Brushes still affect only the terrain under them.
+            if (objectUniform[24]>0) objectUniform[24]=0;
             objectUniform[165] = 1;
             std::memcpy(objectUniform.data() + 168, transform.constData(), 64);
             updates->updateDynamicBuffer(c.objectUniform.get(), 0, UniformFloats * 4, objectUniform.data());
@@ -2009,7 +2127,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                                              reflectedUniform.data());
             }
             for (int i = 0; i < 2; ++i) {
-                if (!m_qtShadowStale && (!updateShadow || !updateCascades[i]))
+                if (!m_qtShadowStale[i] && !updateCascades[i])
                     continue;
                 auto matrix = rhi()->clipSpaceCorrMatrix() * m_shadowView[i] * transform;
                 updates->updateDynamicBuffer(c.objectShadowUniform[i].get(), 0, 64, matrix.constData());
@@ -2026,7 +2144,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             if (!draw.water && m_chunks.at(copies[i].first).waterCount)
                 draw.water = waterBindings(draw.uniform.get());
             auto data = main;
-            data[24] = 0;
+            if (data[24]>0) data[24]=0;
             data[165] = 1;
             std::memcpy(data.data() + 168, copies[i].second.constData(), 64);
             updates->updateDynamicBuffer(draw.uniform.get(), 0, UniformFloats * 4, data.data());
@@ -2094,7 +2212,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             auto view = main;
             view[124] = view[135] = 0; // Clouds and waves animate without changing scene content.
             if (!main[24]) std::fill(view.begin()+20, view.begin()+24, 0.f);
-            if (!m_sharedToken || m_sharedScene.lock() != m_scene || movedObjects || m_boundsRevision != m_sharedBoundsRevision ||
+            if (!m_sharedToken || m_sharedScene.lock() != m_scene || movedObjects || updateShadow || m_boundsRevision != m_sharedBoundsRevision ||
                 m_sharedView != view || m_sharedGI != (post[3] != 0) || m_wasEligible != eligible) {
                 ++m_sharedToken;
                 m_sharedView = view;
@@ -2110,7 +2228,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                             main, m_uploadedSeaMask, main[140] ? &m_interopSky : nullptr, m_sharedToken,
                             m_post ? std::span<const float>(post) : std::span<const float>{},
                             std::span<const wb::Vertex>(m_boundsVertices).first(m_lineCount),
-                            std::span<const wb::Vertex>(m_boundsVertices).subspan(m_lineCount));
+                            std::span<const wb::Vertex>(m_boundsVertices).subspan(m_lineCount), &m_tintImage);
             auto *image = m_interop.output();
             if (eligible && image && m_interop.outputComplete() && m_interop.outputToken() == m_sharedToken) {
                 if (!m_presentSize) {
@@ -2192,12 +2310,12 @@ class Renderer final : public QQuickRhiItemRenderer {
         // Produce each expensive pass once. On the first fallback frame refresh
         // Qt's independent targets even when the light/camera is stationary.
         if (presentShared) {
-            m_qtShadowStale |= updateShadow;
+            for (int i = 0; i < 2; ++i) m_qtShadowStale[i] |= updateCascades[i];
             m_qtMirrorStale |= updateReflection;
         }
-        if (updateShadow || (!presentShared && shadows && m_qtShadowStale)) {
+        if (updateShadow || (!presentShared && shadows && staleShadow)) {
             for (int i = 0; i < 2; ++i) {
-                if (presentShared || (!updateCascades[i] && !m_qtShadowStale))
+                if (presentShared || (!updateCascades[i] && !m_qtShadowStale[i]))
                     continue;
                 cb->beginPass(m_shadows[i].target.get(), Qt::white, {1, 0});
                 viewport(cb, m_shadows[i].target.get());
@@ -2212,7 +2330,9 @@ class Renderer final : public QQuickRhiItemRenderer {
                 }
                 cb->endPass();
             }
-            if (!presentShared) m_qtShadowStale = false;
+            if (!presentShared) m_qtShadowStale = {};
+            if (updateCascades[1]) m_deferredFarShadow = false;
+            else if (movedObjects || m_shadowScene != m_scene) m_deferredFarShadow = true;
             m_shadowReady = true;
             m_shadowScene = m_scene;
             m_shadowSun = m_environment.sunDirection();
@@ -2436,6 +2556,8 @@ class Renderer final : public QQuickRhiItemRenderer {
             m_metrics->visibleWater = visibleWater;
             if (updateShadow)
                 ++m_metrics->shadowUpdates;
+            if (updateCascades[1])
+                ++m_metrics->farShadowUpdates;
             if (updateReflection)
                 ++m_metrics->reflectionUpdates;
         }

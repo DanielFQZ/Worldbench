@@ -10,18 +10,26 @@ namespace wb {
 // A single selected upright prism gets a terrain contact line in addition to
 // its editable cap. Do not imply a vertical footprint for a tilted prism.
 class VolumeContact {
-    std::weak_ptr<const MeshScene> scene;
+    std::weak_ptr<const GeneratedCreation> generation;
+    std::weak_ptr<const WorldPartitions> partitions;
+    uint64_t epoch=~uint64_t(0), revision=~uint64_t(0);
     PcgVolume previous;
     QVector3D color;
     std::vector<Vertex> lines;
 public:
     void append(std::vector<Vertex> &target, const PcgVolume &v, const QVector3D &ink,
-                const World &world, const std::shared_ptr<const MeshScene> &mesh) {
+                const World &world, const std::shared_ptr<const MeshScene> &mesh, uint64_t edit) {
         if (v.rotation.x()!=0 || v.rotation.z()!=0 || !mesh) return;
-        if (previous!=v || color!=ink || scene.lock()!=mesh) {
+        // Camera cutout changes publish new meshes of the same surface.
+        // Re-sample only when the actual footprint or its terrain changes.
+        if (previous!=v || color!=ink || epoch!=mesh->epoch || revision!=edit ||
+            generation.lock()!=world.generated || partitions.lock()!=world.heights.partitions) {
             previous=v;
             color=ink;
-            scene=mesh;
+            epoch=mesh->epoch;
+            revision=edit;
+            generation=world.generated;
+            partitions=world.heights.partitions;
             rebuild(v,world);
         }
         target.insert(target.end(),lines.begin(),lines.end());

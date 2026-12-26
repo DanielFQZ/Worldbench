@@ -24,9 +24,12 @@ def bake(qsb: str, dxc: str, output: Path) -> None:
             # stubs. Pin the ABI, and fail the build if the translator changes it.
             hlsl = source.read_text(encoding="utf-8")
             for index, texture in enumerate(("drySea", "shadowFar", "shadowNear",
-                                             "reflectionColor" if name == "water" else "atlas")):
+                                             "reflectionColor" if name == "water" else "atlas", "mapTint")):
                 if f"{texture} : register(t{index})" not in hlsl:
                     raise ValueError(f"{name} texture ABI changed: {texture}")
+            # Ray queries own t4..t9 and s4. Marker tables use Load, with no sampler.
+            hlsl = hlsl.replace("mapTint : register(t4)", "mapTint : register(t10)")
+            hlsl = re.sub(r"^SamplerState _mapTint_sampler : register\(s4\);", "", hlsl, flags=re.MULTILINE)
             hooks = ["wbSun"]
             if material == "voxel":
                 hooks.append("wbBounce")

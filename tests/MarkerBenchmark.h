@@ -1,4 +1,5 @@
 #pragma once
+#include "NavigationCheck.h"
 #include <QEventLoop>
 #include <QTimer>
 
@@ -18,6 +19,8 @@ static void markerBenchmark(Editor &editor, QQuickWindow *win, const QString &fi
     ready();
     check(editor.open(QUrl::fromLocalFile(file)), "open benchmark project copy");
     ready();
+    if (qEnvironmentVariableIsSet("WB_NAVIGATION_CHECK"))
+        return navigationCheck(editor,win,out);
     auto layout=QJsonObject::fromVariantMap(editor.mapLayout());
     auto marks=layout["markers"].toArray();
     check(marks.size()==33 && editor.world().width==12288, "expected SeamAtlas fixture");

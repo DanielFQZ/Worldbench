@@ -52,7 +52,7 @@ ColumnLayout {
      required property var modelData
      Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
      Label{text:modelData.label;Layout.fillWidth:true}
-     WorkbenchSpinBox {returnFocusToViewport:true;objectName:"environment_"+modelData.key;Layout.preferredWidth:130;from:modelData.lo;to:modelData.hi;value:panel.env[modelData.key];onScrubStarted:editor.beginEnvironmentEdit();onScrubFinished:function(cancelled){editor.endEnvironmentEdit(cancelled)};onValueModified:panel.change(modelData.key,value)}
+     WorkbenchSpinBox {returnFocusTarget:editor.cameraController;objectName:"environment_"+modelData.key;Layout.preferredWidth:130;from:modelData.lo;to:modelData.hi;value:panel.env[modelData.key];onScrubStarted:editor.beginEnvironmentEdit();onScrubFinished:function(cancelled){editor.endEnvironmentEdit(cancelled)};onValueModified:panel.change(modelData.key,value)}
     }
    }
    Repeater {
@@ -75,7 +75,7 @@ ColumnLayout {
   RowLayout {Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
    Label{text:qsTr("海平面高度 · Y");Layout.fillWidth:true}
    HelpIcon {hint:qsTr("数值为最上层水方块的 Y 坐标，水面位于 Y+1。拖动预览淹没范围，松手更新水体与岸边。支持撤销，Esc 取消拖动。")}
-   WorkbenchSpinBox {id:seaControl;objectName:"seaLevelControl";returnFocusToViewport:true;Layout.preferredWidth:130;from:-64;to:319;value:editor.seaLevel;enabled:!editor.exportBusy
+   WorkbenchSpinBox {id:seaControl;objectName:"seaLevelControl";returnFocusTarget:editor.cameraController;Layout.preferredWidth:130;from:-64;to:319;value:editor.seaLevel;enabled:!editor.exportBusy
     onScrubStarted:editor.beginSeaLevelEdit()
     onScrubFinished:function(cancelled){editor.endSeaLevelEdit(cancelled)}
     onValueModified:editor.setSeaLevel(value)
@@ -90,21 +90,21 @@ ColumnLayout {
   WorkbenchCheckBox {objectName:"environment_waterWaves";text:qsTr("水面波纹");checked:panel.env.waterWaves;Layout.leftMargin:16;onToggled:panel.change("waterWaves",checked)}
   RowLayout {Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
    Label{text:qsTr("波纹强度 %");Layout.fillWidth:true}
-   WorkbenchSpinBox {returnFocusToViewport:true;objectName:"environment_waveStrength";Layout.preferredWidth:130;from:0;to:100;value:panel.env.waveStrength;onScrubStarted:editor.beginEnvironmentEdit();onScrubFinished:function(cancelled){editor.endEnvironmentEdit(cancelled)};onValueModified:panel.change("waveStrength",value)}
+   WorkbenchSpinBox {returnFocusTarget:editor.cameraController;objectName:"environment_waveStrength";Layout.preferredWidth:130;from:0;to:100;value:panel.env.waveStrength;onScrubStarted:editor.beginEnvironmentEdit();onScrubFinished:function(cancelled){editor.endEnvironmentEdit(cancelled)};onValueModified:panel.change("waveStrength",value)}
   }
   RowLayout {Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
    Label{text:qsTr("波纹密度 %");Layout.fillWidth:true}
-   WorkbenchSpinBox {returnFocusToViewport:true;objectName:"environment_waveDensity";Layout.preferredWidth:130;from:1;to:100;value:panel.env.waveDensity;onScrubStarted:editor.beginEnvironmentEdit();onScrubFinished:function(cancelled){editor.endEnvironmentEdit(cancelled)};onValueModified:panel.change("waveDensity",value)}
+   WorkbenchSpinBox {returnFocusTarget:editor.cameraController;objectName:"environment_waveDensity";Layout.preferredWidth:130;from:1;to:100;value:panel.env.waveDensity;onScrubStarted:editor.beginEnvironmentEdit();onScrubFinished:function(cancelled){editor.endEnvironmentEdit(cancelled)};onValueModified:panel.change("waveDensity",value)}
   }
   RowLayout {Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
    Label{text:qsTr("波动速度 %");Layout.fillWidth:true}
-   WorkbenchSpinBox {returnFocusToViewport:true;objectName:"environment_waveSpeed";Layout.preferredWidth:130;from:0;to:100;value:panel.env.waveSpeed;onScrubStarted:editor.beginEnvironmentEdit();onScrubFinished:function(cancelled){editor.endEnvironmentEdit(cancelled)};onValueModified:panel.change("waveSpeed",value)}
+   WorkbenchSpinBox {returnFocusTarget:editor.cameraController;objectName:"environment_waveSpeed";Layout.preferredWidth:130;from:0;to:100;value:panel.env.waveSpeed;onScrubStarted:editor.beginEnvironmentEdit();onScrubFinished:function(cancelled){editor.endEnvironmentEdit(cancelled)};onValueModified:panel.change("waveSpeed",value)}
   }
   Repeater {
    model:[{key:"waterFogDensity",label:qsTr("水下雾浓度 · % / 米"),lo:0,hi:200},{key:"waterFogStart",label:qsTr("水下雾起始距离 · 米"),lo:0,hi:128}]
    RowLayout {required property var modelData;Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
     Label{text:modelData.label;Layout.fillWidth:true}
-    WorkbenchSpinBox {objectName:"environment_"+modelData.key;returnFocusToViewport:true;Layout.preferredWidth:130;from:modelData.lo;to:modelData.hi;value:panel.env[modelData.key];onScrubStarted:editor.beginEnvironmentEdit();onScrubFinished:function(cancelled){editor.endEnvironmentEdit(cancelled)};onValueModified:panel.change(modelData.key,value)}
+    WorkbenchSpinBox {objectName:"environment_"+modelData.key;returnFocusTarget:editor.cameraController;Layout.preferredWidth:130;from:modelData.lo;to:modelData.hi;value:panel.env[modelData.key];onScrubStarted:editor.beginEnvironmentEdit();onScrubFinished:function(cancelled){editor.endEnvironmentEdit(cancelled)};onValueModified:panel.change(modelData.key,value)}
    }
   }
   Repeater {
@@ -118,17 +118,17 @@ ColumnLayout {
   }
   RowLayout {Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
    Label{text:qsTr("岸边泡沫强度 %");Layout.fillWidth:true}
-   WorkbenchSpinBox {returnFocusToViewport:true;objectName:"environment_waterFoamStrength";Layout.preferredWidth:130;from:0;to:100;value:panel.env.waterFoamStrength;onScrubStarted:editor.beginEnvironmentEdit();onScrubFinished:function(cancelled){editor.endEnvironmentEdit(cancelled)};onValueModified:panel.change("waterFoamStrength",value)}
+   WorkbenchSpinBox {returnFocusTarget:editor.cameraController;objectName:"environment_waterFoamStrength";Layout.preferredWidth:130;from:0;to:100;value:panel.env.waterFoamStrength;onScrubStarted:editor.beginEnvironmentEdit();onScrubFinished:function(cancelled){editor.endEnvironmentEdit(cancelled)};onValueModified:panel.change("waterFoamStrength",value)}
   }
   RowLayout {Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
    Label{text:qsTr("泡沫宽度 · 方块");Layout.fillWidth:true}
-   WorkbenchSpinBox {returnFocusToViewport:true;objectName:"environment_waterFoamWidth";Layout.preferredWidth:130;from:1;to:32;value:panel.env.waterFoamWidth;onScrubStarted:editor.beginEnvironmentEdit();onScrubFinished:function(cancelled){editor.endEnvironmentEdit(cancelled)};onValueModified:panel.change("waterFoamWidth",value)}
+   WorkbenchSpinBox {returnFocusTarget:editor.cameraController;objectName:"environment_waterFoamWidth";Layout.preferredWidth:130;from:1;to:32;value:panel.env.waterFoamWidth;onScrubStarted:editor.beginEnvironmentEdit();onScrubFinished:function(cancelled){editor.endEnvironmentEdit(cancelled)};onValueModified:panel.change("waterFoamWidth",value)}
   }
   WorkbenchCheckBox {objectName:"environment_waterReflections";text:qsTr("水面反射");checked:panel.env.waterReflections;Layout.leftMargin:16;onToggled:panel.change("waterReflections",checked)}
  }
  RowLayout {Layout.fillWidth:true;Layout.margins:12
   Label{text:qsTr("曝光 · 0.1 EV");Layout.fillWidth:true}
-  WorkbenchSpinBox{returnFocusToViewport:true;objectName:"environment_exposure";Layout.preferredWidth:130;from:-30;to:30;value:panel.env.exposure;onScrubStarted:editor.beginEnvironmentEdit();onScrubFinished:function(cancelled){editor.endEnvironmentEdit(cancelled)};onValueModified:panel.change("exposure",value)}
+  WorkbenchSpinBox{returnFocusTarget:editor.cameraController;objectName:"environment_exposure";Layout.preferredWidth:130;from:-30;to:30;value:panel.env.exposure;onScrubStarted:editor.beginEnvironmentEdit();onScrubFinished:function(cancelled){editor.endEnvironmentEdit(cancelled)};onValueModified:panel.change("exposure",value)}
  }
  ColorDialog{id:colorPicker;property string targetKey;title:qsTr("选择环境颜色");options:ColorDialog.DontUseNativeDialog;onAccepted:panel.change(targetKey,selectedColor.toString())}
  FileDialog{id:skyFileDialog;objectName:"skyFileDialog";title:qsTr("选择经纬度天空图（2:1）");nameFilters:[qsTr("天空图 (*.hdr *.exr *.png *.jpg *.jpeg *.tga *.bmp)"),qsTr("所有文件 (*)")];onRejected:editor.rememberDialogFolder("skyTexture",currentFolder,true);onAccepted:{editor.rememberDialogFolder("skyTexture",selectedFile);panel.change("skyTexturePath",selectedFile.toString())}}

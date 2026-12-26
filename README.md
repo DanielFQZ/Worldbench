@@ -4,7 +4,7 @@ Worldbench 是一个面向大型 Minecraft 世界的开源 3D 地形与资产编
 
 ## 当前版本
 
-预览版 **[1.2.0-pre.5](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.5)** 让山体遮挡标记，优化密集区域显示。地形材质和 PCG 范围可以直接拖动顶点与上下界。升级前请先备份整个项目目录。旧版本可能丢失多边形轮廓，1.1.0 无法读取新分区格式。详见 [开发文档 §12.93](DEVELOPMENT.md)。
+预览版 **[1.2.0-pre.6](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.6)** 优化近地飞行和标记编辑，修复山坡填色、重复线框和控件跟随延迟。分区与标记面板统一使用 [Worldbench.UI](app/qml/Worldbench/UI)，附 [QML 示例](examples/UiKit.qml)。升级前请先备份整个项目目录。旧版本可能丢失多边形轮廓，1.1.0 无法读取新分区格式。详见 [开发文档 §12.94](DEVELOPMENT.md)。
 
 当前正式版本为 **[1.1.0](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0)**。新增地形节点编辑、河湖与岩浆、结构路网、可共享快捷键预设和可选的 Wicked · DXR 近景光追。Minecraft 资源与导出基线为 **1.20.1**。已有用户可通过「帮助 → 检查更新」升级。开发记录见 [DEVELOPMENT.md](DEVELOPMENT.md) §12.88。
 
@@ -63,7 +63,7 @@ Worldbench is an open-source 3D terrain and asset editor for large Minecraft wor
 
 ## Current version
 
-**[1.2.0-pre.5](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.5)** adds terrain occlusion for markers, speeds up dense marker views and lets you reshape material and PCG volumes by dragging polygon vertices and height controls. Back up your project before upgrading. Older versions can lose polygon outlines. Version 1.1.0 cannot read the new partition format.
+**[1.2.0-pre.6](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.6)** improves low-altitude navigation, tints the visible surface inside markers, and keeps polygon controls in sync with the camera. The partition and marker panels share [Worldbench.UI](app/qml/Worldbench/UI). See the [standalone QML example](examples/UiKit.qml). Back up your project before upgrading. Older versions can lose polygon outlines. Version 1.1.0 cannot read the new partition format.
 
 The current stable release is **[1.1.0](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0)**. It adds node-based terrain editing, rivers, lakes and lava, structure-based road networks, shareable keymaps and optional near-field ray tracing with Wicked · DXR. Minecraft resources and export target **1.20.1**. Use Help → Check for Updates to upgrade. See [DEVELOPMENT.md](DEVELOPMENT.md) §12.88 for release details.
 

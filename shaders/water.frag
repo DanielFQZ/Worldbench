@@ -69,6 +69,7 @@ vec2 waterGradient(vec2 p) {
 float wbSun(vec3 p, vec3 n, float raster) { return raster; }
 vec4 wbReflect(vec3 p, vec3 n, vec3 ray, vec3 sky) { return vec4(sky,0.); }
 #endif
+vec3 tintSurface(vec3 col);
 void main(){
     vec3 n=normalize(faceNormal);
     if(n.y>.5 && u.water.y>0.0){
@@ -211,5 +212,7 @@ void main(){
             alpha*=mix(.22,1.,smoothstep(u.brush.w+.35,u.brush.w+1.65,d));
         }
     }
+    if(u.params.x<-.5) col=tintSurface(col);
     fragColor=vec4(col,alpha);
 }
+#include "map_tint.glsl"

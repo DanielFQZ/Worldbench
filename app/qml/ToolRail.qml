@@ -29,32 +29,30 @@ Rectangle {
   WorkbenchButton {
    objectName:"tool_water"
    width:36;height:36;flat:true;checked:editor.placementAsset==="@water"
-   ToolTip.visible:hovered;ToolTip.delay:350;ToolTip.text:qsTr("水体 · 河道、湖泊与排除海水");Accessible.name:ToolTip.text
+   ToolTip.visible:hovered;ToolTip.delay:Theme.helpDelay;ToolTip.text:qsTr("水体 · 河道、湖泊与排除海水");Accessible.name:ToolTip.text
    contentItem:Item {WorkbenchGlyph {anchors.centerIn:parent;width:22;height:22;kind:"water";ink:"#8acde5"}}
    onClicked:editor.beginPlacement(checked?"":"@water")
   }
   WorkbenchButton {
    objectName:"tool_road"
    width:36;height:36;flat:true;checked:editor.placementAsset==="@road"
-   ToolTip.visible:hovered;ToolTip.delay:350;ToolTip.text:qsTr("路网 · 沿线放置结构");Accessible.name:ToolTip.text
+   ToolTip.visible:hovered;ToolTip.delay:Theme.helpDelay;ToolTip.text:qsTr("路网 · 沿线放置结构");Accessible.name:ToolTip.text
    contentItem:Item {WorkbenchGlyph {anchors.centerIn:parent;width:22;height:22;kind:"road";ink:"#ebc598"}}
    onClicked:editor.beginPlacement(checked?"":"@road")
   }
   Repeater {
    model:[["partitions",qsTr("分区 · 场景中扩图")],["markers",qsTr("标记 · 区域、群系与出生点")]]
    delegate:WorkbenchButton{
+    id:mapTool
     required property var modelData
     checked:editor.tool===(modelData[0]==="partitions"?7:8)
     objectName:"tool_"+modelData[0];width:36;height:36;flat:true;enabled:!editor.commandBusy
-    ToolTip.visible:hovered;ToolTip.text:modelData[1];Accessible.name:ToolTip.text
-    contentItem:Canvas {
-     property bool pin:parent.modelData[0]==="markers"
-     onPaint:{
-      const c=getContext("2d");c.reset();c.translate(width/2,height/2);c.strokeStyle=pin?"#efbb80":"#83cebe";c.lineWidth=1.6
-      if(pin){
-       c.beginPath();c.arc(0,-3,7,Math.PI*.2,Math.PI*.8,true);c.lineTo(0,10);c.closePath();c.stroke()
-       c.beginPath();c.arc(0,-3,2.5,0,Math.PI*2);c.stroke()
-      }else for(let x of [-9,1])for(let y of [-9,1])c.strokeRect(x,y,8,8)
+    ToolTip.visible:hovered;ToolTip.delay:Theme.helpDelay;ToolTip.text:modelData[1];Accessible.name:ToolTip.text
+    contentItem:Item {
+     WorkbenchGlyph {
+      anchors.centerIn:parent;width:24;height:24
+      kind:mapTool.modelData[0]
+      ink:kind==="markers"?"#efbb80":"#83cebe"
      }
     }
     onClicked:mapRequested(modelData[0])

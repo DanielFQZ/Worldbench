@@ -1,4 +1,5 @@
 #pragma once
+#include "OverlayProjectionTests.h"
 #include "OverlayPolygon.h"
 #include <QTemporaryDir>
 
@@ -90,7 +91,7 @@ static void polygonWorkflow(Editor &ed,QQuickWindow *window) {
     check(ed.updateMapLayout(layout),"place region behind ridge");
     settle();
     waitRenderer();
-    const auto marked=capture("ridge-marked");
+    auto marked=capture("ridge-marked");
     check(marked.size()==clean.size(),"stable occlusion camera");
     auto diff=[&](QVector3D p){
         const auto center=(view->mapToScene(project(p))*marked.devicePixelRatio()).toPoint();
@@ -109,6 +110,26 @@ static void polygonWorkflow(Editor &ed,QQuickWindow *window) {
     check(visible>100 && occluded<10,"terrain depth hides only the occluded part of a marker");
     check(view->mapOverlayAt(project(back)).isEmpty() && view->mapOverlayAt(project(flank))=="ridge",
           "hidden area is not pickable through ridge");
+    // The terrain here climbs 35 blocks in eight columns. Exercise the
+    // draft table alongside the saved one. Every front-facing riser must
+    // receive the same tint, even when its top is far above the corners.
+    QVariantMap mountain{{"name","Mountain"},{"id","mountain"},{"kind","region"},
+                         {"points",QVariantList{QVariantList{-22,-11},QVariantList{22,11}}}};
+    view->setMapOverlayDraft(mountain,true);
+    settle();
+    waitRenderer();
+    marked=capture("ridge-painted");
+    int coverage=0;
+    for(int z:{1,3,5,7}) coverage+=diff({.5f,float(44-z*4),float(z+1)});
+    std::cout<<"tinted slope "<<coverage<<" of 676 px"<<std::endl;
+    check(coverage>620 && diff(flank)>100 && diff({37,11,5})<10,
+          "tint follows steep walls and respects both saved and active coverage");
+    view->setMapOverlayDraft(mountain,false);
+    settle();
+    waitRenderer();
+    marked=capture("ridge-unclosed");
+    check(diff({.5f,32,4})<10 && diff(flank)>100,"opening the draft clears only its fill");
+    view->setMapOverlayDraft({},false);
     ed.setTool(-1);
     for(bool material:{false,true}) {
         if(mode) {
@@ -174,7 +195,9 @@ static void polygonWorkflow(Editor &ed,QQuickWindow *window) {
                   view->volumeForDisplay(ed.world().creation.volumes.front())==box,
                   "Esc cancels preview without committing");
         }
+        checkOverlayProjection(view,true);
         drag(handle("inserts",0),{0,48});
+        checkOverlayProjection(view,true);
         const auto concave=volume();
         check(concave.polygon.size()==5,"insert one point on edge");
         drag(handle("handles",1),{23,8});

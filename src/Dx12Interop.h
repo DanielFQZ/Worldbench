@@ -73,7 +73,8 @@ class Dx12Interop {
                std::span<const Draw> draws = {}, const QImage *atlas = nullptr,
                std::span<const float> scene = {}, std::shared_ptr<const SeaExclusion> seaMask = {},
                const QImage *sky = nullptr, uint64_t token = 0, std::span<const float> post = {},
-               std::span<const Vertex> lines = {}, std::span<const Vertex> fills = {});
+               std::span<const Vertex> lines = {}, std::span<const Vertex> fills = {},
+               const QImage *mapTint = nullptr);
     // Polling never blocks or queues an extra draw. Token and completeness
     // describe the copied texture, even while a later frame is on the GPU.
     void poll();

@@ -46,14 +46,8 @@ void volumeEdgeHits(const wb::PcgVolume &v, const QMatrix4x4 &view, QSizeF scree
         ring(v.polygonPoints());
         return;
     }
-    auto box = [&](float margin) {
-        const float x0 = v.min.x()+margin, z0 = v.min.z()+margin;
-        const float x1 = v.max.x()-margin, z1 = v.max.z()-margin;
-        ring(std::array<QPointF,4>{QPointF(x0,z0),QPointF(x1,z0),QPointF(x1,z1),QPointF(x0,z1)});
-    };
-    box(0);
-    if (!capsOnly && v.transition>0)
-        box(std::min({v.transition, (v.max.x()-v.min.x())*.475f, (v.max.z()-v.min.z())*.475f}));
+    const auto x0=v.min.x(), z0=v.min.z(), x1=v.max.x(), z1=v.max.z();
+    ring(std::array<QPointF,4>{QPointF(x0,z0),QPointF(x1,z0),QPointF(x1,z1),QPointF(x0,z1)});
 }
 }
 
@@ -109,28 +103,31 @@ QVariantMap Viewport::volumePolygonOverlay() const {
         const double s = p.x() - std::abs(p.y()-height()*.5)*.2 - (p.x()>width()-90?100:0);
         if (s>score) { score=s; anchor=p; anchorWorld=w; }
     };
+    if (ring.size()>wb::PcgVolume::MaxPolygonPoints) return {};
     const int n = int(ring.size());
+    std::array<QPointF,wb::PcgVolume::MaxPolygonPoints> projected;
+    std::array<bool,wb::PcgVolume::MaxPolygonPoints> shown{};
     for (int i=0; i<n; ++i) {
         QVector3D world;
         QPointF p;
         if (locate(ring[i],world,p)) {
+            projected[i]=p;
+            shown[i]=true;
             handles.append(handle(p,i,world));
             consider(p,world);
         }
     }
     if (ring.size() < wb::PcgVolume::MaxPolygonPoints)
         for (int i=0; i<n; ++i) {
+            // Reuse the visible endpoints. A crowded edge cannot fit a third
+            // handle, so skip both its surface lookup and its sight ray.
+            const int j=(i+1)%n;
+            if (shown[i] && shown[j] && QLineF(projected[i],projected[j]).length()<38.) continue;
             QVector3D world;
             QPointF p;
-            if (!locate((ring[i]+ring[(i+1)%n])*.5,world,p)) continue;
-            // Keep small contours legible. Only test the two adjacent vertices
-            // here so the per-camera projection stays linear in the ring size.
-            const auto end = [&](QPointF xz) {
-                const auto q = view * QVector4D(pose.map(QVector3D(float(xz.x()),v.max.y(),float(xz.y()))),1);
-                return q.w()>.15f && QLineF(p,QPointF((1+q.x()/q.w())*width()*.5,
-                                                       (1-q.y()/q.w())*height()*.5)).length()<19;
-            };
-            if (end(ring[i]) || end(ring[(i+1)%n])) continue;
+            if (!locate((ring[i]+ring[j])*.5,world,p)) continue;
+            if ((shown[i] && QLineF(p,projected[i]).length()<19.) ||
+                (shown[j] && QLineF(p,projected[j]).length()<19.)) continue;
             inserts.append(handle(p,i,world));
             consider(p,world);
         }

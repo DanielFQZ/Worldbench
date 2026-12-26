@@ -29,7 +29,8 @@ struct RenderMetrics {
         rayPending{0}, raySkipped{0}, rayBuilt{0}, rayReused{0};
     std::atomic_bool sharedActive{false}, sharedWicked{false}, sharedRayCapable{false};
     std::atomic_int rayWaitMicros{0}, submitMicros{0}, uploadKiB{0}, residentKiB{0}, draws{0};
-    std::atomic_int effectKiB{0}, shadowUpdates{0}, reflectionUpdates{0};
+    std::atomic_int detailMicros{0}, pickMicros{0}, iconMicros{0}, iconTerrainSkips{0};
+    std::atomic_int effectKiB{0}, shadowUpdates{0}, farShadowUpdates{0}, reflectionUpdates{0};
     std::atomic_int gpuMicros{0}, pixelWidth{0}, pixelHeight{0}, objectTriangles{0}, objectLods{0},
         objectBatches{0};
     std::atomic_bool visibleWater{false}, seaPreview{false};
@@ -144,7 +145,8 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     void setScreenGI(bool);
     QMatrix4x4 previousProjection() const { return m_previousProjection; }
     QVector3D cameraDelta() const { return m_cameraDelta; }
-    bool navigatingRays() const { return m_restoreRays.isActive(); }
+    bool navigatingEffects() const { return m_restoreEffects.isActive(); }
+    bool navigatingRays() const { return m_rendererMode == 2 && navigatingEffects(); }
     float shutterFraction() const { return m_shutterFraction; }
     int motionBlurStrength() const { return m_motionBlurStrength; }
     void setMotionBlurStrength(int value);
@@ -218,6 +220,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     Q_INVOKABLE void setMapOverlayDraft(const QVariantMap &draft, bool closed);
     Q_INVOKABLE bool mapOverlayVisible(QVector3D target) const;
     Q_INVOKABLE QVariantList mapOverlayLabels() const;
+    Q_INVOKABLE QVariantMap mapOverlayControls() const;
     Q_INVOKABLE QString mapOverlayAt(QPointF screen) const;
     std::shared_ptr<const wb::MapOverlayMesh> mapOverlayMesh(bool draft) const;
     Q_INVOKABLE void framePartitions();
@@ -267,6 +270,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     void mouseUngrabEvent() override;
 
   private:
+    friend class IconNavigationTests;
     QPointer<StructureEditor> m_builder;
     mutable uint64_t m_builderCacheRevision = ~uint64_t(0);
     mutable QMap<QString, std::vector<std::array<QVector3D, 4>>> m_builderMasks;
@@ -379,12 +383,27 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
         bool sparse=false, blocked=false;
     };
     mutable std::vector<OcclusionCell> m_iconHeights;
+    mutable std::vector<int16_t> m_iconTerrainCeilings;
+    void cacheIconTerrainCeilings(const wb::World &world) const;
     mutable uint64_t m_iconWorldRevision=~uint64_t(0);
     mutable std::weak_ptr<const wb::GeneratedCreation> m_iconGeneration;
     mutable QHash<int, double> m_mapMarkerHeights;
     void invalidateMapOverlay();
     void checkMapSurface() const;
     mutable std::vector<OcclusionCell> m_mapOcclusion;
+    struct OverlaySight {
+        QVector3D target, eye;
+        bool valid=false, visible=false;
+    };
+    mutable std::vector<OverlaySight> m_mapSight;
+    bool traceMapOverlay(QVector3D target) const;
+    struct MapControl {
+        QVector3D anchor;
+        int index;
+        bool insert;
+        QPoint point;
+    };
+    mutable std::vector<MapControl> m_mapControls;
     mutable std::shared_ptr<const wb::MapOverlayMesh> m_savedOverlay, m_draftOverlay;
     QJsonObject m_overlayDraft;
     bool m_overlayClosed=false;
@@ -424,7 +443,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     int m_rendererMode = 0, m_rendererStatus = 0;
     QPropertyNotifier m_rendererModeNotifier;
     bool m_screenGI=true,m_navigationScale=true,m_motionBlur=false,m_reducePixels=false;
-    QTimer m_restorePixels,m_endBlur,m_recenterDetail,m_restoreRays;
+    QTimer m_restorePixels,m_endBlur,m_recenterDetail,m_restoreEffects;
     QPoint m_detailCenter;
     uint64_t m_centerRevision=~uint64_t(0);
     QElapsedTimer m_lastMotion;

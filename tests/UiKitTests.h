@@ -1,0 +1,131 @@
+#pragma once
+
+// Called by the dedicated --ui-kit entry point. The consumer has no editor
+// context or qrc:/ relative imports, so the module must work on its own.
+static void checkUiKit(QQuickWindow *win, Editor &editor) {
+    {
+        QStringList warnings;
+        QQmlEngine consumer;
+        consumer.addImportPath(QString::fromUtf8(WORLDBENCH_QML_DIR));
+        QObject::connect(&consumer, &QQmlEngine::warnings, [&warnings](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings.append(error.toString());
+        });
+        QQmlComponent component(&consumer);
+        component.setData(R"(
+            import QtQuick
+            import Worldbench.UI 1.0 as WB
+
+            WB.WorkbenchWindow {
+                width: 256; height: 400
+                property bool valid: heading.height === WB.Theme.headingHeight + 1 &&
+                    spin.implicitHeight === WB.Theme.controlHeight &&
+                    card.implicitHeight === WB.Theme.placementHeight &&
+                    spin.value === 24 && WB.Arithmetic.calculate("(32+4)/3") === 12
+                WB.ToolHeading {
+                    id: heading
+                    width: parent.width
+                    glyph: "markers"; title: "Test"; hint: "Help"
+                    actions: [WB.WorkbenchIconButton { glyph: "trash"; hint: "Delete" }]
+                }
+                Column {
+                    anchors.top: heading.bottom
+                    WB.PlacementCard {
+                        id: card
+                        title: "Place"; hint: "Drag"; glyph: "marker_spawn"
+                        dropTarget: parent
+                    }
+                    WB.WorkbenchSpinBox { id: spin; value: WB.Arithmetic.calculate("3*8") }
+                    WB.WorkbenchTextField {}
+                    WB.WorkbenchComboBox { model: ["a","b"] }
+                    WB.WorkbenchButton { text: "Button" }
+                    WB.WorkbenchCheckBox {}
+                    WB.WorkbenchSlider {}
+                    WB.BlueProgressBar {}
+                    WB.WorkbenchMenu { WB.ContextAction { text: "Action" } }
+                    WB.WorkbenchScrollView {}
+                    WB.WorkbenchTabButton { text: "Tab" }
+                    WB.WindowButton {}
+                    WB.ViewportIconButton { glyph: "tip_box" }
+                    WB.NodeGlyph { kind: "noise"; ink: WB.Theme.accent }
+                }
+            }
+        )", QUrl::fromLocalFile(QDir::temp().filePath("UiKitConsumer.qml")));
+        if (!component.isReady())
+            std::cerr << component.errorString().toStdString();
+        check(component.isReady(), "an external QML engine can import Worldbench.UI 1.0");
+        std::unique_ptr<QObject> standalone(component.create());
+        check(standalone && standalone->property("valid").toBool(), "standalone controls share metrics and arithmetic");
+        standalone.reset();
+        check(warnings.isEmpty(), "standalone UI module has no context or binding warnings");
+    }
+
+    auto named = [win](const QString &name) {
+        auto find = [&](auto &&self, QQuickItem *item) -> QQuickItem * {
+            if (!item->isVisible()) return nullptr;
+            if (item->objectName() == name) return item;
+            for (auto *child : item->childItems())
+                if (auto *result = self(self, child)) return result;
+            return nullptr;
+        };
+        return find(find, win->contentItem());
+    };
+    check(QTest::qWaitFor([&] { return !editor.commandBusy() && !editor.assetBusy(); }, 15000),
+          "editor ready for tool layout checks");
+    const int oldTool = editor.tool();
+    const auto oldPlacement = editor.placementAsset();
+    QRectF reference;
+    QPointF helpCenter;
+    qreal cardHeight = 0;
+    auto panel = [&](const QString &glyph, const QString &header, const QString &help,
+                     const QString &action, const QString &card) {
+        check(QTest::qWaitFor([&] {
+            auto *h = named(header);
+            auto *tip = named(help);
+            return h && h->width() > 150 && h->property("glyph").toString() == glyph &&
+                   tip && tip->mapToScene(tip->boundingRect().center()).x() > h->width() - 40 &&
+                   (action.isEmpty() || named(action)) && (card.isEmpty() || named(card));
+        }), "correct visible tool title, glyph, help and controls");
+        auto *h = named(header);
+        auto *tip = named(help);
+        const auto bounds = h->mapRectToScene(h->boundingRect());
+        const auto center = tip->mapToScene(tip->boundingRect().center());
+        if (reference.isEmpty()) {
+            reference = bounds;
+            helpCenter = center;
+        }
+        check(bounds == reference && center == helpCenter && !tip->property("hint").toString().isEmpty(),
+              "all scene tools align their title and contextual help");
+        if (!action.isEmpty()) {
+            auto *button = named(action);
+            const auto rect = button->mapRectToScene(button->boundingRect());
+            check(bounds.contains(rect) && rect.right() <= center.x() - tip->width() / 2 &&
+                      !button->property("hint").toString().isEmpty(), "tool actions fit before help");
+        }
+        if (!card.isEmpty()) {
+            auto *item = named(card);
+            if (!cardHeight) cardHeight = item->height();
+            check(cardHeight > 0 && item->height() == cardHeight && item->property("dropTarget").value<QQuickItem *>(),
+                  "all drag tools have the same card height and a viewport target");
+        }
+        const auto evidence = qEnvironmentVariable("WB_MAP_EVIDENCE");
+        if (!evidence.isEmpty()) {
+            QTest::qWait(120);
+            check(win->grabWindow().save(evidence + "/tool-" + glyph + ".png"), "save tool panel evidence");
+        }
+    };
+    editor.setTool(0);
+    panel("tool0", "brushHeading", "sceneToolHelp", {}, {});
+    editor.setTool(6);
+    panel("tool6", "brushHeading", "sceneToolHelp", {}, {});
+    editor.beginPlacement("@water");
+    panel("water", "brushHeading", "sceneToolHelp", {}, "waterPlacement_water");
+    editor.beginPlacement("@road");
+    panel("road", "brushHeading", "sceneToolHelp", {}, "roadPlacement_road");
+    editor.setTool(7);
+    panel("partitions", "partitionHeading", "partitionHelp", "returnFromPartitions", {});
+    editor.setTool(8);
+    panel("markers", "markerHeading", "markerHelp", "returnFromMarkers", "markerPlacement_spawn");
+    editor.beginPlacement(oldPlacement);
+    editor.setTool(oldTool);
+}

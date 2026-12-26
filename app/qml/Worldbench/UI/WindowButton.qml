@@ -13,9 +13,9 @@ Button {
     hoverEnabled: true
     Accessible.name: ToolTip.text
     background: Rectangle {
-        radius: 3
-        color: (control.down || control.nativePressed) ? (control.symbol === "close" ? "#963542" : Theme.selection)
-                            : control.hovered || control.nativeHover ? (control.symbol === "close" ? "#b33b4a" : Theme.hover) : "transparent"
+        radius: Theme.radius
+        color: (control.down || control.nativePressed) ? (control.symbol === "close" ? Theme.closePressed : Theme.selection)
+                            : control.hovered || control.nativeHover ? (control.symbol === "close" ? Theme.closeHover : Theme.hover) : "transparent"
     }
     contentItem: Canvas {
         id: icon

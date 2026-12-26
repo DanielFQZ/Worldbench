@@ -1,5 +1,6 @@
 #pragma once
 #include "core/Mesh.h"
+#include "MapTint.h"
 
 namespace wb {
 // Shared read-only data between the UI and the render synchronization step.
@@ -10,6 +11,7 @@ struct MapOverlayMesh {
         QVector3D point;
         float yaw=0;
     };
+    MapTint tint;
     std::vector<Anchor> anchors;
     std::vector<Vertex> lines, fills;
 };

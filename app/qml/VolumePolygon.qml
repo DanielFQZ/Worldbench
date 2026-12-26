@@ -15,6 +15,18 @@ Item {
     readonly property var heights: overlay.heights || []
     readonly property bool moving: view?.gizmoMode === 0
     readonly property color ink: overlay.invalid ? Theme.warning : overlay.material ? "#ffc66c" : "#71e2bd"
+    // Numeric Repeater models rebuild every delegate when the count changes.
+    // Append only the extra slots and reuse them on subsequent camera moves.
+    ListModel { id: vertexSlots }
+    ListModel { id: insertSlots }
+    readonly property int handleCount: handles.length
+    readonly property int insertCount: inserts.length
+    onHandleCountChanged: {
+        while (vertexSlots.count < handleCount) vertexSlots.append({slot: vertexSlots.count})
+    }
+    onInsertCountChanged: {
+        while (insertSlots.count < insertCount) insertSlots.append({slot: insertSlots.count})
+    }
     clip: true
 
     function refresh() {
@@ -22,14 +34,14 @@ Item {
     }
     Connections {
         target: root.view
-        function onIconProjectionChanged() { Qt.callLater(root.refresh) }
-        function onVolumePreviewChanged() { Qt.callLater(root.refresh) }
+        function onIconProjectionChanged() { root.refresh() }
+        function onVolumePreviewChanged() { root.refresh() }
     }
     Component.onCompleted: refresh()
-    onMovingChanged: Qt.callLater(refresh)
-    onVisibleChanged: Qt.callLater(refresh)
-    onWidthChanged: Qt.callLater(refresh)
-    onHeightChanged: Qt.callLater(refresh)
+    onMovingChanged: refresh()
+    onVisibleChanged: refresh()
+    onWidthChanged: refresh()
+    onHeightChanged: refresh()
 
     component ControlPoint: Rectangle {
         id: grip
@@ -47,21 +59,23 @@ Item {
         Accessible.name: hint
     }
     Repeater {
-        model: root.handles.length
+        model: vertexSlots
         delegate: ControlPoint {
             required property int index
-            point: root.handles[index]
-            objectName: "volumeVertex_" + point?.index
+            visible: index < root.handleCount
+            point: visible ? root.handles[index] : null
+            objectName: visible ? "volumeVertex_" + point?.index : ""
             width: 13; height: 13; radius: 7; border.width: 2
             hint: root.overlay.count > 3 ? qsTr("拖动顶点 · Shift + 单击删除") : qsTr("拖动顶点 · 至少保留三个顶点")
         }
     }
     Repeater {
-        model: root.inserts.length
+        model: insertSlots
         delegate: ControlPoint {
             required property int index
-            point: root.inserts[index]
-            objectName: "volumeInsert_" + point?.index
+            visible: index < root.insertCount
+            point: visible ? root.inserts[index] : null
+            objectName: visible ? "volumeInsert_" + point?.index : ""
             width: 17; height: 17; radius: 4
             hint: qsTr("单击或拖动以插入顶点")
             pointer: Qt.PointingHandCursor
@@ -69,13 +83,14 @@ Item {
         }
     }
     Repeater {
-        model: root.heights.length
+        model: 2
         delegate: ControlPoint {
             id: badge
             required property int index
             point: root.heights[index]
             readonly property bool upper: point?.index === 1
-            objectName: upper ? "volumeUpper" : "volumeLower"
+            visible: !!point
+            objectName: visible ? (upper ? "volumeUpper" : "volumeLower") : ""
             hint: upper ? qsTr("上下拖动调整范围上界") : qsTr("上下拖动调整范围下界")
             pointer: Qt.SizeVerCursor
             width: 68; height: 22; radius: 4

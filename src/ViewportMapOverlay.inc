@@ -6,6 +6,7 @@ void Viewport::invalidateMapOverlay() {
     m_savedOverlay.reset();
     m_draftOverlay.reset();
     m_overlayDraft={};
+    m_mapControls.clear();
     m_overlayClosed=false;
 }
 
@@ -15,6 +16,8 @@ void Viewport::checkMapSurface() const {
     if (m_mapMarkerRevision==m_editor->revision() && m_mapMarkerGeneration.lock()==w.generated) return;
     m_mapMarkerHeights.clear();
     m_mapOcclusion.clear();
+    m_mapSight.clear();
+    m_mapControls.clear();
     m_savedOverlay.reset();
     m_draftOverlay.reset();
     m_mapMarkerRevision=m_editor->revision();
@@ -27,6 +30,7 @@ void Viewport::setMapOverlayDraft(const QVariantMap &draft, bool closed) {
     if (m_overlayDraft==next && m_overlayClosed==closed) return;
     if (m_overlayDraft.value("id")!=next.value("id")) m_savedOverlay.reset();
     m_overlayDraft=next;
+    m_mapControls.clear();
     m_overlayClosed=closed;
     m_draftOverlay.reset();
     update();
@@ -40,11 +44,11 @@ QColor overlayInk(const QString &kind) {
     return QColor(204,156,244);
 }
 
-// The body and outline are real world-space triangles and lines. A bounded
-// barycentric grid follows the terrain inside concave regions. Flat triangles
-// are collapsed to one face. No polygons are allocated per column or per frame.
+// Outlines follow terrain heights. Only an exterior fill (potentially in
+// empty space) needs a mesh. Other regions shade the actual visible surface.
 void addMapArea(wb::MapOverlayMesh &mesh, const Viewport &view, const std::vector<QPointF> &points,
-                const QColor &ink, bool closed, bool selected, int edgeBudget, int faceBudget) {
+                const QString &kind, bool closed, bool selected, int edgeBudget, int faceBudget) {
+    const auto ink=overlayInk(kind);
     const auto surface=[&](QPointF p) {
         return QVector3D(float(p.x()+.5),float(view.mapMarkerHeight(qRound(p.x()),qRound(p.y()),false))+.085f,
                          float(p.y()+.5));
@@ -89,6 +93,10 @@ void addMapArea(wb::MapOverlayMesh &mesh, const Viewport &view, const std::vecto
         if (last!=start) line(start,last);
     }
     if (!closed || points.size()<3) return;
+    if (kind!="fill") {
+        mesh.tint.add(points,kind=="place"?1:kind=="biome"?4:2);
+        return;
+    }
     const auto triangles=wb::triangulateOverlay(points);
     if (triangles.empty()) return;
     const int divisions=std::clamp(int(std::sqrt(double(faceBudget)/triangles.size())),1,96);
@@ -166,8 +174,10 @@ std::shared_ptr<const wb::MapOverlayMesh> Viewport::mapOverlayMesh(bool draft) c
             const auto other=points.back();
             points={first,{other.x(),first.y()},other,{first.x(),other.y()}};
         }
-        addMapArea(*result,*this,points,overlayInk(kind),closed,draft,edges,faces);
+        addMapArea(*result,*this,points,kind,closed,draft,edges,faces);
     }
+    const auto &world=m_editor->world();
+    result->tint.build(world.originX,world.originZ,world.width,world.depth);
     cache=std::move(result);
     return cache;
 }
@@ -179,8 +189,18 @@ bool Viewport::mapOverlayVisible(QVector3D target) const {
     if (!m_editor || m_builder || !qIsFinite(target.x()) || !qIsFinite(target.y()) || !qIsFinite(target.z()) ||
         std::abs(target.x())>30000000 || std::abs(target.z())>30000000) return false;
     checkMapSurface();
-    const auto &w=m_editor->world();
     if (target.y()>=wb::World::MaxY && m_camera.y()>=wb::World::MaxY) return true;
+    // Rotation only changes the projection. Reuse line-of-sight results
+    // for that exact eye/anchor pair until either one or the surface changes.
+    if (m_mapSight.empty()) m_mapSight.resize(2048);
+    auto &entry=m_mapSight[qHashMulti(size_t(0),target.x(),target.y(),target.z()) & (m_mapSight.size()-1)];
+    if (!entry.valid || entry.eye!=m_camera || entry.target!=target)
+        entry={target,m_camera,true,traceMapOverlay(target)};
+    return entry.visible;
+}
+
+bool Viewport::traceMapOverlay(QVector3D target) const {
+    const auto &w=m_editor->world();
     if (m_mapOcclusion.empty()) m_mapOcclusion.resize(32768);
     const auto blocked=[&](QVector3D at) {
         const int x=qFloor(at.x()), z=qFloor(at.z());
@@ -207,6 +227,85 @@ bool Viewport::mapOverlayVisible(QVector3D target) const {
     return true;
 }
 
+// Only the active draft owns controls. Prepare its world anchors once per
+// edit/surface change. Camera updates need one matrix and a bounded pass,
+// with no JS roundtrip per point or O(n^2) duplicate checks.
+QVariantMap Viewport::mapOverlayControls() const {
+    if (!m_editor || m_builder || m_editor->tool()!=8 || m_overlayDraft.isEmpty()) return {};
+    checkMapSurface();
+    if (m_mapControls.empty()) {
+        const auto raw=m_overlayDraft.value("points").toArray();
+        const int drawingCount=m_overlayDraft.value("activePointCount").toInt(-1);
+        const auto count=drawingCount<0 ? raw.size() : std::min(raw.size(),qsizetype(drawingCount));
+        if (!count || count>256) return {};
+        const auto kind=m_overlayDraft.value("kind").toString();
+        const bool spawn=kind=="spawn";
+        const auto anchor=[&](QPoint point) {
+            const auto h=spawn && m_overlayDraft.contains("y") ? m_overlayDraft.value("y").toDouble() :
+                         mapMarkerHeight(point.x(),point.y(),spawn);
+            return QVector3D(float(point.x())+.5f,float(h),float(point.y())+.5f);
+        };
+        const bool rectangle=drawingCount<0 && count==2;
+        const bool insertable=drawingCount<0 && count>=2 && count<256 &&
+                              (kind=="region" || kind=="place" || kind=="biome");
+        std::vector<QPoint> points;
+        points.reserve(rectangle?4:count);
+        for(int i=0;i<count;++i) {
+            const auto row=raw.at(i).toArray();
+            if (row.size()!=2) return {};
+            const QPoint point(row.at(0).toInt(),row.at(1).toInt());
+            if (std::abs(qint64(point.x()))>29999984 || std::abs(qint64(point.y()))>29999984) return {};
+            points.push_back(point);
+        }
+        if (rectangle) {
+            const auto a=points.front(), b=points.back();
+            points={a,{b.x(),a.y()},b,{a.x(),b.y()}};
+        }
+        m_mapControls.reserve(points.size()*(insertable?2:1));
+        QSet<QPoint> occupied;
+        for(int i=0;i<int(points.size());++i) {
+            m_mapControls.push_back({anchor(points[i]),rectangle ? ((i&1)?-1:i/2) : i,false,points[i]});
+            if (insertable) occupied.insert(points[i]);
+        }
+        if (insertable) for(int i=0;i<int(points.size());++i) {
+            const QPoint sum=points[i]+points[(i+1)%points.size()];
+            // Same rounding as Math.round(), including negative half cells.
+            const QPoint mid(qFloor(sum.x()*.5+.5),qFloor(sum.y()*.5+.5));
+            if (!occupied.contains(mid)) m_mapControls.push_back({anchor(mid),i,true,mid});
+        }
+    }
+    const auto transform=viewProjection();
+    const auto bounds=boundingRect().adjusted(-12,-12,12,12);
+    QVariantList handles,inserts;
+    std::array<QPointF,256> ends;
+    std::array<bool,256> shown{};
+    int corners=0;
+    for (const auto &control:m_mapControls) {
+        const int index=control.index;
+        int corner=-1;
+        if (!control.insert) corner=corners++;
+        else {
+            const auto next=(index+1)%corners;
+            if (shown[index] && shown[next] && QLineF(ends[index],ends[next]).length()<36.) continue;
+        }
+        const auto clip=transform*QVector4D(control.anchor,1);
+        if (clip.w()<.15f || clip.z() < -clip.w() || clip.z()>clip.w()) continue;
+        const QPointF pixel(width()*.5*(1+clip.x()/clip.w()),height()*.5*(1-clip.y()/clip.w()));
+        if (!bounds.contains(pixel) || !mapOverlayVisible(control.anchor)) continue;
+        if (corner>=0) {
+            ends[corner]=pixel;
+            shown[corner]=true;
+        }
+        if (index<0) continue;
+        QVariantMap row{{"x",pixel.x()},{"y",pixel.y()},{"index",index}};
+        if (control.insert) {
+            row["point"]=QVariantList{control.point.x(),control.point.y()};
+            inserts.push_back(row);
+        } else handles.push_back(row);
+    }
+    return {{"handles",handles},{"inserts",inserts}};
+}
+
 QVariantList Viewport::mapOverlayLabels() const {
     const auto saved=mapOverlayMesh(false), draft=mapOverlayMesh(true);
     struct Candidate {
@@ -217,6 +316,7 @@ QVariantList Viewport::mapOverlayLabels() const {
     };
     std::vector<Candidate> candidates;
     const auto matrix=viewProjection();
+    const auto north=qRadiansToDegrees(std::atan2(forward().x(),-forward().z()))+180.;
     for (const auto &mesh:{draft,saved}) {
         if (!mesh) continue;
         for (const auto &anchor:mesh->anchors) {
@@ -247,7 +347,7 @@ QVariantList Viewport::mapOverlayLabels() const {
         if (!mapOverlayVisible(m.point)) continue;
         if (label) occupied.push_back(tag);
         out.push_back(QVariantMap{{"id",m.id},{"kind",m.kind},{"name",label?m.name:QString()},
-                                  {"yaw",m.yaw},{"x",x},{"y",y},{"left",left},{"tagY",tag.top()-y}});
+                                  {"yaw",m.yaw},{"heading",m.yaw+north},{"x",x},{"y",y},{"left",left},{"tagY",tag.top()-y}});
     }
     return out;
 }

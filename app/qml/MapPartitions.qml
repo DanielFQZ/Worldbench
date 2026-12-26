@@ -121,36 +121,47 @@ Item {
         onAccepted:root.commit(root.pending)
         onClosed:root.pending=null
     }
-    component ActionIcon: WorkbenchButton {
-        required property string glyph
-        required property string hint
-        implicitWidth:34;implicitHeight:32
-        flat:true;hoverEnabled:true;focusPolicy:Qt.NoFocus
-        ToolTip.visible:hovered;ToolTip.delay:350;ToolTip.text:hint;Accessible.name:hint
-        contentItem:Item{WorkbenchGlyph{anchors.centerIn:parent;width:20;height:20;kind:parent.parent.glyph;ink:parent.parent.checked?Theme.accent:Theme.text}}
-        background:Rectangle{radius:4;color:parent.checked?Theme.selection:parent.hovered?Theme.hover:"transparent";border.color:parent.checked?Theme.accent:"transparent"}
+    ToolHeading {
+        id: heading
+        objectName: "partitionHeading"
+        parent: root.panel
+        visible: root.visible
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        glyph: "partitions"
+        title: qsTr("分区")
+        helpName: "partitionHelp"
+        hint: qsTr("拖动分区内部移动，拖动边或角调整大小。Shift 多选，Alt 暂停邻区吸附。右键或中键平移，滚轮缩放。")
+        actions: [
+            WorkbenchIconButton {
+                objectName: "returnFromPartitions"
+                glyph: "applySelection"
+                hint: qsTr("返回场景")
+                enabled: !editor.commandBusy && !editor.exportBusy
+                onClicked: editor.tool = -1
+            }
+        ]
     }
     WorkbenchScrollView {
-        id:scroll
-        parent:root.panel;anchors.fill:parent;anchors.margins:10
-        visible:root.visible;clip:true;contentWidth:availableWidth
+        id: scroll
+        parent: root.panel
+        anchors.fill: parent
+        anchors.topMargin: heading.height + Theme.panelGap
+        visible: root.visible
+        clip: true
+        contentWidth: availableWidth
         ColumnLayout {
-            width:scroll.availableWidth-5;spacing:10
-            enabled:!editor.commandBusy && !editor.exportBusy
-            RowLayout {
-                Layout.fillWidth:true
-                WorkbenchGlyph{kind:"all";ink:"#86cebd";Layout.preferredWidth:20;Layout.preferredHeight:20}
-                Label{text:qsTr("分区");color:Theme.text;font.bold:true;font.pixelSize:17;Layout.fillWidth:true}
-                HelpIcon{hint:qsTr("拖动分区内部移动，拖动边或角调整大小。Shift 多选，Alt 暂停邻区吸附。右键或中键平移，滚轮缩放。")}
-                ActionIcon{objectName:"returnFromPartitions";glyph:"applySelection";hint:qsTr("返回场景");onClicked:editor.tool=-1}
-            }
-            Rectangle{Layout.fillWidth:true;height:1;color:Theme.border}
+            x: Theme.panelInset
+            width: Math.max(0, scroll.availableWidth - 2 * Theme.panelInset)
+            spacing: Theme.panelGap
+            enabled: !editor.commandBusy && !editor.exportBusy
             RowLayout {
                 spacing:4
-                ActionIcon{objectName:"partitionSelect";glyph:"cursor";hint:qsTr("选择");checked:!root.drawing;onClicked:root.drawing=false}
-                ActionIcon{glyph:"tool6";hint:qsTr("拖框新建");objectName:"partitionDraw";checked:root.drawing;onClicked:root.drawing=true}
-                ActionIcon{glyph:"expand";hint:qsTr("显示全部分区");onClicked:root.fit()}
-                ActionIcon{glyph:"partitionMagnet";hint:qsTr("邻区吸附");checked:root.snap;onClicked:root.snap=!root.snap}
+                WorkbenchIconButton{objectName:"partitionSelect";glyph:"cursor";hint:qsTr("选择");checked:!root.drawing;onClicked:root.drawing=false}
+                WorkbenchIconButton{glyph:"tool6";hint:qsTr("拖框新建");objectName:"partitionDraw";checked:root.drawing;onClicked:root.drawing=true}
+                WorkbenchIconButton{glyph:"expand";hint:qsTr("显示全部分区");onClicked:root.fit()}
+                WorkbenchIconButton{glyph:"partitionMagnet";hint:qsTr("邻区吸附");checked:root.snap;onClicked:root.snap=!root.snap}
             }
             Label{text:qsTr("外围生成");color:Theme.secondary}
             WorkbenchComboBox{
@@ -172,9 +183,9 @@ Item {
                 }
                 WorkbenchCheckBox{text:qsTr("接收邻区地形延伸");checked:root.first?.extend!==false;onToggled:root.change({extend:checked})}
                 RowLayout {
-                    ActionIcon{glyph:root.first?.unloaded?"partitionLoad":"partitionHide";hint:root.first?.unloaded?qsTr("加载分区"):qsTr("卸载分区")
+                    WorkbenchIconButton{glyph:root.first?.unloaded?"partitionLoad":"partitionHide";hint:root.first?.unloaded?qsTr("加载分区"):qsTr("卸载分区")
                         onClicked:root.change({unloaded:!root.first.unloaded})}
-                    ActionIcon{glyph:"trash";hint:qsTr("移除所选分区");enabled:root.selected.length<root.regions.length
+                    WorkbenchIconButton{glyph:"trash";hint:qsTr("移除所选分区");enabled:root.selected.length<root.regions.length
                         onClicked:{const ids=new Set(root.selected);root.confirmCrop(root.regions.filter(p=>!ids.has(p.id)))}}
                 }
             }
@@ -394,7 +405,7 @@ Item {
     }
     Repeater {
         model:root.neighbors
-        delegate:ActionIcon {
+        delegate:WorkbenchIconButton {
             required property var modelData
             objectName:"partitionAdd_"+modelData.i+"_"+modelData.j
             glyph:"partitionAdd";hint:qsTr("添加相邻分区")

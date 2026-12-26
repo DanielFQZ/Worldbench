@@ -1,0 +1,112 @@
+// From the repository root with Qt 6.8: qml -style Basic -I app/qml examples/UiKit.qml
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import Worldbench.UI 1.0 as WB
+
+WB.WorkbenchWindow {
+    id: gallery
+    title: "Worldbench UI"
+    visible: true
+    width: 380
+    height: 440
+    minimumWidth: 320
+    minimumHeight: 410
+    property point pin: Qt.point(-1, -1)
+
+    WB.ToolHeading {
+        id: heading
+        width: parent.width
+        glyph: "markers"
+        title: qsTr("标记")
+        hint: qsTr("将标记拖至下方的预览区域。")
+        actions: [
+            WB.WorkbenchIconButton {
+                glyph: "trash"
+                hint: qsTr("删除标记")
+                enabled: gallery.pin.x >= 0
+                onClicked: gallery.pin = Qt.point(-1, -1)
+            }
+        ]
+    }
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: WB.Theme.panelInset
+        anchors.topMargin: heading.height + WB.Theme.panelGap
+        spacing: WB.Theme.rowGap
+        WB.PlacementCard {
+            Layout.fillWidth: true
+            title: name.text || name.placeholderText
+            glyph: "marker_spawn"
+            hint: heading.hint
+            selected: gallery.pin.x >= 0
+            dropTarget: target
+            onDropped: p => gallery.pin = p
+        }
+        WB.WorkbenchTextField {
+            id: name
+            Layout.fillWidth: true
+            placeholderText: qsTr("出生点")
+        }
+        RowLayout {
+            Label { text: qsTr("大小") }
+            WB.WorkbenchSlider {
+                Layout.fillWidth: true
+                from: size.from
+                to: size.to
+                value: size.value
+                stepSize: 1
+                onMoved: size.value = Math.round(value)
+            }
+            WB.WorkbenchSpinBox {
+                id: size
+                from: 16
+                to: 60
+                value: 28
+            }
+        }
+        WB.WorkbenchCheckBox {
+            id: label
+            text: qsTr("显示名称")
+            checked: true
+        }
+        Rectangle {
+            id: target
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            color: WB.Theme.field
+            radius: WB.Theme.radius
+            border.color: WB.Theme.border
+            Label {
+                anchors.centerIn: parent
+                visible: gallery.pin.x < 0
+                color: WB.Theme.secondary
+                text: heading.hint
+            }
+            WB.WorkbenchGlyph {
+                id: glyph
+                visible: gallery.pin.x >= 0
+                kind: "marker_spawn"
+                ink: WB.Theme.accent
+                x: gallery.pin.x - width / 2
+                y: gallery.pin.y - height / 2
+                width: size.value
+                height: width
+            }
+            Label {
+                visible: glyph.visible && label.checked
+                anchors.horizontalCenter: glyph.horizontalCenter
+                anchors.top: glyph.bottom
+                text: name.text || name.placeholderText
+                textFormat: Text.PlainText
+            }
+        }
+        WB.WorkbenchButton {
+            Layout.alignment: Qt.AlignRight
+            primary: true
+            text: qsTr("居中")
+            onClicked: gallery.pin = Qt.point(target.width / 2, target.height / 2)
+        }
+    }
+}

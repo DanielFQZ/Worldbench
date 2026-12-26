@@ -93,6 +93,7 @@ float wbSun(vec3 p, vec3 n, float raster) { return raster; }
 vec4 wbReflect(vec3 p, vec3 n, vec3 ray, vec3 sky) { return vec4(sky,0.); }
 vec3 wbBounce(vec3 p, vec3 n, vec3 ambient, vec2 pixel) { return ambient; }
 #endif
+vec3 tintSurface(vec3 col);
 void main(){
     if(u.effects.z>.5 && worldPos.y<u.water.w-.02)discard;
     // Vertex::material uses the spare alpha range for light level. The
@@ -219,6 +220,7 @@ void main(){
         vec3 delta = worldPos-u.camera.xyz;
         col += wbScatter(u.camera.xyz,normalize(delta),length(delta),wbTile(delta));
     }
+    if(u.params.x<-.5) col=tintSurface(col);
     if(u.params.x>0.5){
         vec3 delta=abs((u.brushInverse*vec4(worldPos-u.brush.xyz,0)).xyz);
         float d=u.params.y<1.5?(u.params.z>0.5?max(delta.x,delta.z):length(delta.xz)):(u.params.z>0.5?max(delta.x,max(delta.y,delta.z)):length(delta));
@@ -247,3 +249,4 @@ void main(){
     fragColor=vec4(col,min(65504.,1./gl_FragCoord.w));
 #endif
 }
+#include "map_tint.glsl"

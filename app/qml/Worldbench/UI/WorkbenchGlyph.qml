@@ -22,6 +22,13 @@ Canvas {
         function ring(x,y,r){c.moveTo(x+r,y);c.arc(x,y,r,0,Math.PI*2)}
         c.beginPath()
         switch(kind){
+        case "markers":
+            c.moveTo(12,22);c.bezierCurveTo(9,18,4,13,4,9)
+            c.arc(12,9,8,Math.PI,2*Math.PI)
+            c.bezierCurveTo(20,13,15,18,12,22);ring(12,9,2.75);break
+        case "partitions":
+            for(let x of [2,13])for(let y of [2,13])c.rect(x,y,9,9)
+            break
         case "marker_spawn":
             line([3,20,12,3,21,20,12,16,3,20]);line([12,3,12,16]);break
         case "marker_place":

@@ -33,7 +33,7 @@ using Microsoft::WRL::ComPtr;
 constexpr UINT MiB = 1024 * 1024;
 constexpr DXGI_FORMAT Format = DXGI_FORMAT_R8G8B8A8_UNORM;
 constexpr UINT MaxNewResources = 64, MaxMipLevels = 15;
-constexpr UINT LightPage = 8, SurfacePage = 9, FirstSurface = 10, FirstMipView = FirstSurface + Dx12Interop::MaxMeshes;
+constexpr UINT LightPage = 8, SurfacePage = 9, Tint = 10, FirstSurface = 11, FirstMipView = FirstSurface + Dx12Interop::MaxMeshes;
 constexpr UINT FirstRaw = FirstMipView + (MaxNewResources + 5) * MaxMipLevels * 2;
 constexpr UINT MaxViews = FirstRaw + DxrScene::MaxMeshes;
 static_assert(sizeof(Vertex) == 48 && offsetof(Vertex, r) == 24 && offsetof(Vertex, u) == 40);
@@ -250,7 +250,7 @@ struct Dx12Interop::Impl {
     Target targets[TargetCount];
     bool useIrradiance = false;
     ComPtr<ID3D12PipelineState> irradiancePipeline;
-    Texture white, atlas, mask, sky;
+    Texture white, atlas, mask, sky, tint;
     QImage fallback{1, 1, QImage::Format_RGBA8888};
     std::weak_ptr<const SeaExclusion> maskKey;
     std::map<const void *, Range> resident;
@@ -514,8 +514,8 @@ struct Dx12Interop::Impl {
         verify(upload->Map(0, &none, reinterpret_cast<void **>(&mapped)), "map staging");
     }
     void signature(bool compute, ComPtr<ID3D12RootSignature> &result, bool post = false, bool ray = false) {
-        D3D12_ROOT_PARAMETER params[13]{};
-        D3D12_DESCRIPTOR_RANGE ranges[10]{};
+        D3D12_ROOT_PARAMETER params[14]{};
+        D3D12_DESCRIPTOR_RANGE ranges[11]{};
         D3D12_STATIC_SAMPLER_DESC samplers[5]{};
         const UINT count = compute ? 2 : 4;
         const auto visibility = compute ? D3D12_SHADER_VISIBILITY_ALL : D3D12_SHADER_VISIBILITY_PIXEL;
@@ -565,7 +565,16 @@ struct Dx12Interop::Impl {
             samplers[4] = samplers[3];
             samplers[4].ShaderRegister = 4;
         }
-        desc.NumParameters = compute ? 2 : ray ? 13 : 5;
+        // The scene shader reads markers through Load (no static sampler).
+        // DXR reserves t4..t9 for acceleration structures and lighting.
+        if (!post && !compute) {
+            ranges[10] = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, ray ? 10u : 4u, 0, 0};
+            auto &p = params[ray ? 13 : 5];
+            p.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+            p.DescriptorTable = {1, &ranges[10]};
+            p.ShaderVisibility = visibility;
+        }
+        desc.NumParameters = compute ? 2 : post ? 5 : ray ? 14 : 6;
         desc.pParameters = params;
         desc.NumStaticSamplers = compute ? 1 : ray ? 5 : 4;
         desc.pStaticSamplers = samplers;
@@ -681,9 +690,9 @@ struct Dx12Interop::Impl {
 #endif
         };
         const auto vs = shader("voxel.vert");
-        make(Opaque, vs, shader("voxel.frag", {6, 3, 2, 1}));
-        make(Transparent, vs, shader("transparent.frag", {6, 3, 2, 1}));
-        make(WaterPass, vs, shader("water.frag", {6, 3, 2, 4}));
+        make(Opaque, vs, shader("voxel.frag", {6, 3, 2, 1, 7}));
+        make(Transparent, vs, shader("transparent.frag", {6, 3, 2, 1, 7}));
+        make(WaterPass, vs, shader("water.frag", {6, 3, 2, 4, 7}));
         make(SkyDome, shader("sky.vert"), shader("sky.frag", {5}));
         make(Shadow, shader("shadow.vert"), shader("shadow.frag", {1}));
         make(Post, shader("outline.vert"), shader("navigation.frag", {1, 2}));
@@ -924,7 +933,7 @@ struct Dx12Interop::Impl {
         return m;
     }
     void prepare(std::span<const MeshPtr> visible, std::span<const Draw> draws, const QImage *atlasImage,
-                 const std::shared_ptr<const SeaExclusion> &sea, const QImage *skyImage, Scene &scene) {
+                 const std::shared_ptr<const SeaExclusion> &sea, const QImage *skyImage, Scene &scene, const QImage *mapTint) {
         stats.frameDropped = visible.size() > MaxMeshes ? visible.size() - MaxMeshes : 0;
         stats.pending = stats.visibleMeshes = stats.drawnMeshes = 0;
         stats.effectMeshes = stats.drawnEffectMeshes = 0;
@@ -972,6 +981,13 @@ struct Dx12Interop::Impl {
             release(atlas);
         if (!skyImage || skyImage->isNull() || scene[140] < .5f)
             release(sky);
+        if (!mapTint || mapTint->isNull() || scene[24]>=0) {
+            release(tint);
+            if (scene[24]<0) scene[24]=0;
+        } else if (!stream(tint, Tint, mapTint->cacheKey(), mapTint->constBits(), mapTint->width(),
+                           mapTint->height(), 4, UINT(mapTint->bytesPerLine()), Format, false)) {
+            scene[24]=0; // Never index incomplete tables while streaming.
+        }
         if (!sea || maskKey.lock() != sea) {
             release(mask);
             maskKey = sea;
@@ -1116,6 +1132,7 @@ struct Dx12Interop::Impl {
     void bindSurface(bool ray, const Scene &scene) {
         commands->SetGraphicsRootSignature(ray ? rayRoot.Get() : root.Get());
         commands->SetGraphicsRootDescriptorTable(0, gpu(mask.ready ? Sea : White));
+        commands->SetGraphicsRootDescriptorTable(ray ? 13 : 5, gpu(tint.ready ? Tint : White));
         commands->SetGraphicsRootDescriptorTable(1, gpu(scene[128] > .5f ? Far : White));
         commands->SetGraphicsRootDescriptorTable(2, gpu(scene[128] > .5f ? Near : White));
         if (ray) {
@@ -1321,7 +1338,7 @@ struct Dx12Interop::Impl {
             it.uniform = common;
             if (!it.draw.transform.isIdentity()) {
                 auto object = scene;
-                object[24] = 0;
+                if (object[24]>0) object[24]=0;
                 object[165] = 1;
                 std::memcpy(object.data() + 168, it.draw.transform.constData(), 64);
                 it.uniform = dynamic(object.data(), sizeof object);
@@ -1514,7 +1531,8 @@ struct Dx12Interop::Impl {
     void draw(QSize size, std::span<const MeshPtr> visible, const QMatrix4x4 &camera, std::span<const Draw> draws,
               const QImage *atlasImage, std::span<const float> data,
               const std::shared_ptr<const SeaExclusion> &sea, const QImage *skyImage, uint64_t token,
-              std::span<const float> post, std::span<const Vertex> lines, std::span<const Vertex> fills) {
+              std::span<const float> post, std::span<const Vertex> lines, std::span<const Vertex> fills,
+              const QImage *mapTint) {
         if (compiling.valid()) {
             if (compiling.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
                 ++stats.busy;
@@ -1541,7 +1559,7 @@ struct Dx12Interop::Impl {
             throw Failure{E_INVALIDARG, "scene constants"};
         const auto mvp = rhi->clipSpaceCorrMatrix() * camera;
         std::memcpy(scene.data(), mvp.constData(), 64);
-        prepare(visible, draws, atlasImage, sea, skyImage, scene);
+        prepare(visible, draws, atlasImage, sea, skyImage, scene, mapTint);
         if (!post.empty() && post.size() != 24)
             throw Failure{E_INVALIDARG, "post constants"};
         const bool staging = sameFrame && (stats.pending || stats.frameDropped);
@@ -1659,7 +1677,8 @@ void Dx12Interop::poll() {
 void Dx12Interop::probe(QRhi *rhi, std::span<const MeshPtr> visible, const QMatrix4x4 &viewProjection,
                         std::span<const Draw> draws, const QImage *atlas, std::span<const float> scene,
                         std::shared_ptr<const SeaExclusion> seaMask, const QImage *sky, uint64_t token,
-                        std::span<const float> post, std::span<const Vertex> lines, std::span<const Vertex> fills) {
+                        std::span<const float> post, std::span<const Vertex> lines, std::span<const Vertex> fills,
+                        const QImage *mapTint) {
     if (!enabled || !rhi || rhi->backend() != QRhi::D3D11)
         return;
     try {
@@ -1671,7 +1690,7 @@ void Dx12Interop::probe(QRhi *rhi, std::span<const MeshPtr> visible, const QMatr
             throw Failure{E_FAIL, "device changed"};
         d->antialias = antialias;
         d->versions = versions;
-        d->draw(size, visible, viewProjection, draws, atlas, scene, seaMask, sky, token, post, lines, fills);
+        d->draw(size, visible, viewProjection, draws, atlas, scene, seaMask, sky, token, post, lines, fills, mapTint);
     } catch (const Failure &e) {
         enabled = false;
         qWarning() << "DX12 interop disabled" << e.op << Qt::hex << unsigned(e.hr);

@@ -9,7 +9,7 @@ SpinBox {
  property real dragStep:1
  property bool variableDrag:false
  property int dragQuantum:1
- property bool returnFocusToViewport:false
+ property Item returnFocusTarget: null
  signal scrubStarted()
  signal scrubFinished(bool cancelled)
  property bool scrubbing:false
@@ -47,7 +47,7 @@ SpinBox {
   readOnly:!control.editable;validator:control.validator
   inputMethodHints:Qt.ImhNoPredictiveText;selectByMouse:true
   property bool invalid:activeFocus&&text.length>0&&!isFinite(Arithmetic.calculate(text))
-  color:invalid?"#ff967f":control.palette.text
+  color:invalid?Theme.invalid:control.enabled?Theme.text:Theme.disabled
   ToolTip.visible:invalid
   ToolTip.text:qsTr("请输入四则表达式，例如 (256+128)/2；不能除以零")
   onActiveFocusChanged:if(activeFocus)Qt.callLater(function(){if(!mouse.pressed)input.selectAll()})
@@ -66,7 +66,17 @@ SpinBox {
    property bool doubleTap:false
    property bool dragged:false
    cursorShape:selectText?Qt.IBeamCursor:Qt.SizeHorCursor
-   onPressed:function(e){doubleTap=false;dragged=false;cancelled=false;hadFocus=input.activeFocus;lastX=startX=e.x;cancelValue=control.value;startValue=control.valueFromText(input.text,control.locale);positionValue=startValue;anchor=input.positionAt(e.x,e.y);selectText=!control.variableDrag&&!!(e.modifiers&Qt.ShiftModifier);}
+   onPressed:function(e){
+    doubleTap=false;dragged=false;cancelled=false
+    hadFocus=input.activeFocus
+    lastX=startX=e.x
+    cancelValue=control.value
+    const parse=control.valueFromText
+    startValue=typeof parse==="function" ? parse.call(control,input.text,control.locale) : control.value
+    positionValue=startValue
+    anchor=input.positionAt(e.x,e.y)
+    selectText=!control.variableDrag && !!(e.modifiers & Qt.ShiftModifier)
+   }
    onPositionChanged:function(e){
     if(!pressed||cancelled)return
     if(!selectText&&Math.abs(e.x-startX)>4&&!control.scrubbing){dragged=true;control.scrubbing=true;control.scrubStarted();input.forceActiveFocus()}
@@ -84,7 +94,7 @@ SpinBox {
     if(cancel){cancelled=true;control.commitDrag(cancelValue)}
     control.scrubbing=false;control.scrubFinished(cancel)
     input.deselect();input.focus=false;control.focus=false
-    if(control.returnFocusToViewport&&editor.cameraController)editor.cameraController.forceActiveFocus()
+    if(control.returnFocusTarget)control.returnFocusTarget.forceActiveFocus()
    }
    onReleased:function(e){
     if(control.scrubbing){finish(false);return}

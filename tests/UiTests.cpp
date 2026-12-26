@@ -209,6 +209,8 @@ class UpdateServiceTests {
 };
 #include "MarkerBenchmark.h"
 #include "PolygonWorkflowTests.h"
+#include "UiKitTests.h"
+#include "MapTintTests.h"
 int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
     app.setOrganizationName("WorldbenchTest");
@@ -348,7 +350,13 @@ int main(int argc, char **argv) {
             return 0;
         }
 #endif
+        if (app.arguments().contains("--ui-kit")) {
+            checkUiKit(win,editor);
+            std::cout<<"PASS "<<checks<<" UI kit checks"<<std::endl;
+            return 0;
+        }
         if (app.arguments().contains("--polygon-workflow")) {
+            checkMapTint();
             polygonWorkflow(editor,win);
             std::cout<<"PASS "<<checks<<" polygon checks"<<std::endl;
             return 0;

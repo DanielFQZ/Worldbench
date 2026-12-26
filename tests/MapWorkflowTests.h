@@ -1,4 +1,5 @@
 #pragma once
+#include "OverlayProjectionTests.h"
 #include "MapOverlayMesh.h"
 #include "OverlayPolygon.h"
 // Uses an isolated project. Never write to a file passed to --map-workflow.
@@ -221,6 +222,7 @@ static void runMapWorkflow(Editor &ed,QQuickWindow *window,const QString &fixtur
     check(mapMarks().size()==2 && lastPoints().size()==4 &&
           mapMarks().last().toMap()["protect"].toBool(),"close WorldGuard polygon by clicking first point");
     screenshot("markers");
+    checkOverlayProjection(view,false);
     auto dragHandle=[&](QString name,int x,int z){
         auto *h=named(name);
         check(h && h->isVisible(),"marker handle displayed");
@@ -307,8 +309,8 @@ static void runMapWorkflow(Editor &ed,QQuickWindow *window,const QString &fixtur
         };
         const auto low=look(36,-1.4);
         const auto batch=view->mapOverlayMesh(false);
-        check(batch && !batch->lines.empty() && !batch->fills.empty() && batch->lines.size()%2==0 &&
-              batch->fills.size()%3==0,"closed region is in depth-tested line and triangle batches");
+        check(batch && !batch->lines.empty() && !batch->tint.texels.empty() && batch->lines.size()%2==0 &&
+              batch->fills.size()%3==0,"closed region has depth-tested lines and scanline coverage");
         check(view->mapOverlayVisible({.5f,35.f,15.5f}) && !view->mapOverlayVisible({.5f,35.f,-19.5f}),
               "ridge masks far handles without hiding near ones");
         check(view->mapOverlayAt(low).isEmpty(),"cannot select a region through terrain");

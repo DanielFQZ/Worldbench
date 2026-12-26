@@ -22,6 +22,7 @@ Item {
  // Ports sit clear of the transform origin. A single grab owner survives
  // projection changes and fresh model lists while dragging.
  readonly property var network:{
+  if(!visible)return {}
   const revision=viewport.iconRevision
   return viewport.networkSnapshot()
  }

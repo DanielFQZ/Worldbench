@@ -8,8 +8,8 @@ Item {
   target:root.viewport
   function onCameraChanged(){root.viewRevision=(root.viewRevision+1)&0x7fffffff}
  }
- property var overlay:{const tick=viewRevision;return viewport?.gizmoSnapshot()||{}}
- readonly property var badges:{const revision=viewport?.iconRevision;return viewport?.markerSnapshot()||[]}
+ property var overlay:{if(!visible)return {};const tick=viewRevision;return viewport?.gizmoSnapshot()||{}}
+ readonly property var badges:{if(!visible)return [];const revision=viewport?.iconRevision;return viewport?.markerSnapshot()||[]}
  clip:true
  // Grow only as needed. A marker crossing the frustum must not recreate
  // every other delegate while turning.

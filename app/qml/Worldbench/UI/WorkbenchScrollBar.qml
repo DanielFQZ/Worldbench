@@ -14,7 +14,7 @@ ScrollBar {
     contentItem: Rectangle {
         implicitWidth: 7
         implicitHeight: 7
-        radius: 3
+        radius: Theme.radius
         color: rail.pressed ? Theme.accent : rail.hovered ? Theme.text : Theme.muted
         opacity: rail.size >= 1 ? 0.22 : rail.hovered || rail.pressed ? 1 : 0.74
     }

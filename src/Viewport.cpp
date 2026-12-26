@@ -7,6 +7,7 @@
 #include <QSGVertexColorMaterial>
 #include <QJsonArray>
 #include <QKeySequence>
+#include <QScopeGuard>
 #include <QSettings>
 #include <stdexcept>
 #ifdef Q_OS_WIN
@@ -112,7 +113,7 @@ Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
         m_rendererMode = sharedRendererMode().value();
         m_rendererStatus = m_rendererMode ? 1 : 0;
         m_metrics->rendererStatus = m_rendererStatus;
-        m_restoreRays.stop();
+        m_restoreEffects.stop();
         updateRenderSize();
         emit rendererModeChanged();
         emit rendererStatusChanged();
@@ -199,8 +200,8 @@ Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
     m_motionBlurStrength=std::clamp(settings.value("rendering/motionBlurStrength",100).toInt(),25,200);
     m_restorePixels.setSingleShot(true);
     m_endBlur.setSingleShot(true);
-    m_restoreRays.setSingleShot(true);
-    connect(&m_restoreRays,&QTimer::timeout,this,[this] { update(); });
+    m_restoreEffects.setSingleShot(true);
+    connect(&m_restoreEffects,&QTimer::timeout,this,[this] { update(); });
     m_recenterDetail.setSingleShot(true);
     connect(&m_recenterDetail,&QTimer::timeout,this,[this]{
         if (m_editor && m_centerRevision==m_editor->revision()) {
@@ -289,8 +290,9 @@ void Viewport::noteMotion() {
         }
     }
     if (elapsed>=100.) return;
-    // Navigation is independent of the shutter and of resolution scaling.
-    if (m_rendererMode==2) m_restoreRays.start(120);
+    // Restore deferred far shadows and DXR together, including on a static
+    // viewport with no water animation, shutter or resolution scaling.
+    m_restoreEffects.start(120);
     if (m_navigationScale) {
         const double factor=window()->devicePixelRatio()*m_renderScale/100.;
         if(width()*height()*factor*factor>3700000.) {
@@ -381,6 +383,8 @@ void Viewport::refreshIcons(bool force) {
     m_iconGhost = ghost;
     m_iconDragging = m_gizmoDragging;
     m_iconsDirty = true;
+    m_metrics->iconMicros = 0;
+    m_metrics->iconTerrainSkips = 0;
     m_denseTargets.clear();
     m_iconRevision = (m_iconRevision == std::numeric_limits<int>::max()) ? 0 : m_iconRevision + 1;
     emit iconProjectionChanged();
@@ -424,8 +428,10 @@ void Viewport::setEditor(Editor *e) {
     m_mapMarkerHeights.clear();
     invalidateMapOverlay();
     m_mapOcclusion.clear();
+    m_mapSight.clear();
     refreshNavigationBindings();
     m_iconHeights.clear();
+    m_iconTerrainCeilings.clear();
     m_centerRevision=~uint64_t(0);
     if (e) {
         e->setCameraController(this);
@@ -469,8 +475,10 @@ void Viewport::setEditor(Editor *e) {
             m_planeBoundary = {};
             m_hit = {};
             m_iconHeights.clear();
+            m_iconTerrainCeilings.clear();
             m_mapMarkerHeights.clear();
             m_mapOcclusion.clear();
+            m_mapSight.clear();
             invalidateMapOverlay();
             m_anchorsDirty=m_iconsDirty=true;
             m_centerRevision=~uint64_t(0);
@@ -616,6 +624,7 @@ QString Viewport::pickCreation(QPointF position) const {
     return selected;
 }
 void Viewport::pick(QPointF pos) {
+    m_metrics->pickMicros = 0;
     if (m_sculpting && pos == m_pointer && m_editor &&
         (m_editor->tool() == 0 || m_editor->tool() == 1 || m_editor->tool() == 5) && m_hit.valid &&
         m_editor->world().contains(m_hit.x,m_hit.y,m_hit.z)) {
@@ -643,8 +652,11 @@ void Viewport::pick(QPointF pos) {
         (m_camera - center).length() + std::hypot(float(world.width), float(world.depth)) + 1024.f;
     // All terrain brushes query authoritative voxels. Edited distant chunks
     // publish their own geometry, so picking must not depend on camera residency.
+    QElapsedTimer timer;
+    timer.start();
     m_hit = world.raycast(m_camera, farPoint.toVector3DAffine() - m_camera, distance,
                           m_editor->tool() >= 0 && m_editor->tool() <= 5, bool(m_builder));
+    m_metrics->pickMicros = int(timer.nsecsElapsed()/1000);
     update();
     emit cameraChanged();
 }
@@ -735,6 +747,9 @@ void Viewport::drainPaint(bool all) {
     }
 }
 void Viewport::updatePreviewDetail() {
+    QElapsedTimer timer;
+    timer.start();
+    const auto report = qScopeGuard([&] { m_metrics->detailMicros = int(timer.nsecsElapsed()/1000); });
     if (m_orbitSettle.isActive()) return;
     if (m_editor && !m_editor->inspectionOnly()) {
         const auto &w = m_editor->world();
@@ -1091,6 +1106,8 @@ void Viewport::focusTarget() {
         changedCamera();
         return;
     }
+    if (!m_builder && m_gesture == Gesture::Look && !m_hit.valid)
+        pick(m_pointer);
     m_pivot = m_hit.valid ? m_hit.position : QVector3D(0, 20, 0);
     m_camera = m_pivot - forward() * (m_hit.valid ? 24.f : 150.f);
     changedCamera();
@@ -1308,8 +1325,9 @@ void Viewport::mouseReleaseEvent(QMouseEvent *e) {
         }
     }
     if (m_buttons == Qt::NoButton || m_gesture != Gesture::None) {
+        const bool wasLooking = m_gesture == Gesture::Look;
         m_gesture = Gesture::None;
-        if (!m_builder && (m_orbitFramePending || m_orbitSettle.isActive())) {
+        if (!m_builder && (wasLooking || m_orbitFramePending || m_orbitSettle.isActive())) {
             m_orbitFramePending=false;
             m_orbitSettle.stop();
             updatePreviewDetail();
@@ -1798,7 +1816,18 @@ void Viewport::advanceNavigation() {
     if (m_orbitFramePending) {
         m_orbitFramePending = false;
         noteMotion();
-        pick(m_pointer);
+        // During held free look the pointer is hidden and cannot place or
+        // select. A horizon ray can otherwise cross thousands of columns.
+        // Leave hover, scripted cameras, brush tools and the builder exact.
+        if (m_gesture == Gesture::Look && !m_builder && !m_sculpting && !m_selecting &&
+            m_editor && (m_editor->tool() == -1 || m_editor->tool() >= 7)) {
+            m_hit = {};
+            m_metrics->pickMicros = 0;
+            update();
+            emit cameraChanged();
+        } else {
+            pick(m_pointer);
+        }
     }
     // Keep the next frame scheduled while flying or braking on a static scene.
     if (!m_velocity.isNull())
@@ -2275,10 +2304,43 @@ void Viewport::rebuildMarkerGroups() const {
     m_anchorsDirty = false;
 }
 
+void Viewport::cacheIconTerrainCeilings(const wb::World &world) const {
+    const auto scene=m_editor->scene();
+    // Exact cutouts retain the full-resolution min/max of each terrain chunk.
+    // Reuse them across navigation snapshots. A late or provisional snapshot
+    // cannot prove a ray is clear, so edits fall back to exact column queries.
+    if (!scene || scene->provisional || scene->sourceRevision!=m_editor->revision() ||
+        scene->generated!=world.generated || scene->partitions!=world.heights.partitions ||
+        scene->worldArea!=QRect(world.originX,world.originZ,world.width,world.depth) ||
+        scene->farTiles.empty() || world.imported || m_editor->terrainSolo() ||
+        !world.bedPreview.isEmpty()) return;
+    const int stride=world.chunksX();
+    m_iconTerrainCeilings.assign(size_t(stride)*world.chunksZ(),wb::World::MaxY);
+    for (const auto &tile:scene->farTiles) {
+        if (!tile.mesh || tile.mesh->provisional || tile.mesh->terrainRanges.empty()) continue;
+        const auto &area=tile.area;
+        const int x=area.x()-world.originX, z=area.y()-world.originZ;
+        if ((x&15) || (z&15) || !scene->worldArea.contains(area)) continue;
+        const int across=(area.width()+15)/16;
+        const auto &ranges=tile.mesh->terrainRanges;
+        if (ranges.size()!=size_t(across)*((area.height()+15)/16)) continue;
+        for (int row=0;row<(area.height()+15)/16;++row)
+            for (int col=0;col<across;++col) {
+                const auto h=ranges[row*across+col];
+                if (h.high>=h.low)
+                    m_iconTerrainCeilings[(z/16+row)*stride+x/16+col]=h.high;
+            }
+    }
+}
+
 QVariantList Viewport::creationOverlay() const {
+    // Map tools own their own badges. Do not project invisible PCG,
+    // asset and network icons or run their voxel occlusion rays.
     if (!m_editor || m_builder || !m_showInstanceIcons || width() < 1 || height() < 1 ||
-        (m_editor->tool() >= 0 && m_editor->tool() <= 5)) return {};
+        m_editor->tool() >= 7 || (m_editor->tool() >= 0 && m_editor->tool() <= 5)) return {};
     if (!m_iconsDirty) return m_visibleMarkers;
+    QElapsedTimer timer;
+    timer.start();
     const auto &world=m_editor->world();
     const bool generationChanged=m_iconGeneration.lock()!=world.generated;
     if (m_anchorsDirty || generationChanged) rebuildMarkerGroups();
@@ -2289,11 +2351,19 @@ QVariantList Viewport::creationOverlay() const {
     // overlapping rays without allocating a world-sized visibility buffer.
     if (m_iconHeights.empty() || generationChanged || m_iconWorldRevision!=m_editor->revision()) {
         m_iconGeneration=world.generated;
+        m_iconTerrainCeilings.clear();
         // Small editing projects use a proportionally smaller cache.
         if (m_markerGroups.size()>1 || (!m_markerGroups.empty() && !m_markerGroups.front().items.empty()))
             m_iconHeights.assign(world.width<512 && world.depth<512 ? 16384 : 262144,{});
+        else
+            m_iconHeights.clear();
         m_iconWorldRevision=m_editor->revision();
     }
+    if (!m_iconHeights.empty() && m_iconTerrainCeilings.empty())
+        cacheIconTerrainCeilings(world);
+    const bool useCeilings=m_iconTerrainCeilings.size()==size_t(world.chunksX())*world.chunksZ() &&
+                           world.bedPreview.isEmpty() && !m_editor->terrainSolo();
+    int skipped=0;
     auto hidden = [&](QVector3D anchor, const MarkerAnchor &item) {
         const auto ray=m_camera-anchor;
         const float length=ray.length();
@@ -2327,22 +2397,45 @@ QVariantList Viewport::creationOverlay() const {
             next[k]=delta[k]>1e29f?1e30f:(c[k]+(step[k]>0?1:0)-p[k])/direction[k];
         }
         float t=0;
+        int page=-1;
+        int ceiling=wb::World::MaxY;
+        bool sparse=false;
         while(t<end && world.contains(c[0],c[1],c[2])) {
-            const int col=(c[2]-world.originZ)*world.width+c[0]-world.originX;
-            auto &slot=m_iconHeights[((uint32_t(col)*2654435761u)>>14)&(m_iconHeights.size()-1)];
-            if(slot.column!=col) {
-                const int h=world.height(c[0],c[2]);
-                const int page=((c[2]-world.originZ)/16)*world.chunksX()+(c[0]-world.originX)/16;
-                const bool sparse=world.overrides.page(page) || world.layerCells.page(page) ||
+            const int axis=next[0]<next[1]?(next[0]<next[2]?0:2):(next[1]<next[2]?1:2);
+            const int current=((c[2]-world.originZ)/16)*world.chunksX()+(c[0]-world.originX)/16;
+            if (current!=page) {
+                page=current;
+                sparse=world.overrides.page(page) || world.layerCells.page(page) ||
                     (world.generated && (world.generated->cells.page(page) ||
                         world.generated->paint.contains(wb::GeneratedCreation::tileKey(
                             c[0]-world.originX,c[2]-world.originZ))));
-                slot={col,int16_t(h),int16_t(world.columnTop(c[0],c[2],h)),int16_t(wb::World::MaxY),sparse,false};
+                ceiling=useCeilings ? m_iconTerrainCeilings[page] : wb::World::MaxY;
             }
-            const int axis=next[0]<next[1]?(next[0]<next[2]?0:2):(next[1]<next[2]?1:2);
+            // Above this bound only authored or generated cells can occlude.
+            // Keep the voxel DDA intact so even a one-block wall is tested.
+            const bool above=c[1]>=ceiling;
+            if (above && !sparse) {
+                ++skipped;
+                t=next[axis];
+                c[axis]+=step[axis];
+                next[axis]+=delta[axis];
+                continue;
+            }
+            const int col=(c[2]-world.originZ)*world.width+c[0]-world.originX;
+            auto &slot=m_iconHeights[((uint32_t(col)*2654435761u)>>14)&(m_iconHeights.size()-1)];
+            if (slot.column!=col || (!above && slot.height==wb::World::MaxY)) {
+                if (above)
+                    slot={col,wb::World::MaxY,0,wb::World::MaxY,true,false};
+                else {
+                    const int h=world.height(c[0],c[2]);
+                    slot={col,int16_t(h),int16_t(world.columnTop(c[0],c[2],h)),int16_t(wb::World::MaxY),sparse,false};
+                }
+            }
             if((slot.sparse || c[1]<=slot.top) && next[axis]>t+.0001f) {
                 if(slot.lastY!=c[1]) {
-                    const auto block=world.blockAtHeight(c[0],c[1],c[2],slot.height);
+                    // A conservative bed is sufficient above the measured
+                    // column range. Model cells and paint still take priority.
+                    const auto block=world.blockAtHeight(c[0],c[1],c[2],above ? ceiling-1 : slot.height);
                     slot.lastY=int16_t(c[1]);
                     slot.blocked=block!=wb::Air && block!=wb::Water && world.models[block]->full &&
                                  !world.models[block]->translucent;
@@ -2441,6 +2534,8 @@ QVariantList Viewport::creationOverlay() const {
             {"glyph",item.marker->glyph}};
     }
     m_iconsDirty = false;
+    m_metrics->iconMicros = int(timer.nsecsElapsed()/1000);
+    m_metrics->iconTerrainSkips = skipped;
     return m_visibleMarkers;
 }
 

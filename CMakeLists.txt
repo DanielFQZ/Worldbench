@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(Worldbench VERSION 1.2.0 LANGUAGES CXX)
-set(WORLDBENCH_APP_VERSION "1.2.0-pre.5" CACHE STRING "Displayed application version")
+set(WORLDBENCH_APP_VERSION "1.2.0-pre.6" CACHE STRING "Displayed application version")
 # PowerShell can split an unquoted -D argument at the first dot.
 if(NOT WORLDBENCH_APP_VERSION MATCHES "^[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?([+][0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?$")
   message(FATAL_ERROR "Invalid WORLDBENCH_APP_VERSION '${WORLDBENCH_APP_VERSION}'. Run scripts/build.ps1 or quote the entire -DWORLDBENCH_APP_VERSION=... argument.")
@@ -76,7 +76,7 @@ qt_add_shaders(Worldbench worldbench_shaders GLSL "300es,150" PREFIX /shaders BA
 # qsb does not report nested GLSL includes to Ninja.
 foreach(shader voxel.frag transparent.frag water.frag sky.frag)
   add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/.qsb/${shader}.qsb" APPEND
-    DEPENDS shaders/haze.glsl shaders/voxel_surface.glsl)
+    DEPENDS shaders/haze.glsl shaders/voxel_surface.glsl shaders/map_tint.glsl)
 endforeach()
 enable_testing()
 find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
@@ -91,7 +91,7 @@ if(WIN32)
     add_custom_command(OUTPUT "${ray_header}"
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/bake-dxr.py"
               "$<TARGET_FILE:Qt6::qsb>" "${WB_DXC}" "${ray_header}"
-      DEPENDS scripts/bake-dxr.py shaders/rayquery.hlsl shaders/irradiance.hlsl shaders/voxel_surface.glsl shaders/haze.glsl
+      DEPENDS scripts/bake-dxr.py shaders/rayquery.hlsl shaders/irradiance.hlsl shaders/map_tint.glsl shaders/voxel_surface.glsl shaders/haze.glsl
               shaders/voxel.vert shaders/voxel.frag shaders/transparent.frag shaders/water.frag
       VERBATIM)
     target_sources(worldbench_core PRIVATE "${ray_header}")
@@ -240,8 +240,10 @@ set_tests_properties(worldbench_ui worldbench_preferences worldbench_update_ui w
   PROPERTIES LABELS "desktop" RESOURCE_LOCK worldbench_desktop RUN_SERIAL TRUE)
 set_tests_properties(worldbench_water_macros worldbench_structure_road_ui worldbench_marker_ui worldbench_stability_ui worldbench_instance_gestures worldbench_pcg_preview PROPERTIES TIMEOUT 180 LABELS "desktop" RESOURCE_LOCK worldbench_desktop RUN_SERIAL TRUE)
 add_test(NAME worldbench_map_workflow COMMAND worldbench_ui_tests --map-workflow)
+target_compile_definitions(worldbench_ui_tests PRIVATE WORLDBENCH_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/app/qml")
+add_test(NAME worldbench_ui_kit COMMAND worldbench_ui_tests --ui-kit)
 add_test(NAME worldbench_polygons COMMAND worldbench_ui_tests --polygon-workflow)
-set_tests_properties(worldbench_map_workflow worldbench_polygons PROPERTIES TIMEOUT 200 LABELS "desktop" RESOURCE_LOCK worldbench_desktop RUN_SERIAL TRUE)
+set_tests_properties(worldbench_map_workflow worldbench_polygons worldbench_ui_kit PROPERTIES TIMEOUT 200 LABELS "desktop" RESOURCE_LOCK worldbench_desktop RUN_SERIAL TRUE)
 add_test(NAME worldbench_release_gate COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/ReleaseGateTests.py)
 add_test(NAME worldbench_executable_mcp COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/McpExecutableTests.py $<TARGET_FILE:Worldbench>)
 set_tests_properties(worldbench_executable_mcp PROPERTIES TIMEOUT 180 LABELS "desktop" RESOURCE_LOCK worldbench_desktop RUN_SERIAL TRUE)

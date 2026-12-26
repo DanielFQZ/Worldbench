@@ -7,8 +7,8 @@ Item {
     required property string hint
     readonly property bool showing: tip.visible
     visible: hint.length > 0
-    implicitWidth: 28
-    implicitHeight: 28
+    implicitWidth: Theme.controlHeight
+    implicitHeight: Theme.controlHeight
     Accessible.role: Accessible.StaticText
     Accessible.name: qsTr("说明")
     Accessible.description: hint
@@ -22,7 +22,7 @@ Item {
         id: tip
         objectName: "helpPopup"
         visible: help.visible && hover.hovered
-        delay: 350
+        delay: Theme.helpDelay
         timeout: -1
         width: Math.min(336, label.implicitWidth + 24, Math.max(120, (help.Window.width || 380) - 24))
         margins: 8
