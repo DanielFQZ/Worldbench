@@ -22,7 +22,8 @@ inline void checkMapMarkers(const QString &base, void (*test)(bool,const char *)
             {"id":"b","kind":"biome","name":"snow","biome":"minecraft:snowy_plains","points":[[-48,-16],[-17,15]]},
             {"id":"p","kind":"biome","name":"start","biome":"minecraft:cherry_grove","points":[[-48,-16],[-32,-16],[-48,0]],"priority":2},
             {"id":"o","kind":"fill","name":"sea","mode":"ocean","points":[[-26,-8],[-4,-2]]},
-            {"id":"v","kind":"fill","name":"empty","mode":"void","points":[[1,2],[14,14]]}
+            {"id":"v","kind":"fill","name":"empty","mode":"void","points":[[1,2],[14,14]]},
+            {"id":"n","kind":"note","name":"pit","points":[[30,2]]}
         ]})").object();
     test(!layout.isEmpty() && validateMapMarkers(layout,error) && w.applyLayout(layout,error),"marker scene with disjoint partitions");
     test(validateMapSpawn(w,error),"spawn rests on safe ground");
@@ -45,6 +46,14 @@ inline void checkMapMarkers(const QString &base, void (*test)(bool,const char *)
         modified["markers"]=list;
         return modified;
     };
+    const auto raised=replace(7,"iconHeight",1024);
+    test(validateMapMarkers(replace(7,"iconHeight",0),error) && w.applyLayout(raised,error) &&
+         w.layout.value("markers")==raised.value("markers") && validateMapSpawn(w,error),
+         "changing the note height preserves its ground point and co-located spawn");
+    test(!validateMapMarkers(replace(7,"iconHeight",-1),error) &&
+         !validateMapMarkers(replace(7,"iconHeight",1025),error) &&
+         !validateMapMarkers(replace(7,"iconHeight",1.5),error) &&
+         !validateMapMarkers(replace(7,"iconHeight","12"),error),"reject malformed note heights");
     test(!validateMapMarkers(replace(2,"regionId","NORTH_port"),error),"WorldGuard IDs are case insensitive");
     test(!validateMapMarkers(replace(1,"regionId","__global__"),error),"reserved global region rejected");
     test(!validateMapMarkers(replace(1,"greeting","hello\n  owners:"),error),"multiline flag rejected");

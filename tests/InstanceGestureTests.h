@@ -209,5 +209,117 @@ static void runInstanceGestureChecks(Editor &editor, QQmlApplicationEngine &engi
     check(editor.world().creation == beforeClipboard, "paste undoes atomically");
     editor.undo();
     check(editor.world().creation == pasted, "cut undoes atomically");
+    settle();
+    editor.setSelectedNode(instanceIds[0]);
+    editor.selectSceneNode(volumeId,true);
+    viewport->setGizmoMode(0);
+    viewport->forceActiveFocus();
+    auto multi=viewport->gizmoOverlay();
+    check(multi["active"].toBool(),"mixed selection has a move handle");
+    const auto centerPoint=viewport->mapToScene({multi["cx"].toDouble(),multi["cy"].toDouble()}).toPoint();
+    const auto dropPoint=centerPoint+QPoint(43,12);
+    const auto snapshot=editor.world().creation;
+    const auto version=editor.revision();
+    for(bool cancel : {true,false}) {
+        QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,centerPoint);
+        QTest::mouseMove(window,dropPoint,25);
+        check(QTest::qWaitFor([&]{return !viewport->groupMoveOffset().isNull();},2000) &&
+              editor.world().creation==snapshot && editor.revision()==version,
+              "group drag only previews the shared offset");
+        const auto delta=viewport->groupMoveOffset();
+        if(cancel)QTest::keyClick(window,Qt::Key_Escape);
+        QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,dropPoint);
+        settle();
+        if(cancel) {
+            check(editor.world().creation==snapshot && !editor.commandBusy(),"escape cancels group move");
+            continue;
+        }
+        const auto moved=editor.world().creation;
+        check(moved.presets.front().position==snapshot.presets.front().position+delta &&
+              moved.volumes.front().min==snapshot.volumes.front().min+delta &&
+              moved.presets[1].position==snapshot.presets[1].position && editor.revision()==version+1,
+              "one mixed move preserves relative position and unselected objects");
+        editor.undo();settle();
+        check(editor.world().creation==snapshot,"single undo restores group");
+        editor.redo();settle();
+        check(editor.world().creation==moved,"single redo restores group move");
+    }
+    // Keep the pick target clear of the terrain, the two structures at the
+    // origin and the pasted volume one block away. Select a different object
+    // first so that the badge must pass normal occlusion checks.
+    check(editor.creationEdit("patch",{{"kind","volumes"},{"id",volumeId},
+          {"changes",QVariantMap{{"min",QVariantList{-57,-6,-31}},{"max",QVariantList{7,58,33}}}}}),
+          "isolate the test badge above the surface");
+    settle();
+    editor.setSelectedNode(instanceIds[1]);
+    settle();
+    const auto badgePoint=[&](const QString &target){
+        for(const auto &row:viewport->markerSnapshot()) {
+            const auto marker=row.toMap();
+            if(marker["id"]==target)
+                return viewport->mapToScene({marker["x"].toDouble(),marker["y"].toDouble()}).toPoint();
+        }
+        return QPoint(-1,-1);
+    };
+    const auto badge=badgePoint(volumeId);
+    check(badge.x()>=0,"unselected volume badge visible");
+    QTest::mouseClick(window,Qt::LeftButton,Qt::ShiftModifier,badge);
+    if(editor.selectedNodes()!=QStringList{instanceIds[1],volumeId})
+        qWarning()<<"Shift click"<<badge<<volumeId<<"selected"<<editor.selectedNodes()<<viewport->markerSnapshot();
+    check(editor.selectedNodes()==QStringList{instanceIds[1],volumeId},"Shift badge adds instance in viewport");
+    QTest::mouseClick(window,Qt::LeftButton,Qt::ShiftModifier,badge);
+    check(editor.selectedNodes()==QStringList{instanceIds[1]},"Shift badge toggles only one instance");
+    QTest::mouseClick(window,Qt::LeftButton,Qt::ShiftModifier,badge);
+    const auto menuSelection=editor.selectedNodes();
+    QSignalSpy requests(viewport,&Viewport::instanceMenuRequested);
+    QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,badge);
+    auto *menu=window->findChild<QObject*>("outlineMenu");
+    check(requests.size()==1 && menu && QTest::qWaitFor([&]{return menu->property("opened").toBool();},2000) &&
+          menu->property("fromViewport").toBool() && menu->property("target")==volumeId &&
+          editor.selectedNodes()==menuSelection,"viewport menu retains selection and hit identity");
+    auto *locate=find(window->contentItem(),"viewportLocateOutline");
+    check(locate && locate->isVisible() && locate->isEnabled(),"viewport locate action present");
+    if(qEnvironmentVariableIsSet("WB_CHROME_EVIDENCE"))
+        window->grabWindow().save(qEnvironmentVariable("WB_CHROME_EVIDENCE")+"/viewport-menu.png");
+    QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,locate->mapToScene(locate->boundingRect().center()).toPoint());
+    auto *list=window->findChild<QQuickItem*>("sceneNodeList");
+    check(list && QTest::qWaitFor([&]{return list->property("locatedId")==volumeId;},1800) &&
+          editor.selectedNodes()==menuSelection,"locate in outliner highlights the clicked row");
+    QTest::mousePress(window,Qt::RightButton,Qt::NoModifier,badge);
+    QTest::mouseMove(window,badge+QPoint(49,5),35);
+    QTest::mouseRelease(window,Qt::RightButton,Qt::NoModifier,badge+QPoint(49,5));
+    check(requests.size()==1,"look gesture never opens an instance menu");
+    QTemporaryDir terrainDir;
+    QImage hill(32,32,QImage::Format_Grayscale16);
+    hill.fill(Qt::white);
+    const auto file=terrainDir.filePath("group-hill.png");
+    check(terrainDir.isValid() && hill.save(file),"write group terrain fixture");
+    editor.importHeightmap(QUrl::fromLocalFile(file));
+    settle();
+    check(editor.world().heights.instances.size()==1,"import group terrain");
+    const auto hillBefore=editor.world().heights.instances.front();
+    const auto groupBefore=editor.world().creation;
+    viewport->setGizmoMode(1);
+    check(editor.selectSceneNodes({instanceIds[0], volumeId, hillBefore.id}) &&
+          viewport->gizmoMode()==0 && editor.beginInstanceGroupMove(),"terrain group enters translation mode");
+    const auto terrainRevision=editor.revision();
+    const QVector3D shift(8,2,-5);
+    editor.previewInstanceGroupMove(shift);
+    editor.endInstanceGroupMove(false);
+    settle();
+    const auto hillAfter=editor.world().heights.instances.front();
+    const auto groupAfter=editor.world().creation;
+    check(editor.revision()==terrainRevision+1 && hillAfter.x==hillBefore.x+8 &&
+          hillAfter.y==hillBefore.y+2 && hillAfter.z==hillBefore.z-5 &&
+          groupAfter.presets[0].position==groupBefore.presets[0].position+shift &&
+          groupAfter.volumes.front().min==groupBefore.volumes.front().min+shift &&
+          groupAfter.volumes.front().max==groupBefore.volumes.front().max+shift &&
+          groupAfter.presets[1].position==groupBefore.presets[1].position,"terrain, structure and PCG translate together");
+    editor.undo();settle();
+    check(editor.world().heights.instances.front()==hillBefore && editor.world().creation==groupBefore,
+          "terrain group undo is atomic");
+    editor.redo();settle();
+    check(editor.world().heights.instances.front()==hillAfter && editor.world().creation==groupAfter,
+          "terrain group redo is atomic");
     editor.setMcpEnabled(false);
 }

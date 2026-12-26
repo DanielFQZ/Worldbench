@@ -10,6 +10,7 @@ ItemDelegate {
     property int depth: 0
     property bool branch: false
     property bool expanded: true
+    property bool located: false
     property bool shown: true
     property bool showEye: true
     property bool eyeEnabled: true
@@ -25,7 +26,9 @@ ItemDelegate {
     verticalPadding: 0
     hoverEnabled: true
     background: Rectangle {
-        color: row.highlighted ? Theme.selection : row.hovered ? Theme.hover : "transparent"
+        color: row.located ? Theme.selectionHover : row.highlighted ? Theme.selection : row.hovered ? Theme.hover : "transparent"
+        border.color: Theme.accent
+        border.width: row.located ? 1 : 0
     }
     contentItem: RowLayout {
         spacing: 6

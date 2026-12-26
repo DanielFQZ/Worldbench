@@ -682,6 +682,12 @@ bool Editor::commitCreation(wb::CreationState next, const QString &label,
             std::make_shared<const std::vector<wb::TerrainInstance>>(candidate.heights.instances);
         command.terrainAfter = std::make_shared<const std::vector<wb::TerrainInstance>>(terrainNames);
         candidate.heights.instances = std::move(terrainNames);
+        // Match World::apply on undo/redo: generation must see sculpted
+        // blocks at the new transforms and no remnants at their old sites.
+        if (terrainSceneChanged) {
+            try { candidate.refreshTerrainCells(); }
+            catch (const std::exception &e) { emit failure(QString::fromUtf8(e.what())); return false; }
+        }
     }
     const auto previousGenerated = m_world.generated;
     m_creationPending = command.creationAfter;
@@ -735,9 +741,11 @@ bool Editor::commitCreation(wb::CreationState next, const QString &label,
         rememberGeneration(m_state, previousGenerated, !terrainSceneChanged);
     m_world = std::move(candidate);
     ++m_revision;
-    if (terrainSceneChanged)
+    if (terrainSceneChanged) {
+        m_rejectStaleMeshes = true;
+        refreshTerrainSolo();
         dirtyAll();
-    else if (!metadataOnly)
+    } else if (!metadataOnly)
         dirtyCreation(previousGenerated, &delta);
     pushCommand(std::move(command), false);
     m_status = label + " · Ctrl+Z 撤销";
@@ -1356,6 +1364,7 @@ void Editor::trimHistory() {
     m_cursor = int(m_history.size());
 }
 void Editor::undo() {
+    if (m_instanceGroupMove) { endInstanceGroupMove(true); return; }
     if (assetBusy())
         return;
     endCreationParameterEdit();
@@ -1394,6 +1403,7 @@ void Editor::undo() {
     emit changed();
 }
 void Editor::redo() {
+    if (m_instanceGroupMove) { endInstanceGroupMove(true); return; }
     if (assetBusy())
         return;
     endCreationParameterEdit();
@@ -1432,6 +1442,7 @@ void Editor::redo() {
     emit changed();
 }
 void Editor::resetHistory() {
+    m_instanceGroupMove.reset();
     m_instances = {};
     if (m_structureEditor) m_structureEditor->clearPartClipboard();
     m_ownedLibraryIds.clear();
@@ -2017,9 +2028,10 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward, bool publish
             emit sceneChanged();
             return true;
         }
-        if (command.themeAfter || (command.creationAfter && !terrainMetadataOnly))
+        if (command.themeAfter || (command.creationAfter && !terrainMetadataOnly)) {
+            if (!terrainMetadataOnly) m_rejectStaleMeshes = true;
             dirtyAll();
-        else
+        } else
             dirtyCreation(previousGenerated, &delta);
         if ((command.creationAfter && !command.heightArea.isValid()) || command.themeAfter) return true;
     }

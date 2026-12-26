@@ -125,6 +125,7 @@ WB.WorkbenchWindow {
                         required property int index
                         width: 84
                         captionWidth: width
+                        nodeKind: ["perlin", "erosion", "output_height"][index]
                         title: [qsTr("噪声"), qsTr("侵蚀"), qsTr("高度输出")][index]
                         buildState: modelData
                         accent: ["#64b794", "#7ba8e7", "#df887c"][index]

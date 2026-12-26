@@ -36,6 +36,17 @@ WorkbenchWindow {
         if(editorSplit && activeId) editorSplit.place(edge)
     }
     property bool restoreSceneDock: true
+    readonly property var sceneOutliner: worldDock.dockWidget?.guestItem?.outliner ?? null
+    Connections {
+        target: win.sceneOutliner
+        function onRevealRequested(id) {
+            win.restoreSceneDock = true
+            win.autoClosedDock = false
+            if (!worldDock.isOpen) worldDock.open()
+            worldDock.raise()
+            win.sceneOutliner.revealRow(id)
+        }
+    }
     readonly property bool compactScene: width < (toolSettings.visible ? 950 : 750)
     property bool autoClosedDock: false
     onCompactSceneChanged: {
@@ -700,6 +711,13 @@ WorkbenchWindow {
                     onSaveRequested:{win.requestActivate();saveSelection.showChanges()}
                     Component.onCompleted:win.editorSplit=assetHost
                     primary: ViewportPane {id:sceneViewport;visible:win.sceneVisible;mapToolPanel:mapToolSettings}
+                    Connections {
+                        target: sceneViewport.sceneView
+                        function onInstanceMenuRequested(id, position) {
+                            if (win.sceneVisible && win.sceneOutliner)
+                                win.sceneOutliner.showViewportMenu(id, sceneViewport.sceneView, position)
+                        }
+                    }
                     content: CreationPanel {
                         id:creationPanel
                         anchors.fill:parent;asset:win.activeAsset
@@ -727,7 +745,7 @@ WorkbenchWindow {
                 }
                 Connections {target:editor;function onWorldReset(){shelfHost.place("home")}}
             }
-            KDDW.DockWidget { id: worldDock; uniqueName: "world-info"; source: "qrc:/WorldPanel.qml" }
+            KDDW.DockWidget { id: worldDock; objectName: "worldDock"; uniqueName: "world-info"; source: "qrc:/WorldPanel.qml" }
             Component.onCompleted: {
                 worldDock.dockWidget.title = qsTr("场景")
                 addDockWidget(worldDock, KDDW.KDDockWidgets.Location_OnRight, null, Qt.size(310, 0))

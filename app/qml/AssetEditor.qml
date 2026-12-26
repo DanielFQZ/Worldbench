@@ -1396,7 +1396,7 @@ Item {
                                 const id=part.id
                                 if(!highlighted)partList.choose(id,0)
                                 partMenu.hasPaste=root.builder.canPasteParts()
-                                partMenu.popup()
+                                partMenu.popupBeside(partList,partRow.mapToItem(partList,0,partRow.height/2).y)
                             }
                         }
                         WorkbenchMenu {

@@ -469,7 +469,7 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
                   pin(multiply+":a")==centerA, "release uses final snap target and resets attraction");
             {
                 const auto savedZoom=canvas->property("zoom");
-                canvas->setProperty("zoom",.5);
+                canvas->setProperty("zoom",.49);
                 auto *single=named("pcgBlock_surface"), *multi=named("pcgBlock_"+multiply);
                 auto *pathA=named("pcgWire_"+multiply+"_a"), *pathB=named("pcgWire_"+multiply+"_b");
                 auto *socketA=named("pcgPin_"+multiply+":a"), *socketB=named("pcgPin_"+multiply+":b");
@@ -798,9 +798,9 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
                 auto *blockOutput=named("pcgPin_perlin5:out"), *socketLabel=named("pcgPinLabel_perlin5:out");
                 check(block && caption && fullLight && compactLight && failed && pending &&
                       path && blockInput && blockOutput && socketLabel,"shared graph block and status lights available");
-                setZoom(.65);
+                setZoom(.50);
                 check(!block->isVisible() && fullLight->isVisible() && fullLight->property("buildState").toString()=="built" &&
-                      socketLabel->isVisible(),"full cards show status and labels at 65 percent");
+                      socketLabel->isVisible(),"full cards show status and labels at 50 percent");
                 setZoom(.45);
                 check(block->isVisible() && caption->isVisible() && compactLight->isVisible() &&
                       !fullLight->isVisible() && !socketLabel->isVisible() &&
@@ -827,13 +827,22 @@ static void runStabilityChecks(Editor &editor, QQmlApplicationEngine &engine, QQ
                 evidence("pcg-dense-blocks");
                 check(QTest::qWaitFor([&]{return failed->property("buildState").toString()=="built";},3000),
                       "rejected wire restores the actual compiled state");
-                setZoom(.32);
+                setZoom(.20);
+                const auto lightBox=compactLight->mapRectToItem(block,{0,0,compactLight->width(),compactLight->height()});
+                const auto titleBox=caption->mapRectToItem(block,{0,0,caption->width(),caption->height()});
+                auto *nextRow=named("pcgBlock_perlin6");
+                check(compactLight->isVisible() && caption->isVisible() && nextRow &&
+                      lightBox.right()<titleBox.left() && qAbs(lightBox.center().y()-titleBox.center().y())<.1 &&
+                      qAbs(lightBox.left()+titleBox.right()-block->width())<.1 &&
+                      lightBox.top()>=block->height() && lightBox.bottom()<nextRow->mapToItem(block,{0,0}).y(),
+                      "20 percent centers light and name together between dense rows");
+                evidence("pcg-dense-twenty");
                 QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,center(blockOutput));
                 check(canvas->property("mode").toString()=="wire" && caption->isVisible() && endpointsMatch(),
-                      "compact socket starts wiring at 32 percent");
+                      "compact socket starts wiring at 20 percent");
                 QTest::keyClick(window,Qt::Key_Escape);
                 QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,center(blockOutput));
-                setZoom(.30);
+                setZoom(.19);
                 check(block->isVisible() && path->isVisible() && !caption->isVisible() && !compactLight->isVisible() &&
                       !blockInput->isVisible() && !blockOutput->isVisible() && endpointsMatch(),
                       "overview draws blocks and wires without names, lights or ports");

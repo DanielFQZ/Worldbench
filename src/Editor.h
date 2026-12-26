@@ -83,6 +83,7 @@ class Editor : public QObject {
     Q_PROPERTY(QString mcpActivity READ mcpActivity NOTIFY mcpActivityChanged)
     Q_PROPERTY(QString selectedNode READ selectedNode WRITE setSelectedNode NOTIFY changed)
     Q_PROPERTY(QStringList selectedNodes READ selectedNodes NOTIFY changed)
+    Q_PROPERTY(bool groupMovable READ canMoveInstanceGroup NOTIFY changed)
     Q_PROPERTY(bool terrainSolo READ terrainSolo WRITE setTerrainSolo NOTIFY changed)
     Q_PROPERTY(QObject *cameraController READ cameraController NOTIFY changed)
     Q_PROPERTY(int exactRadiusChunks READ exactRadiusChunks WRITE setExactRadiusChunks NOTIFY changed)
@@ -279,6 +280,11 @@ class Editor : public QObject {
     Q_INVOKABLE bool pasteInstances();
     bool beginInstanceDuplicate();
     void finishInstanceDuplicate(QVector3D delta);
+    bool hasMultipleSelection() const { return !m_secondaryNodes.isEmpty() && !m_selectedNode.isEmpty(); }
+    bool canMoveInstanceGroup() const;
+    bool beginInstanceGroupMove();
+    void previewInstanceGroupMove(QVector3D delta);
+    void endInstanceGroupMove(bool cancel);
     Q_INVOKABLE void selectSceneNode(const QString &id, bool toggle);
     Q_INVOKABLE bool selectSceneNodes(const QStringList &ids);
     Q_INVOKABLE void deleteSceneNode();
@@ -408,7 +414,7 @@ class Editor : public QObject {
     double lastPlacementGenerationMs() const { return m_placementGenerationMs; }
     uint64_t revision() const { return m_revision; }
     bool commandBusy() const {
-        return !m_dragInstances.empty() || bool(m_stroke) || bool(m_terrainStart) || bool(m_creationStart) || bool(m_environmentStart) || bool(m_seaStart) ||
+        return m_instanceGroupMove.has_value() || !m_dragInstances.empty() || bool(m_stroke) || bool(m_terrainStart) || bool(m_creationStart) || bool(m_environmentStart) || bool(m_seaStart) ||
                bool(m_parameterStart) || (m_structureEditor && m_structureEditor->gestureActive()) || assetBusy();
     }
     QJsonObject worldInfo() const;
@@ -757,6 +763,16 @@ class Editor : public QObject {
         int offset = 0;
         bool empty() const { return presets.empty() && volumes.empty() && terrains.empty(); }
     } m_instances, m_dragInstances;
+    struct InstanceGroupMove {
+        QSet<QString> ids;
+        uint64_t revision;
+        QVector3D delta;
+    };
+    std::optional<InstanceGroupMove> m_instanceGroupMove;
+    mutable QStringList m_groupMoveSecondary;
+    mutable QString m_groupMovePrimary;
+    mutable uint64_t m_groupMoveRevision = 0;
+    mutable bool m_groupMovable = false;
     InstanceClipboard selectedInstances() const;
     bool insertInstances(const InstanceClipboard &clip, QVector3D delta, const QString &label);
     QStringList m_secondaryNodes;

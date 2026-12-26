@@ -311,6 +311,7 @@ Item {
                 }
                 next={id:draft.id,name:draft.name,kind:draft.kind,points:outline,yaw:draft.yaw||0}
                 if(draft.y!==undefined)next.y=draft.y
+                if(draft.kind==="note")next.iconHeight=draft.iconHeight || 0
                 if(drawing)next.activePointCount=points.length
             }
             view.setMapOverlayDraft(next,loop)
@@ -543,6 +544,19 @@ Item {
                     visible:root.draft.kind==="spawn";wrapMode:Text.WordWrap;Layout.fillWidth:true
                     text:qsTr("全场景仅一个出生点。脚下需有实心方块，上方需两格净空。朝南为 0°。")
                     color:Theme.muted
+                }
+                RowLayout {
+                    visible:root.draft.kind==="note"
+                    Label {id:heightLabel;text:qsTr("离地高度（格）");color:Theme.secondary}
+                    WorkbenchSpinBox {
+                        objectName:"markerIconHeight"
+                        Accessible.name:heightLabel.text
+                        Layout.fillWidth:true
+                        Layout.minimumWidth:86
+                        from:0;to:1024
+                        value:root.draft.iconHeight || 0
+                        onValueModified:root.change("iconHeight",value)
+                    }
                 }
                 WorkbenchTextField {
                     visible:root.draft.kind==="note";text:root.draft.note || ""
@@ -799,7 +813,13 @@ Item {
             if(!pressed || dragIndex<0)return
             if(Math.hypot(e.x-start.x,e.y-start.y)<3 && !tracking)return
             tracking=true
-            root.movePoint(dragIndex,root.readPoint(e.x,e.y,root.draft.kind!=="spawn"))
+            if(original.kind==="note" && original.iconHeight>0) {
+                // Use the same plane for the whole drag, even if the ground
+                // below the icon is hidden by the wall of a pit.
+                const origin=original.points[0]
+                const p=root.view.mapMarkerDrag(start,Qt.point(e.x,e.y),origin[0],origin[1],original.iconHeight)
+                if(p.x!==undefined)root.movePoint(dragIndex,[p.x,p.z])
+            } else root.movePoint(dragIndex,root.readPoint(e.x,e.y,root.draft.kind!=="spawn"))
         }
         onReleased:e=>{
             if(root.drawing && tracking){
@@ -828,6 +848,7 @@ Item {
         color:root.message?Theme.warning:Theme.text
         text:root.message || (root.drawing ? root.draft.kind==="fill"?qsTr("单击矩形对角点"):
                     root.points.length===1?qsTr("单击添加顶点，或按住左键拖出矩形"):qsTr("单击添加顶点，点击起点闭合"):
+                    root.draft.kind==="note"?qsTr("拖动图标调整位置。在左侧调高图标，连线指向地面落点。"):
                     root.editing?qsTr("单击选中标记，拖动顶点调整范围"):qsTr("从左侧拖入标记"))
     }
 }

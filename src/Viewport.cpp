@@ -372,12 +372,14 @@ void Viewport::refreshIcons(bool force) {
     // network or thousands of marker coordinates just to move the pointer.
     const auto matrix = viewProjection();
     const bool ghost = hasGhostBounds();
-    if (!force && !ghost && !m_iconGhost && m_iconDragging == m_gizmoDragging &&
+    const auto offset = groupMoveOffset();
+    if (!force && !ghost && !m_iconGhost && m_iconGroupOffset == offset && m_iconDragging == m_gizmoDragging &&
         matrix == m_iconMatrix && m_iconSize == size())
         return;
     if (force || ghost || m_iconGhost || m_iconDragging != m_gizmoDragging)
         m_anchorsDirty = true;
     if (force) m_gizmoIndices = {};
+    m_iconGroupOffset = offset;
     m_iconMatrix = matrix;
     m_iconSize = size();
     m_iconGhost = ghost;
@@ -1196,6 +1198,13 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
     if (m_volumeEdit) finishVolumeEdit(true);
     forceActiveFocus();
     const auto gesture = navigationGesture(e->buttons(), e->modifiers());
+    m_instanceMenuPending = !m_builder && m_editor && !m_editor->inspectionOnly() &&
+        m_editor->tool()==-1 && !m_gizmoDragging && m_gesture==Gesture::None &&
+        e->buttons()==Qt::RightButton && e->modifiers()==Qt::NoModifier &&
+        (m_editor->placementAsset().isEmpty() || m_editor->placementAsset()=="@road" ||
+         m_editor->placementAsset()=="@water");
+    m_instanceMenuStart=e->position();
+    m_instanceMenuTravel=0;
     const bool blockClick = m_builder && m_builder->tool() == "block" && e->buttons() == Qt::RightButton &&
                             !(e->modifiers() & Qt::AltModifier);
     if (blockClick) {
@@ -1208,6 +1217,21 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
     if (m_builder && (gesture == Gesture::None || blockClick) && builderPress(e)) {
         e->accept();
         return;
+    }
+    // The badge is a screen-space target, independent of geometry ray hits.
+    // Shift on a polygon handle still removes that vertex when no badge is hit.
+    if (!m_builder && m_editor && m_editor->tool()==-1 && !m_editor->inspectionOnly() &&
+        gesture==Gesture::None && m_gesture==Gesture::None && e->buttons()==Qt::LeftButton &&
+        e->modifiers()==Qt::ShiftModifier && (m_editor->placementAsset().isEmpty() ||
+        m_editor->placementAsset()=="@water" || m_editor->placementAsset()=="@road")) {
+        const auto id=instanceBadgeAt(e->position(),creationOverlay());
+        if (!id.isEmpty()) {
+            m_editor->selectSceneNode(id,true);
+            if(m_editor->hasMultipleSelection()) setGizmoMode(0);
+            emit cameraChanged();
+            e->accept();
+            return;
+        }
     }
     const bool duplicate = e->modifiers().testFlag(Qt::AltModifier);
     if (gesture == Gesture::None && e->buttons() == Qt::LeftButton &&
@@ -1261,6 +1285,7 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
             if(!target.isEmpty()) setGizmoMode(0);
         }
         m_editor->selectSceneNode(target, e->modifiers().testFlag(Qt::ShiftModifier));
+        if(m_editor->hasMultipleSelection()) setGizmoMode(0);
         emit cameraChanged();
     }
     e->accept();
@@ -1304,11 +1329,15 @@ void Viewport::mouseReleaseEvent(QMouseEvent *e) {
         return;
     }
     if (m_gizmoDragging && e->button() == Qt::LeftButton) {
-        if (m_duplicateDrag) moveGizmo(e->position());
+        if (m_duplicateDrag || m_groupMove) moveGizmo(e->position());
         finishGizmo();
         e->accept();
         return;
     }
+    const bool requestMenu=m_instanceMenuPending && e->button()==Qt::RightButton &&
+        e->buttons()==Qt::NoButton && e->modifiers()==Qt::NoModifier &&
+        QLineF(e->position(),m_instanceMenuStart).length()<4 && m_keys.isEmpty();
+    m_instanceMenuPending=false;
     m_buttons = e->buttons();
     if (e->button() == Qt::LeftButton)
         m_selecting = false;
@@ -1342,9 +1371,23 @@ void Viewport::mouseReleaseEvent(QMouseEvent *e) {
         unsetCursor();
         m_keys.clear();
     }
+    if (requestMenu && m_editor && !m_editor->commandBusy() && !m_editor->exportBusy()) {
+        const auto pos=m_instanceMenuStart;
+        auto id=instanceBadgeAt(pos,creationOverlay());
+        if (id.isEmpty()) {
+            pick(pos);
+            id=pickCreation(pos);
+        }
+        if (!id.isEmpty()) {
+            if (!m_editor->selectedNodes().contains(id)) m_editor->selectSceneNode(id,false);
+            if (m_editor->selectedNodes().contains(id)) emit instanceMenuRequested(id,pos);
+        }
+    }
     e->accept();
 }
 void Viewport::mouseMoveEvent(QMouseEvent *e) {
+    if (m_instanceMenuPending && QLineF(e->position(),m_instanceMenuStart).length()>=4)
+        m_instanceMenuPending=false;
     if (m_volumeEdit) {
         moveVolumeEdit(e->position());
         e->accept();
@@ -1420,6 +1463,7 @@ void Viewport::mouseMoveEvent(QMouseEvent *e) {
     e->accept();
 }
 void Viewport::wheelEvent(QWheelEvent *e) {
+    m_instanceMenuPending=false;
     if (m_volumeEdit) {
         e->accept();
         return;
@@ -1501,6 +1545,7 @@ void Viewport::clearBuilderSelection() {
     m_builder->clearSelectionBoxes();
 }
 void Viewport::keyPressEvent(QKeyEvent *e) {
+    m_instanceMenuPending=false;
     if (m_volumeEdit && m_editor) {
         if (e->key() == Qt::Key_Escape || matchesShortcut(e, m_editor->shortcut("cancelSelection")))
             finishVolumeEdit(true);
@@ -1730,6 +1775,7 @@ void Viewport::keyReleaseEvent(QKeyEvent *e) {
     e->accept();
 }
 void Viewport::stopInput() {
+    m_instanceMenuPending=false;
     if (m_volumeEdit) finishVolumeEdit(true);
     finishSculpt(true);
     m_builderRightPending = false;
@@ -1739,7 +1785,7 @@ void Viewport::stopInput() {
     finishBuilderBox(true);
     if (m_builder && m_builder->drawing())
         m_builder->drawEnd(true);
-    finishGizmo(m_duplicateDrag);
+    finishGizmo(m_duplicateDrag || m_groupMove);
     m_velocity = {};
     endRawInput();
     m_keys.clear();
@@ -1976,6 +2022,9 @@ void Viewport::navigate(float dx, float dy) {
     const float radius = std::max(.01f, (m_camera - m_pivot).length());
     const float distance = std::max(5.f, radius), scale = float(sensitivity() / .2);
     if (m_gesture == Gesture::None) return;
+    // Raw mode pins the Windows cursor. Accumulate travel as well as the Qt cursor delta.
+    if (m_instanceMenuPending && (m_instanceMenuTravel+=std::hypot(dx,dy))>=4.f)
+        m_instanceMenuPending=false;
     if (m_gesture == Gesture::Pan) {
         QVector3D move = (-right() * dx + QVector3D(0, 1, 0) * dy) * (distance * .0015f * scale);
         m_focusedPlacement.clear();
@@ -2478,7 +2527,11 @@ QVariantList Viewport::creationOverlay() const {
                 std::abs(q.x()) > q.w()+r*clipX || std::abs(q.y()) > q.w()+r*clipY) continue;
         }
         for (const auto &item : group.items) {
-            const auto q = transform * QVector4D(item.position, 1);
+            // Selected anchors are in the unculled bucket. Reproject their preview
+            // without reclassifying every road, water node and asset in the scene.
+            const bool moving = m_groupMove && item.priority <= 1;
+            const auto position = moving ? item.position + m_duplicateDelta : item.position;
+            const auto q = transform * QVector4D(position, 1);
             if (!(q.w() > .15f && q.z() > -q.w() && q.z() < q.w())) continue;
             const QPointF c((q.x()/q.w()+1)*width()*.5, (1-q.y()/q.w())*height()*.5);
             if (item.terrain) {
@@ -2486,15 +2539,15 @@ QVariantList Viewport::creationOverlay() const {
             } else if (!boundingRect().contains(c)) continue;
             // A composited terrain can bury its own editing pivot. Test
             // visibility from its surface without moving the transform gizmo.
-            auto sight=item.position;
+            auto sight=position;
             if(item.terrain && world.contains(qFloor(sight.x()),0,qFloor(sight.z())))
                 sight.setY(std::max(sight.y(),float(world.height(qFloor(sight.x()),qFloor(sight.z()))+7)));
             const bool networkNode=!std::strcmp(item.kind,"water") || !std::strcmp(item.kind,"road");
-            const float distance=(item.position-m_camera).length();
+            const float distance=(position-m_camera).length();
             const float scale=compact && networkNode && item.priority!=0
                 ? std::min(1.f,1.f-(distance-28.f)*(.69f/220.f)) : 1.f;
             if (scale<.01f) continue;
-            if (item.testedRevision!=m_iconWorldRevision || item.testedFrom!=m_camera) {
+            if (moving || item.testedRevision!=m_iconWorldRevision || item.testedFrom!=m_camera) {
                 item.occluded=(item.priority!=0 || networkNode) && hidden(sight,item);
                 item.testedFrom=m_camera;
                 item.testedRevision=m_iconWorldRevision;

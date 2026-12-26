@@ -240,6 +240,24 @@ static void runMapWorkflow(Editor &ed,QQuickWindow *window,const QString &fixtur
     ed.undo();settle();check(mapMarks()==spawnMoved,"undo polygon");
     dropMarker("note",16,-32);
     check(mapMarks().size()==2 && mapMarks().last().toMap()["kind"]=="note","drop note");
+    auto *heightField=named("markerIconHeight");
+    const auto notePoint=lastPoints();
+    check(heightField && heightField->isVisible() && heightField->property("value").toInt()==0,
+          "legacy note height starts on surface");
+    check(heightField->setProperty("value",18) && QMetaObject::invokeMethod(heightField,"valueModified"),
+          "edit note height through tool panel");
+    QTest::qWait(100);
+    const auto notePreview=view->mapOverlayMesh(true);
+    check(notePreview && notePreview->anchors.size()==1 && !notePreview->lines.empty() &&
+          std::abs(notePreview->anchors.front().point.y()-53.f)<.1f &&
+          !mapMarks().last().toMap().contains("iconHeight"),"note lift is a live preview above the same cell");
+    click("markerApply");
+    check(mapMarks().last().toMap()["iconHeight"].toInt()==18 && lastPoints()==notePoint,
+          "note lift does not move its ground address");
+    const auto topView=view->cameraState();
+    view->applyCamera({{"position",QJsonArray{16.5,57,8.5}},{"yaw",0},{"pitch",-17}});
+    screenshot("note-height");
+    view->applyCamera(topView);
     click("markerDelete");
     check(mapMarks()==spawnMoved,"remove marker");
     for(const QString &kind:QStringList{"place","biome","fill"}){
@@ -315,13 +333,42 @@ static void runMapWorkflow(Editor &ed,QQuickWindow *window,const QString &fixtur
               "ridge masks far handles without hiding near ones");
         check(view->mapOverlayAt(low).isEmpty(),"cannot select a region through terrain");
         screenshot("markers-ridge");
+        // Same eye and XZ, but the pin can clear the occluding ridge.
+        const int lift=std::max(52,(raised-34)*4);
+        look(36,qRadiansToDegrees(std::atan2(double(lift-1),40.)));
+        QJsonObject pin{{"id","pin"},{"kind","note"},{"name","Valley pin"},
+                        {"points",QJsonArray{QJsonValue(QJsonArray{0,-20})}},{"iconHeight",lift}};
+        view->setMapOverlayDraft(pin.toVariantMap(),false);
+        const auto tip=view->mapOverlayMesh(true);
+        const auto controls=view->mapOverlayControls()["handles"].toList();
+        check(tip && tip->anchors.size()==1 && tip->lines.size()>=2,"note has a depth tested stem");
+        check(!view->mapOverlayVisible({.5f,35.f,-19.5f}),"ridge still hides pin base");
+        check(view->mapOverlayVisible(tip->anchors[0].point),"lifted pin clears ridge");
+        check(controls.size()==1,"raised note gets one handle");
+        const auto ctrl=controls.front().toMap();
+        const QPointF raisedPixel(ctrl["x"].toDouble(),ctrl["y"].toDouble());
+        const auto same=view->mapMarkerDrag(raisedPixel,raisedPixel,0,-20,lift);
+        check(same.size()==2 && same["x"].toInt()==0 && same["z"].toInt()==-20,
+              "clicking raised marker does not move it to the occluder");
+        bool foundPin=false;
+        for(const auto &label:view->mapOverlayLabels()){
+            const auto row=label.toMap();
+            if(row["id"]=="pin" && QLineF(raisedPixel,{row["x"].toDouble(),row["y"].toDouble()}).length()<1)
+                foundPin=true;
+        }
+        check(foundPin,"pin label and edit control use one elevated projection");
+        view->setMapOverlayDraft({},false);
         const auto high=look(180,-74.6);
-        check(view->mapOverlayMesh(false)==batch,"camera motion reuses world-space region geometry");
+        const auto savedBatch=view->mapOverlayMesh(false);
+        check(savedBatch && savedBatch->anchors.size()==batch->anchors.size(),"clearing pin preview restores saved anchors");
+        look(175,-74.6);
+        check(view->mapOverlayMesh(false)==savedBatch,"camera motion reuses world-space region geometry");
+        look(180,-74.6);
         check(view->mapOverlayVisible({.5f,35.f,-19.5f}) && view->mapOverlayAt(high)=="behind",
               "revealed region is selectable at actual surface");
         screenshot("markers-above");
         ed.undo();settle();
-        check(mapMarks()==spawnMoved && view->mapOverlayMesh(false)!=batch,"undo invalidates cached markers");
+        check(mapMarks()==spawnMoved && view->mapOverlayMesh(false)!=savedBatch,"undo invalidates cached markers");
         ed.setTool(0);
         view->applyCamera(before);
     }
@@ -330,7 +377,16 @@ static void runMapWorkflow(Editor &ed,QQuickWindow *window,const QString &fixtur
     ed.setTool(8);QTest::qWait(160);
     click("returnFromMarkers");
     check(ed.tool()==-1 && !named("markerMouse"),"leave inline marker tool");
-    check(ed.save(),"save scene beacon");
+    auto persisted=ed.mapLayout();
+    auto withNote=spawnMoved;
+    withNote.push_back(QVariantMap{{"id","raised-note"},{"name","Pit"},{"kind","note"},
+                                  {"iconHeight",48},{"points",notePoint}});
+    persisted["markers"]=withNote;
+    check(ed.updateMapLayout(persisted),"add raised note for storage round trip");
+    ed.undo();settle();
+    check(mapMarks()==spawnMoved,"undo raised note");
+    ed.redo();settle();
+    check(mapMarks()==withNote && ed.save(),"save raised note and scene beacon");
     check(ed.createProjectScene("Second","",64,64,77,28,6,options),"second scene");
     const auto main=ed.activeSceneId();
     QString other;
@@ -343,7 +399,7 @@ static void runMapWorkflow(Editor &ed,QQuickWindow *window,const QString &fixtur
         check(QTest::qWaitFor([&]{return ed.activeSceneId()==id;},15000),"switch scene");
         settle();
         check(ed.world().height(0,0)==(i%2?34:28),"scene switch isolated");
-        check((i%2)?mapMarks()==spawnMoved:mapMarks().isEmpty(),"spawn scoped to scene asset");
+        check((i%2)?mapMarks()==withNote:mapMarks().isEmpty(),"note height and spawn scoped to scene asset");
         check(!ed.canUndo(),"scene undo history isolated");
         std::cout<<"scene switch "<<i<<std::endl;
     }

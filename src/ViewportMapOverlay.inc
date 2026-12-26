@@ -36,7 +36,47 @@ void Viewport::setMapOverlayDraft(const QVariantMap &draft, bool closed) {
     update();
 }
 
+QVariantMap Viewport::mapMarkerDrag(QPointF start, QPointF current, int x, int z, int iconHeight) const {
+    if (!m_editor || m_builder || m_editor->tool()!=8 || height()<1 ||
+        !boundingRect().contains(start) || !boundingRect().contains(current) ||
+        std::abs(qint64(x))>29999984 || std::abs(qint64(z))>29999984 ||
+        iconHeight<1 || iconHeight>1024) return {};
+    // Intersect both pointer rays with the plane through the original icon.
+    // Looking through a raised pin toward a ridge must not snap the pin to it.
+    const double dy=mapMarkerHeight(x,z,false)+iconHeight-m_camera.y();
+    const auto f=forward(), r=right(), u=QVector3D::crossProduct(r,f);
+    const double focal=height()*.5/std::tan(qDegreesToRadians(30.));
+    const auto ray=[&](QPointF p) {
+        return f+r*float((p.x()-width()*.5)/focal)-u*float((p.y()-height()*.5)/focal);
+    };
+    const auto a=ray(start), b=ray(current);
+    if (std::abs(a.y())<.0001f || std::abs(b.y())<.0001f) return {};
+    const double ta=dy/a.y(), tb=dy/b.y();
+    if (!(ta>0 && tb>0 && ta<150000 && tb<150000)) return {};
+    const double tx=x+(b.x()*tb-a.x()*ta), tz=z+(b.z()*tb-a.z()*ta);
+    if (!(std::abs(tx)<=29999984 && std::abs(tz)<=29999984)) return {};
+    return {{"x",qRound(tx)},{"z",qRound(tz)}};
+}
+
 namespace {
+int noteLift(const QJsonObject &mark) {
+    return mark["kind"]=="note" ? std::clamp(mark["iconHeight"].toInt(),0,1024) : 0;
+}
+
+void addNoteStem(wb::MapOverlayMesh &mesh, QVector3D foot, QVector3D pin) {
+    // Share the region depth test and keep a constant stroke width at distance.
+    const auto line=[&](QVector3D a, QVector3D b) {
+        const auto d=b-a;
+        for (float offset : {-.5f,.5f}) for (const auto &p : {a,b})
+            mesh.lines.push_back({p.x(),p.y(),p.z(),d.x(),d.y(),d.z(),
+                                  1.f,155.f/255.f,133.f/255.f,1.f,-2.f,offset});
+    };
+    foot.setY(foot.y()+.045f);
+    line(foot,pin);
+    for (const auto &axis : {QVector3D(.32f,0,0),QVector3D(0,0,.32f)})
+        line(foot-axis,foot+axis);
+}
+
 QColor overlayInk(const QString &kind) {
     if (kind=="place") return QColor(134,200,250);
     if (kind=="biome") return QColor(135,216,151);
@@ -166,8 +206,11 @@ std::shared_ptr<const wb::MapOverlayMesh> Viewport::mapOverlayMesh(bool draft) c
         const auto first=points.front();
         const double y=kind=="spawn" && mark.contains("y")?mark["y"].toDouble():
             mapMarkerHeight(qRound(first.x()),qRound(first.y()),kind=="spawn");
-        result->anchors.push_back({id,kind,mark["name"].toString(),
-            {float(first.x()+.5),float(y),float(first.y()+.5)},float(mark["yaw"].toDouble())});
+        const QVector3D foot(float(first.x()+.5),float(y),float(first.y()+.5));
+        const auto lift=noteLift(mark);
+        const auto pin=foot+QVector3D(0,lift,0);
+        if (lift>0) addNoteStem(*result,foot,pin);
+        result->anchors.push_back({id,kind,mark["name"].toString(),pin,float(mark["yaw"].toDouble())});
         if (points.size()<2) continue;
         const bool closed=!draft || m_overlayClosed;
         if (closed && points.size()==2) {
@@ -243,7 +286,7 @@ QVariantMap Viewport::mapOverlayControls() const {
         const auto anchor=[&](QPoint point) {
             const auto h=spawn && m_overlayDraft.contains("y") ? m_overlayDraft.value("y").toDouble() :
                          mapMarkerHeight(point.x(),point.y(),spawn);
-            return QVector3D(float(point.x())+.5f,float(h),float(point.y())+.5f);
+            return QVector3D(float(point.x())+.5f,float(h+noteLift(m_overlayDraft)),float(point.y())+.5f);
         };
         const bool rectangle=drawingCount<0 && count==2;
         const bool insertable=drawingCount<0 && count>=2 && count<256 &&

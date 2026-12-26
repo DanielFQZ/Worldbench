@@ -17,8 +17,9 @@ Rectangle {
     readonly property int snapRadius: 32
     // The saved footprint never changes. Pins, rendering and hit testing use
     // the same inset within it, including when dragging from the add menu.
-    readonly property bool compact: zoom < .65
-    readonly property bool overview: zoom < .32
+    readonly property bool compact: zoom < Theme.graphCardZoom
+    readonly property bool overview: zoom < Theme.graphLabelZoom
+    readonly property real captionHeight: Theme.graphCaptionHeight * Theme.graphCaptionScale(zoom) / zoom
     function blockInset(row) { return compact ? row.compactInset : 0 }
     readonly property int pinY: compact ? 18 : 53
     function blockHeight(r) { return compact ? r.portHeight - 36 : r.portHeight }
@@ -181,7 +182,7 @@ Rectangle {
                 const x = q.x - row.x, y = q.y - row.y
                 if (x < -margin || x > row.width+margin || y < 0 || (!compact && y > row.portHeight)) continue
                 if (compact && y > blockHeight(row)) {
-                    if (!overview && x >= 0 && x <= row.width && y <= blockHeight(row)+16/zoom)
+                    if (!overview && x >= 0 && x <= row.width && y <= blockHeight(row)+captionHeight)
                         return {id:row.id}
                     continue
                 }
@@ -636,7 +637,7 @@ Rectangle {
         width: board.compact ? Math.min(19, 8/board.zoom) : 12
         height: width
         radius: width/2
-        border.width: board.compact ? Math.round(1.5/board.zoom) : 2
+        border.width: board.compact ? Math.min(5, Math.round(1.5/board.zoom)) : 2
         border.color: hot && board.sourcePin ? (valid ? Theme.success : "#ee7777")
                        : hot ? "white" : Theme.nodeSocket
         color: live || hot ? border.color : Theme.field
@@ -704,7 +705,6 @@ Rectangle {
                     x: card.inset
                     footprintWidth: card.width
                     inputCount: card.row.inputs.length
-                    captionWidth: Math.max(240,card.width)
                     nodeKind: card.modelData.type
                     title: card.row.title
                     accent: card.accent
@@ -904,7 +904,6 @@ Rectangle {
             visible: board.compact
             inputCount: menu.dragSpec?.inputs.length || 0
             footprintWidth: parent.width
-            captionWidth: Math.max(240,footprintWidth)
             nodeKind: menu.dragSpec?.type || ""
             x: (footprintWidth-width)/2
             selected: true

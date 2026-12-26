@@ -102,6 +102,10 @@ static void checkSceneOutliner(Editor &editor, QQuickWindow *win,
         check(visualItem(win->contentItem(), action), action);
     auto *group = visualItem(win->contentItem(), "outlineGroup");
     check(group && group->isVisible() && group->isEnabled(), "group command is available for selected sculpt layers");
+    const qreal leftEdge=list->mapToScene({0,0}).x();
+    if(leftEdge>menu->property("width").toReal()+8)
+        check(group->mapToScene({group->width(),0}).x()<=leftEdge,
+              "outliner menu opens to the left of the list");
     const auto evidence = qEnvironmentVariable("WB_CHROME_EVIDENCE");
     if (!evidence.isEmpty())
         check(QDir().mkpath(evidence) && win->grabWindow().save(evidence + "/outline-menu.png"), "capture outline context menu");

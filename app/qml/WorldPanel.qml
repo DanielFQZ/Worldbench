@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 Pane {
+ readonly property alias outliner:sceneList
  padding:0
  background:Rectangle { color:Theme.panel }
  palette.window:Theme.panel; palette.windowText:Theme.text
@@ -20,7 +21,7 @@ Pane {
     Label{text:qsTr("场景大纲");font.bold:true;color:Theme.text;Layout.fillWidth:true}
     WorkbenchButton {text:qsTr("+ 全局雕刻层");onClicked:editor.addSculptLayer();enabled:!editor.assetBusy}
    }
-   SceneOutliner { Layout.fillWidth:true; Layout.fillHeight:true }
+   SceneOutliner { id:sceneList; Layout.fillWidth:true; Layout.fillHeight:true }
   }
   WorkbenchScrollView {
    id:details;objectName:"sceneDetailsScroll"

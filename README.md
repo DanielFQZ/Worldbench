@@ -4,7 +4,7 @@ Worldbench 是一个面向大型 Minecraft 世界的开源 3D 地形与资产编
 
 ## 当前版本
 
-预览版 **[1.2.0-pre.8](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.8)** 为地形、地表材质和 PCG 图加入三档缩放、构建状态灯和带说明的节点组。选择节点后单击「节点组」即可编组。拖动组标题可移动整组。大纲支持 Ctrl 多选、Shift 连选和右键操作，编组随本机布局保存。升级前请先备份整个项目目录。早期预览版可能丢失多边形轮廓，1.1.0 无法读取新分区格式。详见 [开发文档 §12.96](DEVELOPMENT.md)。
+预览版 **[1.2.0-pre.9](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.9)** 支持调整点标记离地高度，用竖线指示地表落点。视口可用 Shift 多选，右键在大纲中定位。大纲菜单优先在左侧展开，分组可整体平移。节点图按 50% 和 20% 切换显示。升级前请先备份整个项目目录。早期预览版可能丢失多边形轮廓，1.1.0 无法读取新分区格式。详见 [开发文档 §12.97](DEVELOPMENT.md)。
 
 当前正式版本为 **[1.1.0](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0)**。新增地形节点编辑、河湖与岩浆、结构路网、可共享快捷键预设和可选的 Wicked · DXR 近景光追。Minecraft 资源与导出基线为 **1.20.1**。已有用户可通过「帮助 → 检查更新」升级。开发记录见 [DEVELOPMENT.md](DEVELOPMENT.md) §12.88。
 
@@ -65,7 +65,7 @@ Worldbench is an open-source 3D terrain and asset editor for large Minecraft wor
 
 ## Current version
 
-**[1.2.0-pre.8](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.8)** adds three zoom levels, build indicators and annotated groups to terrain, surface material and PCG graphs. Select nodes and click Group, then drag the header to move the group. Use Ctrl to toggle rows and Shift to select a range in the outliner. Right-click for actions. Groups are saved in the local layout. Back up your entire project directory before upgrading. Early previews can lose polygon outlines. Version 1.1.0 cannot read the new partition format.
+**[1.2.0-pre.9](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.9)** lets you raise a note above the terrain with a line to its ground position. Shift-click instances in the viewport, move groups together and right-click to reveal an instance in the outliner. Outliner menus open to the left when space allows. Graph detail changes at 50% and 20% zoom. Back up your project before upgrading. Early previews can lose polygon outlines. Version 1.1.0 cannot read the new partition format.
 
 The current stable release is **[1.1.0](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0)**. It adds node-based terrain editing, rivers, lakes and lava, structure-based road networks, shareable keymaps and optional near-field ray tracing with Wicked · DXR. Minecraft resources and export target **1.20.1**. Use Help → Check for Updates to upgrade. See [DEVELOPMENT.md](DEVELOPMENT.md) §12.88 for release details.
 

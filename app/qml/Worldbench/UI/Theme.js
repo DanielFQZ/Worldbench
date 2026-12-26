@@ -41,3 +41,10 @@ var dragGhost = "#d5202c3b"
 var nodeBody = "#292b2f"
 var nodeBorder = "#484b50"
 var nodeSocket = "#94bdec"
+var graphCardZoom = .50
+var graphLabelZoom = .20
+var graphCaptionHeight = 14
+// Within a 96-unit row, reserve 36 units for the block and at least four
+// for separation from the next row. The label stops growing at screen size.
+function graphCaptionScale(zoom) { return Math.min(1, 56 * zoom / graphCaptionHeight) }
+function graphHeaderHeight(zoom) { return Math.min(68, Math.max(34, 22 / Math.max(.15, zoom))) }

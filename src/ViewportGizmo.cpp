@@ -146,11 +146,12 @@ int Viewport::gizmoMode() const {
     return auxiliaryGizmo() && m_auxiliaryTool != m_builder->tool() ? -1 : m_gizmoMode;
 }
 void Viewport::setGizmoMode(int mode) {
+    if (!m_builder && m_editor && mode>0 && m_editor->hasMultipleSelection()) mode=0;
     if (m_builder && (m_gizmoDragging || m_builder->gestureActive() || m_builder->drawing() ||
                       m_builderBox || m_builderHandleDrag))
         return;
     if (m_gizmoDragging)
-        finishGizmo(m_duplicateDrag);
+        finishGizmo(m_duplicateDrag || m_groupMove);
     if (auxiliaryGizmo()) {
         m_auxiliaryTool = mode < 0 ? QString() : m_builder->tool();
         m_builderControlKeys.clear();
@@ -326,6 +327,9 @@ QVariantMap Viewport::gizmoOverlay() const {
     // Selection handles are independent of the icon filter. Badge picking
     // reads this exact list, so suppressed icons never intercept a click.
     QVariantMap result{{"markers", creationOverlay()}, {"axes", axes}, {"mode", m_gizmoMode}};
+    // A batch only exposes transformations that can apply to the whole selection.
+    if (!m_builder && m_editor->hasMultipleSelection() &&
+        (m_gizmoMode!=0 || !m_editor->canMoveInstanceGroup())) return result;
     const bool vertical=kind=="crust" || kind=="sea";
     result["vertical"]=vertical;
     if (vertical && m_editor->tool()==-1) {
@@ -350,7 +354,7 @@ QVariantMap Viewport::gizmoOverlay() const {
         return result;
     if (m_gizmoDragging) {
         center = m_gizmoCenter;
-        if (m_duplicateDrag)
+        if (m_duplicateDrag || m_groupMove)
             center += m_duplicateDelta;
         else if (m_gizmoMode == 0)
             center += QVector3D(selected->x - m_gizmoInitial.x, selected->y - m_gizmoInitial.y,
@@ -479,6 +483,25 @@ int Viewport::hitGizmo(QPointF p, const QVariantMap &overlay) const {
     }
     return axis;
 }
+QString Viewport::instanceBadgeAt(QPointF p, const QVariantList &markers) const {
+    if (!m_showInstanceIcons || m_builder) return {};
+    QString closest;
+    double best = 15;
+    auto consider = [&](QPointF c, const QString &id, double radius) {
+        const auto distance = QLineF(p,c).length();
+        if (distance < radius && distance < best) {
+            closest = id;
+            best = distance;
+        }
+    };
+    for (const auto &item : markers) {
+        const auto m = item.toMap();
+        consider({m.value("x").toDouble(),m.value("y").toDouble()},m.value("id").toString(),
+                 2+12*m.value("scale",1.).toDouble());
+    }
+    for (const auto &[pos,id,radius] : m_denseTargets) consider(pos,id,radius);
+    return closest == "placement-preview" ? QString{} : closest;
+}
 bool Viewport::pressGizmo(QPointF p, bool duplicate) {
     if (!m_editor || (m_editor->assetBusy() &&
         (m_builder || (!m_editor->canDragTerrain() && !m_editor->canResumeNetworkDrag()))) || m_editor->terrainEditing())
@@ -492,21 +515,7 @@ bool Viewport::pressGizmo(QPointF p, bool duplicate) {
     const int axis = hitGizmo(p, overlay);
     if (duplicate && axis < 0) return false;
     if (axis < 0) {
-        QString closest;
-        double best = 15;
-        auto consider = [&](QPointF c, const QString &id, double radius) {
-            const auto distance = QLineF(p,c).length();
-            if (distance < radius && distance < best) {
-                closest = id;
-                best = distance;
-            }
-        };
-        for (const auto &item : overlay["markers"].toList()) {
-            const auto m = item.toMap();
-            consider({m.value("x").toDouble(),m.value("y").toDouble()},m.value("id").toString(),
-                     2+12*m.value("scale",1.).toDouble());
-        }
-        for (const auto &[pos,id,radius] : m_denseTargets) consider(pos,id,radius);
+        const auto closest = instanceBadgeAt(p, overlay["markers"].toList());
         if (!closest.isEmpty()) {
             m_editor->setSelectedNode(closest);
             m_editor->setTool(-1);
@@ -559,6 +568,9 @@ bool Viewport::pressGizmo(QPointF p, bool duplicate) {
         m_builder->beginGesture();
     else if (duplicate) {
         if (!m_editor->beginInstanceDuplicate()) return false;
+    } else if (m_editor->hasMultipleSelection()) {
+        if (m_gizmoMode != 0 || !m_editor->beginInstanceGroupMove()) return false;
+        m_groupMove = true;
     } else if (m_gizmoKind.isEmpty())
         m_editor->beginTerrainEdit();
     else
@@ -698,7 +710,7 @@ void Viewport::moveGizmo(QPointF p) {
             changes[keys[m_gizmoAxis]] = std::clamp(quantize(start[m_gizmoAxis] * (1 + t), 10), 1, scaleLimit);
     }
     QVariantMap now;
-    if (m_duplicateDrag) {
+    if (m_duplicateDrag || m_groupMove) {
         QVector3D shift(changes.value("x", i.x).toInt() - i.x,
                         changes.value("y", i.y).toInt() - i.y,
                         changes.value("z", i.z).toInt() - i.z);
@@ -710,7 +722,12 @@ void Viewport::moveGizmo(QPointF p) {
             m_duplicateDelta = shift;
             m_builder->previewTransform({{"x", shift.x()}, {"y", shift.y()}, {"z", shift.z()}});
         }
+        const bool changed = shift != m_duplicateDelta;
         m_duplicateDelta = shift;
+        if (m_groupMove && changed) {
+            m_editor->previewInstanceGroupMove(shift);
+            refreshIcons();
+        }
         now = {{"x", i.x + shift.x()}, {"y", i.y + shift.y()}, {"z", i.z + shift.z()}};
         update();
     } else if (m_gizmoKind.isEmpty()) {
@@ -783,7 +800,11 @@ void Viewport::finishGizmo(bool cancel) {
         if(!cancel && m_planeDelta)m_editor->setCrustThickness(m_gizmoInitial.y+63+m_planeDelta);
     } else if (m_builder)
         m_builder->endGesture(cancel || (duplicate && m_duplicateDelta.isNull()));
-    else if (duplicate)
+    else if (m_groupMove) {
+        m_groupMove = false;
+        m_editor->endInstanceGroupMove(cancel);
+        refreshIcons(true);
+    } else if (duplicate)
         m_editor->finishInstanceDuplicate(cancel ? QVector3D{} : m_duplicateDelta);
     else if (m_gizmoKind.isEmpty())
         m_editor->endTerrainEdit(cancel);

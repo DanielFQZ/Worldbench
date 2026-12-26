@@ -1505,6 +1505,79 @@ Editor::InstanceClipboard Editor::selectedInstances() const {
     return clip;
 }
 
+bool Editor::canMoveInstanceGroup() const {
+    if (m_selectedNode.isEmpty() || m_secondaryNodes.isEmpty()) return false;
+    // Queried during gizmo drawing. QList shares the secondary selection
+    // until the next change, so a stable frame needs no allocations.
+    if (m_groupMoveRevision == m_revision && m_groupMovePrimary == m_selectedNode &&
+        m_groupMoveSecondary == m_secondaryNodes) return m_groupMovable;
+    m_groupMoveRevision = m_revision;
+    m_groupMovePrimary = m_selectedNode;
+    m_groupMoveSecondary = m_secondaryNodes;
+    QSet<QString> pending(m_secondaryNodes.cbegin(), m_secondaryNodes.cend());
+    pending.insert(m_selectedNode);
+    if (pending.size() != m_secondaryNodes.size() + 1) return m_groupMovable = false;
+    for (const auto &p : m_world.creation.presets) pending.remove(p.id);
+    for (const auto &v : m_world.creation.volumes) pending.remove(v.id);
+    for (const auto &t : m_world.heights.instances)
+        if (!t.libraryOnly) pending.remove(t.id);
+    m_groupMovable = pending.isEmpty();
+    return m_groupMovable;
+}
+bool Editor::beginInstanceGroupMove() {
+    if (commandBusy() || exportBusy() || generatingTerrain() || !canMoveInstanceGroup()) return false;
+    const auto ids = selectedNodes();
+    m_instanceGroupMove = InstanceGroupMove{QSet<QString>(ids.cbegin(), ids.cend()), m_revision, {}};
+    emit placementChanged();
+    return true;
+}
+void Editor::previewInstanceGroupMove(QVector3D delta) {
+    if (!m_instanceGroupMove) return;
+    // All creation coordinates are bounded by 10^7 and terrain origins
+    // by 2*10^6. Reject unsafe floats before any integer conversion.
+    for (int axis = 0; axis < 3; ++axis) {
+        if (!std::isfinite(delta[axis]) || std::abs(delta[axis]) > 2e7f) {
+            m_instanceGroupMove->delta = {};
+            return;
+        }
+        delta[axis] = std::round(delta[axis]);
+    }
+    m_instanceGroupMove->delta = delta;
+}
+void Editor::endInstanceGroupMove(bool cancel) {
+    if (!m_instanceGroupMove) return;
+    const auto move = std::move(*m_instanceGroupMove);
+    m_instanceGroupMove.reset();
+    if (!cancel && !move.delta.isNull() && move.revision == m_revision &&
+        !commandBusy() && !exportBusy() && !generatingTerrain()) {
+        // Apply only at release. A rejected transform, including one invalid
+        // member, must leave both the selection and the undo stack untouched.
+        auto next = m_world.creation;
+        auto terrains = m_world.heights.instances;
+        qsizetype moved = 0;
+        bool movedTerrain = false;
+        for (auto &p : next.presets) if (move.ids.contains(p.id)) {
+            p.position += move.delta;
+            ++moved;
+        }
+        for (auto &v : next.volumes) if (move.ids.contains(v.id)) {
+            v.min += move.delta;
+            v.max += move.delta;
+            ++moved;
+        }
+        for (auto &t : terrains) if (!t.libraryOnly && move.ids.contains(t.id)) {
+            t.x += int(move.delta.x());
+            t.y += int(move.delta.y());
+            t.z += int(move.delta.z());
+            movedTerrain = true;
+            ++moved;
+        }
+        if (moved == move.ids.size())
+            commitCreation(std::move(next), "移动选中实例", movedTerrain ? &terrains : nullptr);
+    }
+    emit placementChanged();
+}
+
 bool Editor::beginInstanceDuplicate() {
     if (commandBusy() || exportBusy()) return false;
     m_dragInstances = selectedInstances();

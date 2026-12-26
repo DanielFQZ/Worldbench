@@ -33,7 +33,7 @@ Rectangle {
                     Label{text:editor.layerDetails.width+" × "+editor.layerDetails.depth;color:Theme.muted;font.pixelSize:11;Layout.fillWidth:true;elide:Text.ElideRight}
                     Repeater {
                         model:[{glyph:"move",hint:qsTr("位移 · W")},{glyph:"rotate",hint:qsTr("旋转 · E")},{glyph:"scale",hint:qsTr("局部轴缩放 · R")}]
-                        ViewportIconButton {required property var modelData;required property int index;objectName:"transformMode"+index;glyph:modelData.glyph;hint:modelData.hint;visible:editor.tool<7 && ((index===0 && ["terrain-foundation","scene-sea"].includes(editor.selectedNode))||editor.terrainDetails.valid||(editor.creationDetails.valid && !["roadNetworks","waterSystems"].includes(editor.creationDetails.kind) && (index===0 || !["waterNodes","roadNodes"].includes(editor.creationDetails.kind))));checkable:true;checked:viewport.gizmoMode===index;onClicked:{editor.tool=-1;viewport.gizmoMode=index;viewport.forceActiveFocus()}}
+                        ViewportIconButton {required property var modelData;required property int index;objectName:"transformMode"+index;glyph:modelData.glyph;hint:modelData.hint;visible:editor.tool<7 && (editor.selectedNodes.length>1 ? index===0 && editor.groupMovable : (index===0 && ["terrain-foundation","scene-sea"].includes(editor.selectedNode))||editor.terrainDetails.valid||(editor.creationDetails.valid && !["roadNetworks","waterSystems"].includes(editor.creationDetails.kind) && (index===0 || !["waterNodes","roadNodes"].includes(editor.creationDetails.kind))));checkable:true;checked:viewport.gizmoMode===index;onClicked:{editor.tool=-1;viewport.gizmoMode=index;viewport.forceActiveFocus()}}
                     }
                     ViewportIconButton {objectName:"snapToggle";glyph:"magnet";hint:qsTr("变换吸附 · 位移4格 / 旋转15° / 缩放10%（Ctrl临时开启）");checkable:true;checked:viewport.snapEnabled;onClicked:{viewport.snapEnabled=!viewport.snapEnabled;viewport.forceActiveFocus()}}
                     Rectangle{Layout.preferredWidth:1;Layout.preferredHeight:16;color:Theme.border;Layout.margins:5}
@@ -135,7 +135,7 @@ Rectangle {
             Connections {
                 target:editor
                 function onChanged(){
-                    if(viewport.gizmoMode!==0 && (["waterNodes","roadNodes"].includes(editor.creationDetails.kind) || ["terrain-foundation","scene-sea"].includes(editor.selectedNode)))viewport.gizmoMode=0
+                    if(viewport.gizmoMode!==0 && (editor.groupMovable || ["waterNodes","roadNodes"].includes(editor.creationDetails.kind) || ["terrain-foundation","scene-sea"].includes(editor.selectedNode)))viewport.gizmoMode=0
                 }
             }
             CreationBoundsOverlay {anchors.fill:parent;viewport:viewport;visible:editor.tool<7}

@@ -442,6 +442,7 @@ class Renderer final : public QQuickRhiItemRenderer {
     std::vector<QPointF> m_capPoints;
     std::vector<std::array<int, 3>> m_capTriangles;
     QVector3D m_duplicateOffset;
+    bool m_groupMove = false;
     wb::MeshPtr m_buildingMesh;
     QMatrix4x4 m_buildingMatrix;
     std::vector<wb::MeshPtr> m_buildingTiles;
@@ -829,7 +830,8 @@ class Renderer final : public QQuickRhiItemRenderer {
             const bool duplicate = selected && !m_duplicateOffset.isNull() && !m_builderActive;
             // Transition controls generation strength, not a second selectable volume.
             const auto ring=v.polygonPoints();
-            prism(ring, v.min.y(), v.max.y(), pose, selected, active, material);
+            if (!m_groupMove || !duplicate)
+                prism(ring, v.min.y(), v.max.y(), pose, selected, active, material);
             if (active)
                 m_contact.append(vertices,v,material ? QVector3D(1.f,.78f,.42f) : QVector3D(.44f,.89f,.74f),
                                  viewport.editor()->world(),m_requestedScene,viewport.editor()->revision());
@@ -989,7 +991,8 @@ class Renderer final : public QQuickRhiItemRenderer {
             const auto &creation = v->editor()->renderCreation();
             m_creation.presets = creation.presets;
             m_creation.assets = creation.assets;
-            m_duplicateOffset = v->duplicateOffset();
+            m_groupMove = !v->groupMoveOffset().isNull();
+            m_duplicateOffset = m_groupMove ? v->groupMoveOffset() : v->duplicateOffset();
             updateBounds(*v);
             m_environment = v->editor()->world().environment.lighting();
             m_desiredSea = wb::liquidSurface(v->editor()->seaLevel());

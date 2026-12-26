@@ -11,8 +11,9 @@ Rectangle {
     property bool receiving: false
     property real zoom: 1
     readonly property real inverse: 1 / Math.max(.15, zoom)
-    readonly property real textScale: Math.min(1.65, Math.max(.85, inverse))
-    readonly property real headerHeight: Math.min(height, Math.max(34, 22 * inverse))
+    readonly property real textScale: Math.min(3, Math.max(.85, inverse))
+    readonly property bool showLabel: zoom >= Theme.graphLabelZoom
+    readonly property real headerHeight: Math.min(height, Theme.graphHeaderHeight(zoom))
     readonly property real handleSize: Math.max(14, 14 * inverse)
     implicitWidth: 440
     implicitHeight: 272
@@ -30,11 +31,11 @@ Rectangle {
         height: frame.headerHeight - y
         radius: frame.radius
         color: Qt.rgba(frame.accent.r,frame.accent.g,frame.accent.b,.17)
-        visible: frame.zoom >= .32 || frame.selected || frame.receiving
+        visible: frame.showLabel || frame.selected || frame.receiving
     }
     Text {
         id: heading
-        visible: frame.zoom >= .32
+        visible: frame.showLabel
         x: 12 * frame.textScale
         width: Math.max(0, frame.width - 2*x)
         y: (frame.headerHeight-height)/2
@@ -58,12 +59,15 @@ Rectangle {
         x: heading.x
         width: heading.width
         y: frame.headerHeight + 6
-        visible: frame.zoom >= .32 && !!text
+        // Groups reserve 152 scene units above their first member.
+        height: Math.max(0, Math.min(frame.height,148) - y)
+        clip: true
+        visible: frame.showLabel && !!text
         font.pixelSize: Math.round(13*frame.textScale)
         textFormat: Text.PlainText
         text: frame.description
         color: Theme.text
-        maximumLineCount: frame.zoom >= .65 ? 4 : 2
+        maximumLineCount: frame.zoom >= Theme.graphCardZoom ? 4 : 2
         elide: Text.ElideRight
         wrapMode: Text.Wrap
     }

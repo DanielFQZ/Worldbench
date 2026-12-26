@@ -13,6 +13,9 @@ OutlinerList {
     property var members: Object.create(null)
     property var order: []
     property string scope: ""
+    property string locatedId: ""
+    property string pendingReveal: ""
+    signal revealRequested(string id)
     property int shortcutRevision: 0
     readonly property var selection: Array.from(editor.selectedNodes)
     readonly property var picked: new Set(selection)
@@ -39,6 +42,8 @@ OutlinerList {
             scope=key
             collapsed=Object.create(null)
             anchorId=""
+            pendingReveal=""
+            locatedId=""
             context.close()
             rename.close()
         }
@@ -102,11 +107,50 @@ OutlinerList {
             editor.selectSceneNode(id,ctrl)
         }
     }
-    function showMenu(id) {
+    function showMenu(id, y) {
         const folder=members[id]
-        if(folder || !picked.has(id))selectRow(id,0)
+        if(id && (folder || !picked.has(id)))selectRow(id,0)
+        context.fromViewport=false
         context.target=id
-        context.popup()
+        context.popupBeside(list,y)
+    }
+    function showViewportMenu(id, view, position) {
+        // The viewport already resolved the selection. Look up the exact hit,
+        // even when a different member of the selection is active.
+        refreshNodes()
+        if(!sources[id] || !picked.has(id))return
+        context.fromViewport=true
+        context.target=id
+        context.popup(view,position.x,position.y)
+    }
+    function revealRow(id) {
+        if(!sources[id])return
+        const parentId=owners[id]?.id || sources[id].parent
+        if(parentId && collapsed[parentId])toggle(parentId)
+        pendingReveal=id
+        Qt.callLater(positionTarget)
+    }
+    function positionTarget() {
+        if(!pendingReveal || !visible || width<=0 || height<=0)return
+        const id=pendingReveal
+        pendingReveal=""
+        for(let i=0;i<rows.count;++i) {
+            if(rows.get(i).nodeId!==id)continue
+            cancelFlick()
+            forceLayout()
+            positionViewAtIndex(i,ListView.Center)
+            locatedId=id
+            clearLocation.restart()
+            return
+        }
+    }
+    onVisibleChanged: if(visible && pendingReveal)Qt.callLater(positionTarget)
+    onWidthChanged: if(pendingReveal)Qt.callLater(positionTarget)
+    onHeightChanged: if(pendingReveal)Qt.callLater(positionTarget)
+    Timer {
+        id: clearLocation
+        interval: 1800
+        onTriggered: list.locatedId=""
     }
     function store(next) {
         if(editor.setOutlineGroups(next))refreshNodes()
@@ -149,6 +193,7 @@ OutlinerList {
         depth: nodeDepth
         branch: nodeBranch
         expanded: !list.collapsed[nodeId]
+        located: list.locatedId===nodeId
         highlighted: folder ? !!list.members[nodeId]?.every(id=>list.picked.has(id)) : list.picked.has(nodeId)
         ink: nodeKind==="environment" ? Theme.warning : nodeActive || folder || list.instance(list.sources[nodeId]) ?
              Theme.accent : nodeKind.startsWith("road-") ? "#ebc598" : nodeKind.startsWith("water-") ? "#89cde5" : Theme.secondary
@@ -159,7 +204,7 @@ OutlinerList {
         eyeHint: nodeKind==="environment" ? (shown ? qsTr("关闭此预览效果") : qsTr("开启此预览效果")) :
                  (shown ? qsTr("隐藏（同时停用生成）") : qsTr("显示并启用"))
         onSelectedWith: modifiers=>list.selectRow(nodeId,modifiers)
-        onMenuRequested: list.showMenu(nodeId)
+        onMenuRequested: list.showMenu(nodeId, mapToItem(list,0,height/2).y)
         onExpansionRequested: list.toggle(nodeId)
         onVisibilityRequested: editor.setNodeVisible(nodeId,!nodeVisible)
     }
@@ -167,8 +212,7 @@ OutlinerList {
         acceptedButtons: Qt.RightButton
         onTapped: eventPoint=>{
             if(list.indexAt(eventPoint.position.x,eventPoint.position.y+list.contentY)<0){
-                context.target=""
-                context.popup()
+                list.showMenu("",eventPoint.position.y)
             }
         }
     }
@@ -176,6 +220,7 @@ OutlinerList {
         id: context
         objectName: "outlineMenu"
         property string target: ""
+        property bool fromViewport: false
         readonly property var source: list.sources[target]
         readonly property var folder: list.groups.find(g=>g.id===target) || null
         readonly property bool applicable: list.editable && list.selection.length>0 &&
@@ -235,6 +280,15 @@ OutlinerList {
             }
         }
         MenuSeparator {}
+        ContextAction {
+            objectName: "viewportLocateOutline"
+            glyph: "focus"
+            text: qsTr("在大纲中定位")
+            visible: context.fromViewport
+            height: visible ? implicitHeight : 0
+            enabled: visible && !!context.source
+            onTriggered: list.revealRequested(context.target)
+        }
         ContextAction {
             objectName: "outlineLocate"
             glyph: "search"

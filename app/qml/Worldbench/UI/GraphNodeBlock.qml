@@ -2,21 +2,21 @@ import QtQuick
 import QtQuick.Controls
 import "Theme.js" as Theme
 
-// The rectangle is the wire anchor. Its caption stays at screen size below
-// the block even when an enclosing graph scales the entire item tree.
+// The rectangle anchors wires. Keep the light and caption in one centered
+// row, fitting the gap between nodes at the lowest labelled zoom.
 Rectangle {
     id: block
     required property string title
     property color accent: Theme.accent
     property bool selected: false
-    property bool showLabel: true
+    property bool showLabel: zoom >= Theme.graphLabelZoom
     property real zoom: 1
     property int inputCount: 1
     property real footprintWidth: 202
     // Reclaim the side gutters as inputs are added. Even large macros stay
     // inside the full card footprint, keeping neighbouring columns clear.
     function insetForInputs(count) { return 26 / Math.max(1, count) }
-    property real captionWidth: width + 80
+    property real captionWidth: footprintWidth
     property string hint: ""
     property alias buildState: light.buildState
     property alias tipsEnabled: light.tipsEnabled
@@ -39,32 +39,39 @@ Rectangle {
     border.width: Math.max(1, Math.min(Math.floor(height / 4), Math.round((selected ? 2 : 1.3) / zoom)))
     Accessible.name: title
     Item {
+        id: captionRow
         visible: block.showLabel
         anchors.top: parent.bottom
         anchors.horizontalCenter: parent.horizontalCenter
+        anchors.alignWhenCentered: false
         transformOrigin: Item.Top
-        scale: block.unit
-        width: caption.width
-        height: 16
+        scale: block.unit * Theme.graphCaptionScale(block.zoom)
+        readonly property real available: block.captionWidth / scale
+        readonly property real gap: 3
+        width: light.width + gap + caption.width
+        height: Theme.graphCaptionHeight
         NodeBuildLight {
             id: light
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: parent.top
-            anchors.bottomMargin: Math.max(1,block.height*block.zoom/2 - height/2)
-            anchors.horizontalCenterOffset: -block.width*block.zoom/2 + 14
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.alignWhenCentered: false
             width: 9
             height: width
         }
         Text {
             id: caption
+            anchors.left: light.right
+            anchors.leftMargin: captionRow.gap
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.min(implicitWidth+2, Math.max(1,block.captionWidth*block.zoom))
+            anchors.alignWhenCentered: false
+            height: parent.height
+            verticalAlignment: Text.AlignVCenter
+            width: Math.min(implicitWidth+2, Math.max(1, captionRow.available-light.width-captionRow.gap))
             horizontalAlignment: Text.AlignHCenter
             fontSizeMode: Text.HorizontalFit
             minimumPixelSize: 10
             text: block.title
             textFormat: Text.PlainText
-            font.pixelSize: Theme.smallFontSize
+            font.pixelSize: block.zoom < .26 ? 11 : Theme.smallFontSize
             color: block.selected ? "#ffffff" : Theme.text
             style: Text.Outline
             styleColor: Theme.field

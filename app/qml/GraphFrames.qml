@@ -1,4 +1,5 @@
 import QtQuick
+import "Theme.js" as Theme
 
 Item {
     id: frameModel
@@ -110,7 +111,7 @@ Item {
         if(!f)return false
         const size=Math.max(14,14/board.zoom)
         const corner=f.id===selected && q.x>=f.x+f.width-size && q.y>=f.y+f.height-size
-        if(!corner && q.y>f.y+Math.max(34,22/board.zoom))return false
+        if(!corner && q.y>f.y+Theme.graphHeaderHeight(board.zoom))return false
         if((m.modifiers & Qt.ControlModifier) && board.picked.length){takeSelection(f);return true}
         board.choose([])
         selected=f.id

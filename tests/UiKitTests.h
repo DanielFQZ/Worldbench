@@ -18,10 +18,16 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
 
             WB.WorkbenchWindow {
                 width: 256; height: 400
+                property real graphZoom: .20
+                property bool labelsShown: node.showLabel && group.showLabel
+                property bool overview: !node.showLabel && !group.showLabel
                 property bool valid: heading.height === WB.Theme.headingHeight + 1 &&
                     spin.implicitHeight === WB.Theme.controlHeight &&
                     card.implicitHeight === WB.Theme.placementHeight &&
                     row.implicitHeight === WB.Theme.outlinerHeight && node.buildLight.buildState === "built" && group.description === notes.text &&
+                    node.label.x > node.buildLight.x + node.buildLight.width &&
+                    node.label.width < node.label.implicitWidth &&
+                    node.label.parent.width * node.label.parent.scale <= node.footprintWidth + .01 &&
                     light.buildState === "pending" && spin.value === 24 && WB.Arithmetic.calculate("(32+4)/3") === 12
                 WB.ToolHeading {
                     id: heading
@@ -42,7 +48,11 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                     WB.WorkbenchTextArea { id: notes; text: "Line one\nLine two" }
                     WB.GraphGroupFrame {
                         id: group; title: "Sources"; description: notes.text
-                        WB.GraphNodeBlock { id: node; title: "Noise"; buildState: "built" }
+                        zoom: graphZoom
+                        WB.GraphNodeBlock {
+                            id: node; title: "Long procedural terrain erosion pass"; buildState: "built"
+                            nodeKind: "multiply"; inputCount: 2; zoom: graphZoom
+                        }
                         WB.NodeBuildLight { id: light }
                     }
                     WB.WorkbenchComboBox { model: ["a","b"] }
@@ -64,6 +74,9 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
         check(component.isReady(), "an external QML engine can import Worldbench.UI 1.0");
         std::unique_ptr<QObject> standalone(component.create());
         check(standalone && standalone->property("valid").toBool(), "standalone controls share metrics and arithmetic");
+        check(standalone->property("labelsShown").toBool(), "group and node names remain at 20 percent");
+        standalone->setProperty("graphZoom",.19);
+        check(standalone->property("overview").toBool(), "overview hides both group and node labels");
         standalone.reset();
         check(warnings.isEmpty(), "standalone UI module has no context or binding warnings");
     }

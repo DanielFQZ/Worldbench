@@ -118,6 +118,10 @@ struct Markers {
             }
             if (points.size()>2 && !simplePolygon(shape.points)) return fail("多边形不得自交、重复顶点或缺少面积");
             auto field=[&](const char *key,int fallback) { return m.contains(key)?m[key].toInt(1000000000):fallback; };
+            if (kind=="note") {
+                const int offset=field("iconHeight",0);
+                if (offset<0 || offset>1024) return fail("图标离地高度须为 0 到 1024 格之间的整数");
+            }
             shape.priority=field("priority",0);
             if (shape.priority < -1000000 || shape.priority > 1000000) return fail("标记优先级超出范围");
             if (kind=="spawn") {

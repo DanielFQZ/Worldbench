@@ -238,6 +238,25 @@ int main(int argc, char **argv) {
                   "resizing a frame leaves the recipe intact");
             if(qEnvironmentVariableIsSet("WB_CHROME_EVIDENCE"))
                 check(window->grabWindow().save(qEnvironmentVariable("WB_CHROME_EVIDENCE")+"/terrain-group.png"),"group capture");
+            const auto frameZoom=canvas->property("zoom");
+            const auto framePan=canvas->property("pan");
+            const auto resizedFrame=group();
+            backdrop=area("groupFrame_"+resizedFrame["id"].toString());
+            check(backdrop,"resized group remains on the graph");
+            canvas->setProperty("zoom",.20);
+            canvas->setProperty("pan",QPointF(canvas->width()/2-.20*(backdrop->x()+backdrop->width()/2),
+                                             canvas->height()/2-.20*(backdrop->y()+backdrop->height()/2)));
+            check(backdrop->property("showLabel").toBool() && area("pcgBlockLabel_shore") &&
+                  area("pcgBlockLight_shore"),"terrain frame and member labels at 20 percent");
+            if(qEnvironmentVariableIsSet("WB_CHROME_EVIDENCE"))
+                check(window->grabWindow().save(qEnvironmentVariable("WB_CHROME_EVIDENCE")+"/terrain-group-twenty.png"),
+                      "terrain group and node labels at the compact threshold");
+            canvas->setProperty("zoom",.19);
+            check(!backdrop->property("showLabel").toBool() && area("pcgBlock_shore") &&
+                  !area("pcgBlockLabel_shore") && !area("pcgBlockLight_shore") && group()==resizedFrame,
+                  "terrain overview keeps frame geometry without captions");
+            canvas->setProperty("zoom",frameZoom);
+            canvas->setProperty("pan",framePan);
             QTest::keyClick(window,Qt::Key_Delete);
             check(frames().isEmpty() && editor.terrainGraph(id)==beforeMove,"dissolve group without deleting members");
             editor.undo();

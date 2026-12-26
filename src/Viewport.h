@@ -201,6 +201,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     Q_INVOKABLE void setGizmoMode(int mode);
     bool gizmoDragging() const { return m_gizmoDragging; }
     QVector3D duplicateOffset() const { return m_duplicateDrag ? m_duplicateDelta : QVector3D{}; }
+    QVector3D groupMoveOffset() const { return m_groupMove ? m_duplicateDelta : QVector3D{}; }
     bool snapEnabled() const { return m_snapEnabled; }
     void setSnapEnabled(bool enabled);
     Editor *editor() const { return m_editor; }
@@ -214,6 +215,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     }
     Q_INVOKABLE void frameWorld();
     Q_INVOKABLE QVariantMap partitionCamera() const;
+    Q_INVOKABLE QVariantMap mapMarkerDrag(QPointF start, QPointF current, int x, int z, int iconHeight) const;
     Q_INVOKABLE QVariantMap mapMarkerPoint(QPointF point, bool allowGap) const;
     Q_INVOKABLE double mapMarkerHeight(int x, int z, bool spawn) const;
     Q_INVOKABLE QVariantList mapMarkerPath(const QVariantList &corners, bool closed, int budget) const;
@@ -250,6 +252,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     void iconProjectionChanged();
     void volumePreviewChanged();
     void cameraChanged();
+    void instanceMenuRequested(QString id, QPointF position);
     void navigationSourceChanged();
     void navigationSettingsChanged();
     void navigationBindingsChanged();
@@ -439,6 +442,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     struct DenseTarget { QPointF pos; QString id; float radius; };
     mutable std::vector<DenseTarget> m_denseTargets;
     static QVector3D gizmoAnchor(const wb::TerrainInstance &i);
+    QVector3D m_iconGroupOffset;
     void refreshIcons(bool force = false);
     int m_renderScale = 100, m_shadowQuality = 2;
     int m_rendererMode = 0, m_rendererStatus = 0;
@@ -482,6 +486,10 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     QString m_auxiliaryTool;
     bool m_gizmoDragging = false;
     bool m_duplicateDrag = false, m_duplicatePrepared = false;
+    bool m_groupMove = false, m_instanceMenuPending = false;
+    QPointF m_instanceMenuStart;
+    float m_instanceMenuTravel = 0;
+    QString instanceBadgeAt(QPointF point, const QVariantList &markers) const;
     QVector3D m_duplicateDelta;
     QPointF m_gizmoStart, m_gizmoScreenCenter, m_gizmoScreenAxis;
     QPointF m_gizmoPlaneU, m_gizmoPlaneV, m_gizmoLast;
