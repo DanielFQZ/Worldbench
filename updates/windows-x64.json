@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.2.0-pre.6",
+      "tag_name": "v1.2.0-pre.7",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.6",
-      "body": "Worldbench 1.2.0-pre.6 是 Windows x64 预览版。升级前请先保存当前场景并备份整个项目目录。\n\n- 优化近地飞行和转向时的图标遮挡检查与阴影更新。标记、PCG 和地表材质的编辑控件随相机同步移动。\n- 矩形和多边形范围统一线宽及颜色，移除矩形内侧重复线框，保持原有生成范围和过渡效果。\n- 地名、圈地与生物群系标记直接在可见地形和水面着色，改善陡坡穿过填色的问题。\n- 统一分区、标记和其他场景工具的标题及按钮布局。仓库提供独立 QML 模块 [Worldbench.UI](https://github.com/DanielFQZ/Worldbench/tree/v1.2.0-pre.6/app/qml/Worldbench/UI) 和使用示例。\n\n通过「帮助 → 检查更新」升级，也可以下载下方安装包。便携版请完整解压 ZIP。\n\n[测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.6/TESTING.md) · [开发文档](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.6/DEVELOPMENT.md) · [Wicked Engine](https://github.com/turanszkij/WickedEngine)",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.7",
+      "body": "Worldbench 1.2.0-pre.7 是 Windows x64 预览版。本次调整覆盖地形、地表材质和 PCG 节点编辑器。\n\n- 画布恢复紧凑节点。单击节点后，在右侧「节点信息」查看预览、修改参数和编辑形状。可拖动分隔条调整面板宽度。\n- 打开图时沿用保存的布局，不再为了展开预览而把节点向下推。已经手动拉开的间距会保留，可按 Home 显示全部，按 F 聚焦所选。\n- 只为当前节点请求预览。保留端口吸附、改接、右键断线、宏编辑和 3D 预览导航设置。\n\n升级前请先保存并备份完整项目目录。1.1.0 无法读取新的分区格式，早期预览版可能丢失多边形轮廓。通过「帮助 → 检查更新」升级，也可以下载安装器或完整解压便携版 ZIP。\n\n[测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.7/TESTING.md) · [开发文档](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0-pre.7/DEVELOPMENT.md) · [Wicked Engine](https://github.com/turanszkij/WickedEngine)",
       "assets": [
         {
-          "name": "Worldbench-1.2.0-pre.6-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.6/Worldbench-1.2.0-pre.6-setup.exe",
-          "size": 51713280,
-          "digest": "sha256:829a74c84e59cabe5178d5572e5c16eb2f9f996eaa8787fb797d414604b0de08"
+          "name": "Worldbench-1.2.0-pre.7-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.7/Worldbench-1.2.0-pre.7-setup.exe",
+          "size": 51709504,
+          "digest": "sha256:ea04f6f0fdee6f6e634619a7215f3d16324929c69806f2694e9edcbc9033e7a2"
         },
         {
-          "name": "Worldbench-1.2.0-pre.6-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.6/Worldbench-1.2.0-pre.6-win-x64.zip",
-          "size": 65846956,
-          "digest": "sha256:8a8d60562e869d74c51c4dc48e95eb900ed07c0b8104f2baf881657394775110"
+          "name": "Worldbench-1.2.0-pre.7-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0-pre.7/Worldbench-1.2.0-pre.7-win-x64.zip",
+          "size": 65846959,
+          "digest": "sha256:abc8848226e4a2e09432538918a215c34278e37aac1816292b90337976acc19d"
         }
       ]
     }
