@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.2.0",
+      "tag_name": "v1.3.0-pre.1",
       "draft": false,
-      "prerelease": false,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0",
-      "body": "Worldbench 1.2.0 正式版 · Windows x64\n\n### 从 1.1.0 升级\n\n- 一个项目可包含多个场景，共用项目资产。可以在视口里拼接分区、调整基础地面和海面高度。\n- 在地形上标记出生点、地名、生物群系和 WorldGuard 区域。可逐点编辑地表材质和 PCG 范围的多边形轮廓。\n- 节点图支持编组、构建状态和分级缩放。视口按 Shift 多选，大纲按 Ctrl 多选、Shift 连选。支持整组移动和拖动预览。\n- 优化大地图水面网格和显存使用，保留所有启用分区的远景。选择 Wicked + DXR 后，俯瞰时可以显示「Wicked · 远景」，靠近地面后在支持的设备上启用近景光追。\n\n### 从 1.2.0-pre.12 升级\n\n沿用 pre.12 的编辑器功能与项目格式。正式版可直接通过「帮助 → 检查更新」安装。\n\n升级前请保存修改并备份整个项目目录。1.1.0 无法读取新版分区，早期预览版可能丢失多边形轮廓。首次安装请下载 setup.exe，使用便携版请完整解压 win-x64.zip。Minecraft Java 资源与导出版本为 1.20.1。\n\n[测试单](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0/TESTING.md) · [开发记录](https://github.com/DanielFQZ/Worldbench/blob/v1.2.0/DEVELOPMENT.md) · [Wicked Engine](https://github.com/turanszkij/WickedEngine)",
+      "prerelease": true,
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.1",
+      "body": "Worldbench 1.3.0-pre.1 · Windows x64 预览版\n\n请先备份整个工程目录。旧图保留参数、连线和已保存的地形，重新构建时统一采用新算法。地形、材质和植被分布可能变化。回到 1.2.0 请打开备份。\n\n- 重做噪声与地貌、平滑与滤镜、风化侵蚀、水文、坡面选区和颜色合成。世界尺度积雪可同时输出雪面、厚度与覆盖率，接到地表材质、散布和方块导出。\n- [下载 73 块可编辑地形与离线导览](https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.1/Worldbench-1.3.0-pre.1-Terrain-Gallery.zip)。解压后用新版打开 Worldbench-Terrain-Gallery.wbench，在 Gallery.html 按编号查看位置、材质与 World Machine 差异。\n- 算法独立实现。水文和侵蚀为网格近似，暂不跨实例搬运积雪，雪块不自动切分薄层。未验证与 World Machine 逐像素一致。\n\n在 1.2.0 选择「检查更新 → 立即更新」。首次安装选 setup.exe，便携版请完整解压 win-x64.zip。安装器为项目自签名。\n\n[测试单](https://github.com/DanielFQZ/Worldbench/blob/main/TESTING.md) · [开发记录](https://github.com/DanielFQZ/Worldbench/blob/main/DEVELOPMENT.md) · [Wicked Engine](https://github.com/turanszkij/WickedEngine)\n",
       "assets": [
         {
-          "name": "Worldbench-1.2.0-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0/Worldbench-1.2.0-setup.exe",
-          "size": 51772336,
-          "digest": "sha256:1ff73c519a92629513151792bd1341b956baf128aa17da409d7b46c12d9c7301"
+          "name": "Worldbench-1.3.0-pre.1-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.1/Worldbench-1.3.0-pre.1-setup.exe",
+          "size": 51820696,
+          "digest": "sha256:28961795a4d00092c2d5cd9d71d61b9415d719ff38056a315f8c6355f307c194"
         },
         {
-          "name": "Worldbench-1.2.0-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.2.0/Worldbench-1.2.0-win-x64.zip",
-          "size": 67188624,
-          "digest": "sha256:6f6662cc2abbacbedd7fafb6ff72379341e0a8133bf0edb945a56062c0cdfb27"
+          "name": "Worldbench-1.3.0-pre.1-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.1/Worldbench-1.3.0-pre.1-win-x64.zip",
+          "size": 67258192,
+          "digest": "sha256:deb0f0ad572c91f8bfe25b941d2a9f1e5016a898a908fe81e49ce5df9f6268a5"
         }
       ]
     }
