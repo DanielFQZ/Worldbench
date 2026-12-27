@@ -2,6 +2,11 @@
   "code": "en",
   "name": "English",
   "translations": {
+    "显示选材和层厚输入": "Show material and thickness inputs",
+    "显示结构选择输入": "Show structure selection input",
+    "格内抖动": "Cell jitter",
+    "基础方块权重": "Base block weight",
+    "聚集强度": "Clustering strength",
     "方块外壳 · SCHEM": "Block shell · SCHEM",
     "按雪厚铺雪块和薄雪（替换表层）": "Replace surface with snow blocks and layers by depth",
     "坐标生成器": "Coordinates",

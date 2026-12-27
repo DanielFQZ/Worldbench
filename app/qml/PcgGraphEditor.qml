@@ -66,7 +66,13 @@ Rectangle {
  }
  GraphMacros {id:macros;host:root;board:canvasView}
  readonly property alias macroTools:macros
+ property string extendedOutput:""
  function nodeSpec(n) {
+     if(!terrainMode && ["output_surface","output_scatter"].includes(n?.type) && extendedOutput!==n.id) {
+         const full=spec(n.type)
+         return Object.assign({},full,{inputs:full.inputs.filter(p=>p==="value" ||
+             (graph.connections||[]).some(c=>c.toNode===n.id && c.toPort===p))})
+     }
      if(terrainMode && ["perlin","fractal","ridge","radial","shapes"].includes(n?.type) && selected!==n.id) {
          const full=spec(n.type)
          return Object.assign({},full,{inputs:full.inputs.filter(p=>!["u","v"].includes(p) ||

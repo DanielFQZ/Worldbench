@@ -295,6 +295,13 @@ ColumnLayout {
        onClicked:body.host.exportBitmap(body.nodeId,bitmapMode.currentIndex)
       }
      }
+     WorkbenchCheckBox {
+      visible:!body.host.terrainMode && ["output_surface","output_scatter"].includes(body.current?.type)
+      Layout.leftMargin:body.padding
+      text:body.current?.type==="output_surface"?qsTr("显示选材和层厚输入"):qsTr("显示结构选择输入")
+      checked:body.host.extendedOutput===body.nodeId
+      onToggled:body.host.extendedOutput=checked?body.nodeId:""
+     }
      Repeater {
       id:numericFields
       // Keep editors alive when the values or node positions change.

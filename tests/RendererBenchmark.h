@@ -258,11 +258,16 @@ static void rendererBenchmark(Editor &e, Viewport *v, QQuickWindow &window, cons
         capture("landforms",-300,348,shift-217,0,-48);
         capture("weather",624,304,shift+147,0,-42);
         capture("masks",-266,300,shift+490,0,-50);
-        for(const auto &plot:w.heights.instances) {
+        // Changing the environment while capturing may replace the world.
+        // Retain the original camera targets across all three captures.
+        const auto plots=w.heights.instances;
+        for(const auto &plot:plots) {
             if(plot.name.contains("矢量投影与悬崖"))capture("cliffs",plot.x+96,246,plot.z+245,0,-48);
             if(plot.name.endsWith("河流"))capture("river",plot.x+96,246,plot.z+245,0,-48);
             if(plot.name.endsWith("法线合成"))capture("normals",plot.x+96,246,plot.z+245,0,-48);
         }
+        check(report.contains("cliffs") && report.contains("river") && report.contains("normals"),
+              "gallery close-ups present");
         check(!fallbackCount,"terrain gallery must settle");
         return;
     }
