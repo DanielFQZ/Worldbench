@@ -262,9 +262,9 @@ static void rendererBenchmark(Editor &e, Viewport *v, QQuickWindow &window, cons
         // Retain the original camera targets across all three captures.
         const auto plots=w.heights.instances;
         for(const auto &plot:plots) {
-            if(plot.name.contains("矢量投影与悬崖"))capture("cliffs",plot.x+96,246,plot.z+245,0,-48);
-            if(plot.name.endsWith("河流"))capture("river",plot.x+96,246,plot.z+245,0,-48);
-            if(plot.name.endsWith("法线合成"))capture("normals",plot.x+96,246,plot.z+245,0,-48);
+            if(plot.id=="sample-85" || plot.name.startsWith("85 ·"))capture("cliffs",plot.x+96,246,plot.z+245,0,-48);
+            if(plot.id=="sample-91" || plot.name.startsWith("91 ·"))capture("river",plot.x+96,246,plot.z+245,0,-48);
+            if(plot.id=="sample-99" || plot.name.startsWith("99 ·"))capture("normals",plot.x+96,246,plot.z+245,0,-48);
         }
         check(report.contains("cliffs") && report.contains("river") && report.contains("normals"),
               "gallery close-ups present");
