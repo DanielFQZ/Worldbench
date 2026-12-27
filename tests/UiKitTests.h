@@ -63,7 +63,7 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                         zoom: graphZoom
                         WB.GraphNodeBlock {
                             id: node; title: "Long procedural terrain erosion pass"; buildState: "built"
-                            objectName: "multiPort"; nodeKind: "multiply"; inputCount: 2; outputCount: 3; zoom: graphZoom
+                            objectName: "multiPort"; nodeKind: "snow_world_v1"; inputCount: 2; outputCount: 3; zoom: graphZoom
                         }
                         WB.NodeBuildLight { id: light }
                     }

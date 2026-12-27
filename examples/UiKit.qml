@@ -138,8 +138,8 @@ WB.WorkbenchWindow {
                         width: 84
                         captionWidth: width
                         outputCount: index===1 ? 3 : 1
-                        nodeKind: ["perlin", "erosion", "output_height"][index]
-                        title: [qsTr("噪声"), qsTr("侵蚀"), qsTr("高度输出")][index]
+                        nodeKind: ["perlin", "snow_world_v1", "output_height"][index]
+                        title: [qsTr("噪声"), qsTr("积雪与滑移 · 世界尺度"), qsTr("高度输出")][index]
                         buildState: modelData
                         accent: ["#64b794", "#7ba8e7", "#df887c"][index]
                     }
