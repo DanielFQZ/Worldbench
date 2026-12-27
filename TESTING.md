@@ -1,8 +1,8 @@
 # Worldbench 1.3.0-pre.2 · ET 体验单
 
-本轮起点 71da0ca，候选标签 v1.3.0-pre.2。完整发布验证进行中。上轮 ES 已原样归档，用户尚未验收。
+[预览版 v1.3.0-pre.2 已发布](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.2)，源码 3f6815e，更新清单 e150c7a。51 组自动检查通过。已从 1.2.0 和 pre.1 的独立副本通过软件内更新下载安装并重启。上轮 ES 已原样归档，用户尚未验收。
 
-从「帮助 → 检查更新」安装预览版。下载同版 Terrain Gallery 并解压，打开 Gallery.html 看实景和编号，再打开同目录的 Worldbench-Terrain-Gallery.wbench。建议只在副本里改旧工程。每行十块，最后一行六块，旧版编号不变。建议先看 85、91、99 号近景。反馈时发编号和一张效果图即可。
+从「帮助 → 检查更新」安装预览版。下载[同版 Terrain Gallery](https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.2/Worldbench-1.3.0-pre.2-Terrain-Gallery.zip) 并解压，打开 Gallery.html 看实景和编号，再打开同目录的 Worldbench-Terrain-Gallery.wbench。建议只在副本里改旧工程。每行十块，最后一行六块，旧版编号不变。建议先看 85、91、99 号近景。反馈时发编号和一张效果图即可。
 
 |编号|操作|观察位置|
 |---|---|---|
