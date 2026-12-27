@@ -82,6 +82,10 @@ static void checkNavigation(Viewport *scene, Viewport *view) {
             const auto rotation = view->cameraState()["yaw"].toDouble()-yaw;
             if (shift == shiftOrbit) {
                 const QVector4D p(pivot,1);
+                if (std::abs(rotation-4.8)>=.001 || view->orbitPivot()!=pivot ||
+                    ((before*p).toVector3DAffine()-(view->viewProjection()*p).toVector3DAffine()).length()>=.001)
+                    qWarning() << "Orbit input:" << start << end << rotation << view->hasActiveFocus()
+                               << view->size() << pivot << view->orbitPivot() << window->activeFocusItem();
                 check(std::abs(rotation-4.8)<.001 && view->orbitPivot()==pivot &&
                       ((before*p).toVector3DAffine()-(view->viewProjection()*p).toVector3DAffine()).length()<.001,
                       "middle orbit uses main sensitivity and holds the pivot under the cursor");

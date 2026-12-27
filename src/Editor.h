@@ -158,6 +158,9 @@ class Editor : public QObject {
     QString defaultProjectsPath() const;
     Q_INVOKABLE void setLibraryScope(const QString &scope);
     Q_INVOKABLE void forgetRecentProject(const QString &path);
+    Q_INVOKABLE bool revealRecentProject(const QString &path);
+    Q_INVOKABLE bool renameRecentProject(const QString &path, const QString &name);
+    Q_INVOKABLE bool trashRecentProject(const QString &path, const QString &confirmedTrashPath);
     Q_INVOKABLE bool createProject(const QUrl &parent, const QString &name, int width, int depth, int seed,
                                    int baseHeight, int variation, int seaLevel, bool flat);
     Q_INVOKABLE bool copyProject(const QUrl &parent, const QString &name);
@@ -598,6 +601,8 @@ class Editor : public QObject {
     QString m_sharedLibraryPath, m_globalLibraryPath, m_projectContentPath, m_lastLibraryImportId;
     bool adoptProjectLibrary(const QString &projectPath, const QString &projectRoot = {});
     void rememberProject(const QString &path);
+    bool inspectRecentProject(const QString &path, SceneBook &book, QString &error) const;
+    bool changeRecentProject(const QString &path, const QString &name, bool trash, const QString &confirmedTrashPath);
     void captureProjectThumbnail(const QString &path);
     void grabSavedScene(const QString &path, quint64 ticket, int attempts);
     quint64 m_captureTicket = 0;

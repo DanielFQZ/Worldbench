@@ -8,7 +8,11 @@ MenuItem {
     property string glyph:icon.name
     readonly property var columns:text.split(/\s{2,}(?=Ctrl|Alt|Shift|Delete|F\d+)/)
     readonly property string shortcutHint:shortcutText||columns[1]||""
-    implicitHeight:30
+    // Menu's ListView reserves space for invisible delegates. Keep the menu's
+    // layout independent of inherited visibility while its popup is closed.
+    property bool included: true
+    visible: included
+    implicitHeight: included ? 30 : 0
     hoverEnabled:true
     contentItem: Item {
         implicitWidth:220

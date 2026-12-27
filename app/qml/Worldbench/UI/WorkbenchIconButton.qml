@@ -20,7 +20,9 @@ WorkbenchButton {
         WorkbenchGlyph {
             anchors.centerIn: parent
             kind: button.glyph
-            ink: !button.enabled ? Theme.disabled : button.hovered || button.checked ? Theme.accent : Theme.text
+            ink: !button.enabled ? Theme.disabled
+                 : button.warning ? (button.hovered || button.activeFocus ? Theme.invalid : Theme.warning)
+                 : button.hovered || button.checked ? Theme.accent : Theme.text
         }
     }
 }

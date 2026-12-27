@@ -874,44 +874,6 @@ void Editor::grabSavedScene(const QString &path,quint64 ticket,int attempts) {
     });
 }
 
-QVariantList Editor::recentProjects() const {
-    auto array = QJsonDocument::fromJson(QSettings().value("projects/recent").toByteArray()).array();
-    QVariantList result;
-    for (auto value : array) {
-        auto row = value.toObject();
-        row["exists"] = QFileInfo::exists(row["path"].toString());
-        const auto path=row["path"].toString();
-        auto image=coverUrl(projectCover(path+"#recent"));
-        if (image.isEmpty()) image=coverUrl(projectCover(path));
-        if (!image.isEmpty()) row["thumbnail"]=image;
-        result.append(row.toVariantMap());
-    }
-    return result;
-}
-void Editor::rememberProject(const QString &path) {
-    auto values = recentProjects();
-    QJsonArray list;
-    list.append(QJsonObject{{"path", path},
-                            {"name", QFileInfo(path).completeBaseName()},
-                            {"opened", QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm")}});
-    for (auto row : values) {
-        auto object = QJsonObject::fromVariantMap(row.toMap());
-        if (object["path"].toString().compare(path, Qt::CaseInsensitive) != 0 && list.size() < 20) {
-            object.remove("exists");
-            object.remove("thumbnail");
-            list.append(object);
-        }
-    }
-    QSettings().setValue("projects/recent", QJsonDocument(list).toJson(QJsonDocument::Compact));
-}
-void Editor::forgetRecentProject(const QString &path) {
-    QJsonArray list;
-    for (auto row : recentProjects())
-        if (row.toMap()["path"] != path)
-            list.append(QJsonObject::fromVariantMap(row.toMap()));
-    QSettings().setValue("projects/recent", QJsonDocument(list).toJson(QJsonDocument::Compact));
-    emit changed();
-}
 bool Editor::adoptProjectLibrary(const QString &path, const QString &projectRoot) {
     QFile marker(QFileInfo(path).dir().filePath(".worldbench-project.json"));
     QString contentPath;
@@ -1043,3 +1005,4 @@ bool Editor::copyProject(const QUrl &parent, const QString &name) {
 }
 
 #include "EditorScenesImpl.inc"
+#include "EditorRecentProjects.inc"

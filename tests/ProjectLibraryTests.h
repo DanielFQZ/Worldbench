@@ -232,6 +232,16 @@ static void runProjectLibraryChecks(Editor &editor, QQuickWindow *window) {
         QTest::qWaitFor([&] { return find(window->contentItem(), "libraryCard-folder:空目录") != nullptr; }),
         "folder is a card in asset grid");
     auto *shelf = window->findChild<QQuickItem *>("assetShelf");
+    {
+        auto *scene = shelf->findChild<QQuickItem *>("createSceneAction");
+        check(scene && scene->height()==30 && scene->isEnabled(), "scene command in the project library");
+        editor.setLibraryScope("shared");
+        check(QTest::qWaitFor([&]{return scene->height()==0 && !scene->isEnabled();}),
+              "switching to shared removes project-only commands and their space");
+        editor.setLibraryScope("project");
+        check(QTest::qWaitFor([&]{return scene->height()==30 && scene->isEnabled();}),
+              "switching back restores project-only commands");
+    }
     auto *dialog = window->findChild<QObject *>("assetNameDialog");
     auto *field = window->findChild<QQuickItem *>("assetNameField");
     auto *confirm = window->findChild<QQuickItem *>("assetNameConfirm");
@@ -293,11 +303,68 @@ static void runProjectLibraryChecks(Editor &editor, QQuickWindow *window) {
         check(
             window->grabWindow().save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE") + "/project-hub.png"),
             "launcher evidence");
-    QVariant opened;
-    check(QMetaObject::invokeMethod(window, "openProject", Q_RETURN_ARG(QVariant, opened),
-                                    Q_ARG(QVariant, QUrl::fromLocalFile(copied))) &&
-              opened.toBool(),
-          "launcher open handler opens project");
+    // Drive the real card controls against a disposable directory project.
+    {
+        const auto original = files.filePath("工程丙/工程丙.wbench");
+        const auto renamed = files.filePath("改名 丙/改名 丙.wbench");
+        auto button = [&](const QString &path, const QString &control) -> QQuickItem * {
+            auto *list = find(launcher, "recentProjects");
+            auto *body = list ? list->property("contentItem").value<QQuickItem *>() : nullptr;
+            if (!body) return nullptr;
+            for (auto *item : body->childItems())
+                if (item->objectName()=="recentProjectCard" && item->property("filePath")==path && item->isVisible())
+                    return find(item, control);
+            return nullptr;
+        };
+        auto press = [&](QQuickItem *item) {
+            check(item && item->isEnabled() && item->isVisible(), "recent action is available");
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, item->mapToScene(item->boundingRect().center()).toPoint());
+        };
+        auto *input = window->findChild<QQuickItem *>("recentNewName");
+        auto *popup = window->findChild<QObject *>("recentOperation");
+        auto *ok = window->findChild<QQuickItem *>("recentConfirm");
+        check(popup && ok && input && button(copied, "recentTrash") &&
+              !button(copied, "recentTrash")->isEnabled() && !button(copied, "recentRename")->isEnabled(),
+              "open project cannot be renamed or recycled");
+        press(button(original, "recentRename"));
+        check(QTest::qWaitFor([&]{ return input->hasActiveFocus(); }), "rename focuses the filename");
+        input->setProperty("text", "  ");
+        check(!ok->isEnabled(), "blank project name disabled");
+        input->setProperty("text", "改名 丙");
+        QTest::keyClick(window, Qt::Key_Return);
+        check(QTest::qWaitFor([&]{ return !popup->property("visible").toBool() && button(renamed, "recentTrash"); })
+              && QFileInfo::exists(renamed) && !QFileInfo::exists(original) &&
+              QFileInfo::exists(files.filePath("改名 丙/Content")), "directory rename preserves content and updates card");
+        press(button(renamed,"recentTrash"));
+        check(QTest::qWaitFor([&]{return popup->property("visible").toBool() && ok->isVisible();}) &&
+              popup->property("targetPath")==files.filePath("改名 丙") && QFileInfo::exists(renamed),
+              "recycling displays the whole directory before touching the disk");
+        if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE"))
+            check(window->grabWindow().save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE") +
+                                            "/trash-confirm.png"), "delete confirmation evidence");
+        QTest::keyClick(window, Qt::Key_Escape);
+        check(QTest::qWaitFor([&]{return !popup->property("visible").toBool();}) &&
+              QFileInfo::exists(renamed),"escape leaves the project intact");
+        if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE")) {
+            auto oldSize = window->size();
+            window->resize(540, 600);
+            QTest::qWait(150);
+            auto *openButton = button(renamed, "recentOpen");
+            auto *trashButton = button(renamed, "recentTrash");
+            check(openButton && trashButton && openButton->mapToScene({0,0}).x() > 160 &&
+                  trashButton->mapToScene({trashButton->width(),0}).x() <= window->width() &&
+                  window->grabWindow().save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE") +
+                                            "/project-narrow.png"), "narrow launcher keeps actions inside the card");
+            window->resize(oldSize);
+            QTest::qWait(100);
+        }
+        press(button(renamed, "recentForget"));
+        check(QTest::qWaitFor([&]{ return !button(renamed, "recentForget"); }) && QFileInfo::exists(renamed),
+              "forget only removes the card");
+        press(button(copied, "recentOpen"));
+        check(QTest::qWaitFor([&]{ return !window->property("projectHubOpen").toBool(); }, 15000),
+              "open icon opens the project through the normal launcher handler");
+    }
     settle();
     check(!window->property("projectHubOpen").toBool(), "successful project open dismisses launcher");
     QTest::qWait(100);
@@ -500,6 +567,50 @@ static void runProjectLibraryChecks(Editor &editor, QQuickWindow *window) {
     check(editor.activeSceneId()=="main" && editor.save(),"save migrates single-scene project");
     QDirIterator backups(legacy+"/Saved/Backups",{"*.wbench"},QDir::Files,QDirIterator::Subdirectories);
     check(backups.hasNext(),"legacy snapshot backed up");
+    // A standalone file never owns the whole folder, even when it is named after the folder.
+    const auto single = files.filePath("Portable/Portable.wbench");
+    const auto movedFile = files.filePath("Portable/单文件.wbench");
+    const auto neighbour = files.filePath("Portable/Neighbour.wbench");
+    check(QDir().mkpath(files.filePath("Portable")) && QFile::copy(entry, single) &&
+          QFile::copy(entry, neighbour) && editor.open(QUrl::fromLocalFile(single)),
+          "prepare standalone project beside a second project");
+    settle();
+    check(editor.open(QUrl::fromLocalFile(legacy+"/Legacy.wbench")), "release standalone project");
+    settle();
+    check(editor.renameRecentProject(single,"单文件") && QFileInfo::exists(movedFile) &&
+          QFileInfo::exists(neighbour) && !QFileInfo::exists(single), "rename one portable file in place");
+    auto reject = [&](bool result) {
+        check(!result && QFileInfo::exists(neighbour) && QFileInfo::exists(movedFile),
+              "recent project checks never overwrite or remove neighbouring files");
+        if (auto *dialog = window->findChild<QObject *>("errorDialog")) QMetaObject::invokeMethod(dialog,"close");
+    };
+    reject(editor.renameRecentProject(movedFile, "Neighbour"));
+    reject(editor.trashRecentProject(movedFile,files.filePath("Portable")));
+    {
+        wb::ProjectSession other(movedFile);
+        QString leaseError;
+        check(other.acquire(leaseError),"simulate a writer using the portable file");
+        reject(editor.renameRecentProject(movedFile,"Locked"));
+    }
+    if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_RECYCLE"))
+        check(editor.trashRecentProject(movedFile,movedFile) && !QFileInfo::exists(movedFile) &&
+              QFileInfo::exists(neighbour),"recycle just the portable project");
+    // The renamed primary entry must still locate both scenes and their previews.
+    check(editor.renameRecentProject(entry, "MovedMaps"), "rename inactive multi-scene project");
+    const auto moved = files.filePath("MovedMaps/MovedMaps.wbench");
+    check(editor.open(QUrl::fromLocalFile(moved)) && editor.projectScenes().size()==2 &&
+          editor.projectEntry()==moved && !coverUrlFor(caves).isEmpty(),
+          "renamed multi-scene project opens with both scenes and child cover");
+    settle();
+    check(editor.open(QUrl::fromLocalFile(legacy+"/Legacy.wbench")), "return to legacy project");
+    settle();
+    if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_RECYCLE")) {
+        // Only the disposable multi-scene fixture inside this QTemporaryDir is eligible.
+        check(QFileInfo(moved).absoluteDir().absolutePath()==files.filePath("MovedMaps") &&
+              editor.trashRecentProject(moved, files.filePath("MovedMaps")) &&
+              !QFileInfo::exists(files.filePath("MovedMaps")) && QFileInfo::exists(legacy+"/Legacy.wbench"),
+              "confirmed temporary project goes to recycle bin without affecting its neighbours");
+    }
     check(editor.setSeaLevel(13) && editor.modified(),"local scene has pending edits");
     check(manifest.open(QIODevice::Append) && manifest.write("\n")==1,"simulate concurrent manifest change");
     manifest.close();

@@ -32,14 +32,17 @@ static void runTerrainLibraryChecks(Editor &editor, QQuickWindow *window) {
         outside.resize(180, 90);
         outside.show();
         outside.requestActivate();
-        check(QTest::qWaitForWindowActive(&outside), "activate second window");
+        check(QTest::qWaitForWindowActive(&outside) && QTest::qWaitFor([&] { return !window->isActive(); }),
+              "activate second window before modifying the library");
         const auto path = QDir(editor.libraryPath()).filePath("external-focus");
         check(QDir().mkpath(path), "external library change while inactive");
         const auto before = editor.revision();
         auto *toggle = window->findChild<QQuickItem *>("assetShelfToggle");
         check(toggle && toggle->isVisible(), "shelf button available after activation");
         window->requestActivate();
-        check(QTest::qWaitForWindowActive(window), "activate editor again");
+        check(QTest::qWaitForWindowActive(window) && QTest::qWaitFor([&] { return !outside.isActive(); }),
+              "activate editor again");
+        outside.hide();
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
                           toggle->mapToScene(toggle->boundingRect().center()).toPoint());
         check(!shelf->property("expanded").toBool() && editor.revision() == before,
@@ -87,6 +90,53 @@ static void runTerrainLibraryChecks(Editor &editor, QQuickWindow *window) {
     check(QDir().mkpath("test-output/folder-20261204"), "folder evidence directory");
     QTest::qWait(150);
     check(window->grabWindow().save("test-output/folder-20261204/library-only.png"), "capture library without scene placement");
+    {
+        auto *grid = shelf->findChild<QQuickItem *>("assetShelfGrid");
+        auto *search = shelf->findChild<QQuickItem *>("assetShelfSearch");
+        check(grid && search && editor.libraryScope() == "shared", "shared browser menu fixture");
+        auto checkPopup = [&](const QString &name, int cards, int expectedActions) {
+            auto *menu = shelf->findChild<QObject *>(name);
+            check(menu && QTest::qWaitFor([&] { return grid->property("count").toInt() == cards; }),
+                  "shared folder, empty space or asset is ready");
+            QMetaObject::invokeMethod(grid, "forceLayout");
+            QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, grid->mapToScene({40, 35}).toPoint());
+            check(QTest::qWaitFor([&] { return menu->property("opened").toBool(); }),
+                  "right click opens the expected asset browser menu");
+            // Check the actual space occupied by the visible rows, including
+            // separators and disabled commands. Invisible commands used to
+            // leave two empty slots at the top or in the middle of the menu.
+            int actions = 0;
+            qreal used = 0;
+            for (int i = 0; i < menu->property("count").toInt(); ++i) {
+                QQuickItem *row = nullptr;
+                check(QMetaObject::invokeMethod(menu, "itemAt", Q_RETURN_ARG(QQuickItem *, row), Q_ARG(int, i)) &&
+                          row, "inspect popup rows");
+                if (!row->isVisible()) continue;
+                if (!row->property("text").toString().isEmpty()) ++actions;
+                used += row->height();
+            }
+            check(actions == expectedActions && qAbs(menu->property("contentHeight").toReal() - used) <= 1,
+                  "shared menu contains all applicable actions without empty rows");
+            if (qEnvironmentVariableIsSet("WORLDBENCH_TEST_EVIDENCE")) {
+                QTest::qWait(100);
+                auto *menuContent = menu->property("contentItem").value<QQuickItem *>();
+                check(menuContent && menuContent->window() &&
+                      menuContent->window()->grabWindow().save(qEnvironmentVariable("WORLDBENCH_TEST_EVIDENCE") +
+                                                                "/" + name + ".png"), "asset menu evidence");
+            }
+            check(QMetaObject::invokeMethod(menu, "dismiss") &&
+                  QTest::qWaitFor([&] { return !menu->property("visible").toBool(); }), "dismiss popup");
+        };
+        shelf->setProperty("folder", QStringLiteral(""));
+        checkPopup("folderContext", 1, 5);
+        search->setProperty("text", "no-browser-matches");
+        checkPopup("assetCreateMenu", 0, 8);
+        search->setProperty("text", "");
+        shelf->setProperty("folder", "地形资料/山地");
+        checkPopup("assetContext", 2, 7);
+        shelf->setProperty("folder", QStringLiteral(""));
+        editor.setSelectedLibraryAsset({});
+    }
     check(!editor.canUndo(), "shared folder import is outside project undo history");
     check(editor.world().heights.instances.empty(), "library catalog does not load every source into project memory");
     {
@@ -110,6 +160,14 @@ static void runTerrainLibraryChecks(Editor &editor, QQuickWindow *window) {
     auto *canvas=window->findChild<QQuickItem *>("pcgCanvas");
     auto *view=window->findChild<Viewport *>("terrainAssetViewport");
     check(canvas && view && canvas->isVisible() && view->isVisible(),"graph and relief share workspace");
+    // A scene build can finish before the presentation switches from the library
+    // drawer to the asset preview. Wait for stable preview geometry before sending input.
+    check(QTest::qWaitFor([&] {
+        const auto rect = view->mapRectToScene(view->boundingRect());
+        if (rect.width() <= 60 || rect.height() <= 60) return false;
+        QTest::qWait(60);
+        return rect == view->mapRectToScene(view->boundingRect());
+    }), "asset preview has finished resizing");
     checkNavigation(viewport,view);
     const auto previewRevision = editor.assetInspector()->revision();
     check(editor.showAssetPreview(sourceId) && editor.assetInspector()->revision() == previewRevision,

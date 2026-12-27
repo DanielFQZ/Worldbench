@@ -18,6 +18,16 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
 
             WB.WorkbenchWindow {
                 width: 256; height: 400
+                property int forgotten: 0
+                property int trashed: 0
+                WB.RecentFileActions {
+                    id: actions
+                    objectName: "recentActions"
+                    anchors.bottom: parent.bottom
+                    available: false
+                    onForgetRequested: forgotten++
+                    onTrashRequested: trashed++
+                }
                 property real graphZoom: .20
                 property bool showOutline: true
                 property bool labelsShown: node.showLabel && group.showLabel
@@ -81,7 +91,9 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                     }
                     WB.WorkbenchSlider {}
                     WB.BlueProgressBar {}
-                    WB.WorkbenchMenu { WB.ContextAction { text: "Action" } }
+                    WB.WorkbenchMenu {
+                        WB.ContextAction { objectName: "conditional"; text: "Action"; included: false }
+                    }
                     WB.WorkbenchScrollView {}
                     WB.WorkbenchTabButton { text: "Tab" }
                     WB.WindowButton {}
@@ -104,6 +116,21 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
         check(standalone->property("labelsShown").toBool(), "group and node names remain at 20 percent");
         standalone->setProperty("graphZoom",.19);
         check(standalone->property("overview").toBool(), "overview hides both group and node labels");
+        auto *conditional = standalone->findChild<QQuickItem *>("conditional");
+        check(conditional && conditional->implicitHeight()==0 &&
+              conditional->setProperty("included",true) && conditional->implicitHeight()==30,
+              "conditional menu actions collapse and regain normal height on inclusion");
+        auto *actions = standalone->findChild<QQuickItem *>("recentActions");
+        auto *forget = standalone->findChild<QQuickItem *>("recentForget");
+        auto *trash = standalone->findChild<QQuickItem *>("recentTrash");
+        check(actions && forget && trash && forget->isEnabled() && !trash->isEnabled() &&
+              QMetaObject::invokeMethod(forget, "click") &&
+              standalone->property("forgotten").toInt()==1 && !standalone->property("trashed").toInt(),
+              "missing files can be forgotten without deletion");
+        actions->setProperty("available",true);
+        check(trash->isEnabled() && QMetaObject::invokeMethod(trash, "click") &&
+              standalone->property("forgotten").toInt()==1 && standalone->property("trashed").toInt()==1,
+              "available files have a separate delete request");
         auto *spin=standalone->findChild<QObject *>("spin");
         check(spin && spin->property("lastEdit").toInt()==0, "binding a number does not emit an edit");
         for (bool preview : {true,false}) {

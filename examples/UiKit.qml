@@ -9,9 +9,9 @@ WB.WorkbenchWindow {
     title: "Worldbench UI"
     visible: true
     width: 380
-    height: 690
+    height: 760
     minimumWidth: 320
-    minimumHeight: 610
+    minimumHeight: 680
     property point pin: Qt.point(-1, -1)
 
     WB.ToolHeading {
@@ -34,6 +34,20 @@ WB.WorkbenchWindow {
         anchors.margins: WB.Theme.panelInset
         anchors.topMargin: heading.height + WB.Theme.panelGap
         spacing: WB.Theme.rowGap
+        WB.RecentFileActions {
+            Layout.alignment: Qt.AlignRight
+            onOpenRequested: result.text = openHint
+            onRevealRequested: result.text = qsTr("在资源管理器中打开")
+            onRenameRequested: result.text = renameHint
+            onForgetRequested: result.text = qsTr("移出列表，保留磁盘文件")
+            onTrashRequested: result.text = deleteHint
+        }
+        Label {
+            id: result
+            Layout.fillWidth: true
+            color: WB.Theme.secondary
+            text: qsTr("最近项目")
+        }
         WB.PlacementCard {
             Layout.fillWidth: true
             title: name.text || name.placeholderText
@@ -89,6 +103,22 @@ WB.WorkbenchWindow {
         }
         Rectangle {
             id: target
+            TapHandler {
+                acceptedButtons: Qt.RightButton
+                onTapped: previewActions.popup()
+            }
+            WB.WorkbenchMenu {
+                id: previewActions
+                WB.ContextAction {
+                    included: label.checked
+                    text: qsTr("显示名称"); checkable: true; checked: label.checked
+                    onTriggered: label.checked = false
+                }
+                WB.ContextAction {
+                    text: qsTr("居中")
+                    onTriggered: gallery.pin = Qt.point(target.width / 2, target.height / 2)
+                }
+            }
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
