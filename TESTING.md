@@ -1,5 +1,7 @@
 # Worldbench 1.3.0-pre.3 · EU 体验单
 
+[1.3.0-pre.3](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.3) 已发布，源码 24aff61。51 组自动测试通过，已用副本验证从 1.2.0 和 pre.2 升级。
+
 本轮看大场景里的图标和蓝色范围框。ET 反馈和原单已归档，其他项目未逐项确认。软件内打开「帮助 → 检查更新」，在「关于」确认版本。可继续使用[山体对照工程](https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.2/Worldbench-1.3.0-pre.2-Mountain-Pairs.zip)，解压后打开其中的 .wbench 文件。
 
 |编号|操作|看哪里|
