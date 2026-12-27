@@ -83,6 +83,38 @@ int main(int argc, char **argv) {
             snow.nodes.front().parameters.remove("windDrift");
             sample.gradientX=1;
             check(compileGraph(snow,plan,error)&&plan.evaluate(sample)==0,"legacy snowline remains height-based");
+            {
+                auto scene=World::create(WorldOptions{64,42,-60,24,0,true});
+                TerrainInstance t;
+                t.id="snow-test";t.name="Snow";t.x=t.z=-16;t.width=t.depth=32;t.feather=0;
+                t.low=24;t.high=88;
+                PcgGraph terrain;
+                terrain.id=t.id;
+                terrain.nodes={{"base","constant",{{"value",.25}}},{"pack","snow_world_v1",
+                    {{"lineY",10},{"fallDepth",2.125},{"travel",0}}},{"h","output_height",{}},
+                    {"depth","output_snow_depth",{}},{"cover","output_snow_cover",{}}};
+                terrain.connections={{"base","value","pack","value"},{"pack","value","h","value"},
+                    {"pack","depth","depth","value"},{"pack","cover","cover","value"}};
+                std::atomic_bool stop{false};
+                check(bakeTerrain(t,terrain.toJson(),error,stop,32),"snow fields for surface material");
+                scene.heights.instances.push_back(t);
+                scene.refreshTerrainCells();
+                auto material=surface();
+                material.nodes.front()={"constant","snow_depth",{}};
+                material.nodes.back().parameters={{"block","minecraft:snow_block"},{"depth",1},{"threshold",.5}};
+                PcgVolume volume;
+                volume.id="snow-volume";volume.graphId=material.id;
+                volume.min={-32,-63,-32};volume.max={32,100,32};volume.transition=0;
+                scene.creation.graphs={material};scene.creation.volumes={volume};
+                check(scene.rebuildCreation(error),"snow material builds");
+                auto snowy=[](const World &w,int x){return w.palette[w.block(x,w.height(x,0),0)].name=="minecraft:snow_block";};
+                check(snowy(scene,0)&&!snowy(scene,20),"snow depth paints only inside the sampled terrain");
+                World reopened;
+                const auto file=dir.filePath("snow.wbench");
+                check(saveProject(file,scene,error) && loadProject(file,reopened,error) && snowy(reopened,0) &&
+                      !snowy(reopened,20),"snow material survives project reload");
+                check(exportMinecraft(reopened,dir.filePath("snow-export")).ok,"snow surface exports to Java");
+            }
             auto biome=surface();
             biome.nodes.back().parameters["block"]="minecraft:grass_block";
             biome.nodes.back().parameters["biome"]=2;
