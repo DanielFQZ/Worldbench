@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.3.0-pre.1",
+      "tag_name": "v1.3.0-pre.2",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.1",
-      "body": "Worldbench 1.3.0-pre.1 · Windows x64 预览版\n\n请先备份整个工程目录。旧图保留参数、连线和已保存的地形，重新构建时统一采用新算法。地形、材质和植被分布可能变化。回到 1.2.0 请打开备份。\n\n- 重做噪声与地貌、平滑与滤镜、风化侵蚀、水文、坡面选区和颜色合成。世界尺度积雪可同时输出雪面、厚度与覆盖率，接到地表材质、散布和方块导出。\n- [下载 73 块可编辑地形与离线导览](https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.1/Worldbench-1.3.0-pre.1-Terrain-Gallery.zip)。解压后用新版打开 Worldbench-Terrain-Gallery.wbench，在 Gallery.html 按编号查看位置、材质与 World Machine 差异。\n- 算法独立实现。水文和侵蚀为网格近似，暂不跨实例搬运积雪，雪块不自动切分薄层。未验证与 World Machine 逐像素一致。\n\n在 1.2.0 选择「检查更新 → 立即更新」。首次安装选 setup.exe，便携版请完整解压 win-x64.zip。安装器为项目自签名。\n\n[测试单](https://github.com/DanielFQZ/Worldbench/blob/main/TESTING.md) · [开发记录](https://github.com/DanielFQZ/Worldbench/blob/main/DEVELOPMENT.md) · [Wicked Engine](https://github.com/turanszkij/WickedEngine)\n",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.2",
+      "body": "从「帮助 → 检查更新」安装。本版为预览版，请用工程副本体验。旧图重新构建会使用新算法。\n\n单独下载下方 Terrain-Gallery.zip，解压后打开 Gallery.html 和同目录的工程。原来的 73 块保留编号，新增 33 块。推荐先看 85 悬崖、91 河流、96 地表权重、99 法线合成。\n\n改进了流水冲刷、风化、汇水、积雪滑移及材质与植被分布。新增三维地形、坐标扭曲、多输出、颜色和光照处理。可导出 OBJ、PFM、石质方块外壳或整组通道 PNG。\n\n独立地形间暂不交换水沙与雪。陡坡雪厚仍与 World Machine 有差异，场景地形每列一个高度。请按地块编号反馈画面。",
       "assets": [
         {
-          "name": "Worldbench-1.3.0-pre.1-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.1/Worldbench-1.3.0-pre.1-setup.exe",
-          "size": 51820696,
-          "digest": "sha256:28961795a4d00092c2d5cd9d71d61b9415d719ff38056a315f8c6355f307c194"
+          "name": "Worldbench-1.3.0-pre.2-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.2/Worldbench-1.3.0-pre.2-setup.exe",
+          "size": 51897928,
+          "digest": "sha256:56f91d44220f7d39f71bb0ac6480c8e55b4ccd0d3a04337e0615fe929b5c661e"
         },
         {
-          "name": "Worldbench-1.3.0-pre.1-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.1/Worldbench-1.3.0-pre.1-win-x64.zip",
-          "size": 67258192,
-          "digest": "sha256:deb0f0ad572c91f8bfe25b941d2a9f1e5016a898a908fe81e49ce5df9f6268a5"
+          "name": "Worldbench-1.3.0-pre.2-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.2/Worldbench-1.3.0-pre.2-win-x64.zip",
+          "size": 67377463,
+          "digest": "sha256:2481e232f8a14e7cd63c59f084390213c4da9059576390e70c22153b9394378e"
         }
       ]
     }
