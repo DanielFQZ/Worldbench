@@ -95,12 +95,12 @@ bool Editor::applySceneSelection(QStringList ids) {
     const int targetIndex = selectedTerrainIndex();
     if (id == "terrain-foundation" || m_world.heights.layerIndex(id) >= 0 ||
         (targetIndex >= 0 && !m_world.heights.instances[targetIndex].libraryOnly)) {
-        if (m_world.heights.activeTarget != id) { m_world.heights.activeTarget = id; ++m_revision; }
+        if (m_world.heights.activeTarget != id) { m_world.heights.activeTarget = id; advanceTargetRevision(); }
         if (m_terrainSolo) { refreshTerrainSolo(); ++m_epoch; dirtyAll(); }
     }
     if (m_world.heights.layerIndex(id) >= 0 && m_world.heights.activeLayer != id) {
         m_world.heights.activeLayer = id;
-        ++m_revision; // A pending implicit-layer MCP sculpt must not silently change its target.
+        advanceTargetRevision(); // A pending implicit-layer MCP sculpt must not silently change its target.
     }
     emit changed();
     return true;

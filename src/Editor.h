@@ -422,6 +422,12 @@ class Editor : public QObject {
     }
     double lastPlacementGenerationMs() const { return m_placementGenerationMs; }
     uint64_t revision() const { return m_revision; }
+    // A target selection invalidates pending commands, but does not change
+    // terrain geometry. Only bridge a contiguous run of those revisions.
+    bool matchesIconTerrainRevision(uint64_t source) const {
+        return source == m_revision || (m_lastTargetRevision == m_revision &&
+               source >= m_firstTargetRevision && source < m_revision);
+    }
     bool commandBusy() const {
         return m_instanceGroupMove.has_value() || !m_dragInstances.empty() || bool(m_stroke) || bool(m_terrainStart) || bool(m_creationStart) || bool(m_environmentStart) || bool(m_seaStart) ||
                bool(m_parameterStart) || (m_structureEditor && m_structureEditor->gestureActive()) || assetBusy();
@@ -530,6 +536,11 @@ class Editor : public QObject {
     void seaLevelEditCancelled();
 
   private:
+    uint64_t m_firstTargetRevision = 0, m_lastTargetRevision = 0;
+    void advanceTargetRevision() {
+        if (m_lastTargetRevision != m_revision) m_firstTargetRevision = m_revision;
+        m_lastTargetRevision = ++m_revision;
+    }
     void initializeFullRender();
     bool startFullRender(const QUrl &path, int width, int height, int samples, QString &error);
     struct FullRenderControl {

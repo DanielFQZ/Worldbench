@@ -87,6 +87,7 @@ int main(int argc, char **argv) {
             }
             v->setInstanceIconOptions(Viewport::TerrainIcons);
             QTest::qWait(200);
+            const bool hadSkips=v->renderMetrics()->iconTerrainSkips.load()>0;
             const auto markers=v->markerSnapshot();
             if (markers.size()<50 || v->markerDelegates().size()>=markers.size()) return 18;
             const auto target=markers.at(markers.size()/2).toMap();
@@ -107,6 +108,7 @@ int main(int argc, char **argv) {
             v->setShowInstanceIcons(true);
             overview(0);
             QTest::qWait(300);
+            if (hadSkips && v->renderMetrics()->iconTerrainSkips.load()==0) return 22;
             std::cout<<"Dense terrain click, selection label, hidden state and persisted bounds passed"<<std::endl;
         }
         auto stats=[](std::vector<double> v) {

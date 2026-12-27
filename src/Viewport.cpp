@@ -2549,7 +2549,7 @@ void Viewport::cacheIconTerrainCeilings(const wb::World &world) const {
     // Exact cutouts retain the full-resolution min/max of each terrain chunk.
     // Reuse them across navigation snapshots. A late or provisional snapshot
     // cannot prove a ray is clear, so edits fall back to exact column queries.
-    if (!scene || scene==m_invalidIconScene.lock() || scene->provisional || scene->sourceRevision!=m_editor->revision() ||
+    if (!scene || scene==m_invalidIconScene.lock() || scene->provisional || !m_editor->matchesIconTerrainRevision(scene->sourceRevision) ||
         scene->generated!=world.generated || scene->partitions!=world.heights.partitions ||
         scene->worldArea!=QRect(world.originX,world.originZ,world.width,world.depth) ||
         scene->farTiles.empty() || world.imported || m_editor->terrainSolo() ||
