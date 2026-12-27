@@ -112,13 +112,13 @@ inline void run(const QString &folder) {
         const double threshold=type=="islands"?.18:type=="snowpack"?.60:type=="waterways"?.08:type=="subtract"?.15:type=="constant"?.4:
                                type=="flow"?.25:type=="multiply"?.2:type=="occlusion"?.7:.48;
         material.nodes={{"field",channel,{{"uiX",0},{"uiY",0}}},
-            {"paint","output_surface",{{"block",snowy?"minecraft:snow_block":i%2==0?"minecraft:terracotta":"minecraft:sand"},
+            {"paint","output_surface",{{"block",snowy?"minecraft:snow_block":i%2==0?"minecraft:dirt":"minecraft:sand"},
               {"under","minecraft:stone"},{"depth",2},{"threshold",threshold},{"uiX",280},{"uiY",0}}}};
         material.connections={{"field","value","paint","value"}};
         world.creation.graphs.push_back(material);
         PcgVolume vol;
         vol.id="plot-"+number;vol.name=t.name;vol.graphId=material.id;vol.transition=0;vol.sourceId=t.id;
-        vol.min={float(t.x),-63,float(t.z)};vol.max={float(t.x+edge),150,float(t.z+edge)};
+        vol.min={float(t.x),4,float(t.z)};vol.max={float(t.x+edge),112,float(t.z+edge)};
         world.creation.volumes.push_back(vol);
         records.append(QJsonObject{{"index",i+1},{"name",t.name},{"type",type},{"x",t.x},{"z",t.z},{"channel",channel},{"threshold",threshold},{"fields",metrics}});
     }

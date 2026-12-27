@@ -157,7 +157,7 @@ QJsonArray catalog() {
     extend({"radial"},{{"profile",0}},{},{{"profile",QJsonArray{"平滑","球面","高斯","圆锥","菱形","方形"}}});
     extend({"spline"},{{"closed",0},{"endWidth",1},{"endHeight",1}});
     extend({"voronoi"},{},{},{{"field",QJsonArray{"最近距离 F1","次近距离 F2","边界 F2 − F1","单元编号","F3","F4","F1 / F2"}}});
-    extend({"crystallize"},{{"statistic",1},{"percentile",.9}},{"dx","dz"},
+    extend({"crystallize"},{{"statistic",1},{"percentile",.9},{"showOffsets",0}},{"dx","dz"},
            {{"statistic",QJsonArray{"中心","平均","最小","最大","中位数","分位数"}}});
     extend({"shapes"},{{"background",0},{"invert",0},{"softClip",0},{"profile",0}},{"value"},
            {{"profile",QJsonArray{"平滑","线性","加速","减速","球面"}}});

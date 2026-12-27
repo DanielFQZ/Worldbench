@@ -98,6 +98,10 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
         }
         auto *multi=standalone->findChild<QObject *>("multiPort");
         check(multi && multi->property("socketRows").toInt()==3 && multi->property("implicitHeight").toInt()==88,"third output has its own socket row");
+        multi->setProperty("inputCount",5);
+        check(multi->property("implicitHeight").toInt()==140,"expanded inputs fit above the caption");
+        multi->setProperty("inputCount",3);
+        check(multi->property("implicitHeight").toInt()==88,"collapse to the original three rows");
         standalone.reset();
         check(warnings.isEmpty(), "standalone UI module has no context or binding warnings");
     }

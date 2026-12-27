@@ -49,7 +49,7 @@ Rectangle {
         return {width:width, title:title, labels:labels, inputs:spec.inputs, output:output,
                 compactInset:blockPreview.insetForInputs(Math.max(spec.inputs.length,outputs.length)),
                 outLabel:outLabel, outputs:outputs, outputLabels:outputLabels, summary:summary,
-                portHeight:72 + rowStep * Math.max(0, spec.inputs.length - 1, outputs.length - 1)}
+                portHeight:blockPreview.fullHeight(spec.inputs.length, outputs.length)}
     }
     property real zoom: 1
     property point pan: Qt.point(0, 0)
@@ -955,7 +955,7 @@ Rectangle {
         x:board.pan.x+menu.drop.x*board.zoom
         y:board.pan.y+menu.drop.y*board.zoom
         width:menu.dragWidth
-        height:72+board.rowStep*Math.max(0,(menu.dragSpec?.inputs.length||0)-1)
+        height:blockPreview.fullHeight(blockPreview.inputCount, blockPreview.outputCount)
         scale:board.zoom;transformOrigin:Item.TopLeft
         radius:5;opacity:.88;color:board.compact ? "transparent" : Theme.panel;border.color:Theme.accent
         border.width: board.compact ? 0 : 1
@@ -964,7 +964,8 @@ Rectangle {
         GraphNodeBlock {
             id: blockPreview
             visible: board.compact
-            inputCount: menu.dragSpec?.inputs.length || 0
+            inputCount: menu.dragSpec ? board.host.nodeSpec(menu.dragSpec).inputs.length : 0
+            outputCount: menu.dragSpec?.outputs?.length || 1
             footprintWidth: parent.width
             nodeKind: menu.dragSpec?.type || ""
             x: (footprintWidth-width)/2

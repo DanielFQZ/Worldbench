@@ -2,6 +2,7 @@
   "code": "en",
   "name": "English",
   "translations": {
+    "显示双轴位移端口": "Show X and Z displacement ports",
     "山脊锐度": "Ridge sharpness",
     "山脊连续度": "Ridge continuity",
     "末端宽度": "End width",

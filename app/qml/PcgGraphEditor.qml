@@ -64,6 +64,11 @@ Rectangle {
  GraphMacros {id:macros;host:root;board:canvasView}
  readonly property alias macroTools:macros
  function nodeSpec(n) {
+     if(terrainMode && n?.type==="crystallize" && !n.parameters?.showOffsets) {
+         const full=spec(n.type)
+         const wired=(graph.connections||[]).some(c=>c.toNode===n.id && (c.toPort==="dx"||c.toPort==="dz"))
+         if(!wired)return Object.assign({},full,{inputs:full.inputs.filter(p=>p!=="dx" && p!=="dz")})
+     }
      return n?.type==="macro" && n.parameters?.definition?macros.spec(n.parameters.definition):spec(n?.type||"")
  }
  property var pendingTerrain:null
@@ -232,7 +237,7 @@ Rectangle {
     bias:qsTr("偏置"),gain:qsTr("增益"),interpolation:qsTr("插值方式"),axis:qsTr("翻转方式"),period:qsTr("周期"),translateX:qsTr("平移 X"),translateZ:qsTr("平移 Z"),
     zoomX:qsTr("缩放 X"),zoomZ:qsTr("缩放 Z"),elevation:qsTr("法线仰角（度）"),tolerance:qsTr("容差"),relative:qsTr("相对海面"),tilt:qsTr("地层倾斜"),
     sharpness:qsTr("山脊锐度"),continuity:qsTr("山脊连续度"),closed:qsTr("闭合"),endWidth:qsTr("末端宽度"),endHeight:qsTr("末端高度"),
-    statistic:qsTr("单元统计"),percentile:qsTr("分位点"),background:qsTr("背景高度"),invert:qsTr("反选"),softClip:qsTr("软裁剪"),innerPower:qsTr("内侧指数"),
+    showOffsets:qsTr("显示双轴位移端口"),statistic:qsTr("单元统计"),percentile:qsTr("分位点"),background:qsTr("背景高度"),invert:qsTr("反选"),softClip:qsTr("软裁剪"),innerPower:qsTr("内侧指数"),
     convergence:qsTr("汇流集中度"),rawArea:qsTr("原始汇水面积"),debris:qsTr("初始松土（格）"),production:qsTr("岩石破碎比例"),breach:qsTr("切脊上限（格）"),
     operation:qsTr("操作"),units:qsTr("距离单位"),layers:qsTr("层数"),beachWidth:qsTr("沙滩宽度"),noiseMode:qsTr("噪声类型"),positive:qsTr("仅正值"),
     fadeDirection:qsTr("羽化位置"),stretch:qsTr("拉伸"),inverse:qsTr("反向曲线"),order:qsTr("计算顺序"),cycle:qsTr("循环选择"),
