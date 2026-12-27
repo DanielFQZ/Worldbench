@@ -84,6 +84,14 @@ void makeTerrain(World &w,const QString &folder,QString &error) {
                 auto range=std::minmax_element(image->values.begin(),image->values.end());
                 check(*range.second>*range.first,"flat output raster");
             }
+            if(j==0) {
+                auto snow=t;
+                snow.original=t.image;
+                const auto extra=continents::snowGraph(snow);
+                visited=0;
+                require(bakeTerrain(snow,extra.toJson(),error,stop,edge,{},w.seaLevel,0,inspect),error);
+                check(visited==extra.nodes.size() && snow.snowDepth && snow.snowCover,"atlas snow graph");
+            }
             w.heights.instances.push_back(t);
         }
         for(const auto entry:terrainCatalog()) {

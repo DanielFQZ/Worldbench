@@ -195,6 +195,23 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
                   "apply draft to raster over stdio")
             assets = bridge.call("terrain_graph", {"action":"inspect"})["assets"]
             check(next(t["width"] for t in assets if t["id"]==terrain_id)==256, "built dimension reported")
+            snow = {"id":terrain_id,"name":"Snow","nodes":[
+                {"id":"base","type":"constant","parameters":{"value":.5}},
+                {"id":"snow","type":"snow_world_v1","parameters":{"lineY":0}},
+                {"id":"height","type":"output_height","parameters":{}},
+                {"id":"depth","type":"output_snow_depth","parameters":{}},
+                {"id":"cover","type":"output_snow_cover","parameters":{}}],
+                "connections":[{"fromNode":src,"fromPort":port,"toNode":dst,"toPort":"value"}
+                    for src,port,dst in [("base","value","snow"),("snow","value","height"),
+                                         ("snow","value","depth"),("snow","cover","cover")]]}
+            mutate("terrain_graph",{**stage,"graph":snow},error=True)
+            snow["connections"][2]["fromPort"]="depth"
+            check(mutate("terrain_graph",{**stage,"graph":snow})["pending"],"stage snow ports")
+            snow_job=mutate("terrain_graph",{"action":"build","id":terrain_id,"edge":128})
+            check(wait_job(snow_job)["state"]=="completed" and
+                  inspect_graph()["graph"]["connections"]==snow["connections"],"snow outlets over stdio")
+            mutate("undo")
+            mutate("undo")
             for _ in range(3): mutate("undo")
             check(bridge.call("terrain_graph", {"action":"inspect"})["assets"]==catalog["assets"],
                   "undo returns to original terrain library")

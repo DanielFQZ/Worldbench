@@ -12,6 +12,7 @@ Rectangle {
     property bool showLabel: zoom >= Theme.graphLabelZoom
     property real zoom: 1
     property int inputCount: 1
+    property int outputCount: 1
     property real footprintWidth: 202
     // Reclaim the side gutters as inputs are added. Even large macros stay
     // inside the full card footprint, keeping neighbouring columns clear.
@@ -23,7 +24,7 @@ Rectangle {
     property alias buildLight: light
     property alias label: caption
     implicitWidth: footprintWidth - 2 * insetForInputs(inputCount)
-    implicitHeight: 36 + 26 * Math.max(0, inputCount - 1)
+    implicitHeight: 36 + 26 * Math.max(0, inputCount - 1, outputCount - 1)
     property string nodeKind: ""
     readonly property real unit: 1 / Math.max(.15, zoom)
     radius: Math.min(height/3, 4 * unit)

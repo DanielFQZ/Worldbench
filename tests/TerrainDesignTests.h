@@ -1,5 +1,6 @@
 #pragma once
 #include "core/Drainage.h"
+#include "core/Snow.h"
 #include "core/GpuPerlin.h"
 #include "core/TerrainColor.h"
 #include <QSettings>
@@ -145,6 +146,58 @@ void terrainDesignChecks() {
         check(!bakeTerrain(t,g,error,stop,512,[&](int n,QString){if(n>=93)stop=true;}) && t.image==image,
               "cancel at publish boundary preserves previous raster");
         stop=false;
+    }
+    {
+        auto g=graph("snow_world_v1",{{"lineY",-100},{"fallDepth",2.125},{"travel",0},{"fullCover",4}});
+        g.nodes.push_back({"d","output_snow_depth",{}});
+        g.nodes.push_back({"c","output_snow_cover",{}});
+        g.connections.push_back({"b","depth","d","value"});
+        g.connections.push_back({"b","cover","c","value"});
+        auto t=base;
+        t.feather=0;
+        int simulations=0;
+        auto audit=[&](const QString &,const QString &type,const Grid &,const Grid *,double){
+            simulations+=type=="snow_world_v1";
+        };
+        check(bakeTerrain(t,g.toJson(),error,stop,0,{},12,0,audit) && simulations==1,"three outlets, one solve");
+        check(t.snowDepth && t.snowCover && t.snowDepth->values[0]==2176 &&
+              t.snowCover->values[0]==34815,"depth in blocks and independent weight");
+        auto fields=terrainChannelsAt({t},40,40,t.id);
+        check(fields[5]==2.125 && fields[7] && fields[8] && !terrainChannelsAt({base},40,40,t.id)[7],
+              "snow depth and presence sampled separately");
+        std::vector<TerrainInstance> restored;
+        check(loadTerrain(saveTerrain({t}),restored,error) && restored.size()==1 && restored.front()==t,
+              "versioned snow fields round trip");
+        g.connections.back().fromPort="depth";
+        check(!validateDraft(g.toJson(),error),"depth cannot drive a weight terminal");
+        g.connections.back().fromPort="cover";
+        g.nodes[1].parameters["fullCover"]=0;
+        check(!validateDraft(g.toJson(),error),"zero cover threshold rejected");
+        g.nodes[1].parameters["fullCover"]=4;
+        check(bakeTerrain(t,g.toJson(),error,stop) && bakeTerrain(t,g.toJson(),error,stop) &&
+              t.snowDepth->values[0]==2176,"repeated build retains secondary fields");
+        check(bakeTerrain(t,graph("invert",{}).toJson(),error,stop) && !t.snowDepth && !t.snowCover,
+              "disconnected snow fields retired");
+    }
+    {
+        Grid floor(9),supply(9),domain(9,1),surface(9),depth,cover;
+        floor[4]=supply[4]=1;
+        QJsonObject p{{"lineY",-1},{"fallDepth",1},{"travel",1},{"angleLimit",30},{"fullCover",1}};
+        Op op{3,3,stop,p,[&](const char *key)->const Grid * {
+            return QByteArray(key)=="supply"?&supply:QByteArray(key)=="domain"?&domain:nullptr;
+        },&floor,nullptr,surface,4096,error,0,16,0};
+        check(solveSnow(op,{1,2,16,0},&depth,&cover) && depth[0]>0 && depth[4]<1,
+              "dry neighbors can receive snow on a rectangular grid");
+        double mass=0;
+        for(int i=0;i<9;++i)mass+=depth[i]*(i%3==1?1.:.5)*(i/3==1?1.:.5);
+        check(std::abs(mass-1)<1.e-6,"closed boundary conserves volume including half cells");
+        domain[1]=domain[3]=0;
+        check(solveSnow(op,{1,2,16,0},&depth,&cover) && depth[0]==0 && depth[1]==0 && depth[3]==0,
+              "diagonal transport cannot cut through voids");
+        p["travel"]=0;p["thaw"]=.25;p["sunMelt"]=.5;
+        check(solveSnow(op,{1,2,16,0},&depth,&cover)&&depth[4]==.25f,"thermal and solar melt");
+        p["sunMelt"]=2;
+        check(solveSnow(op,{1,2,16,0},&depth,&cover)&&depth[4]==0,"bounded melt");
     }
     for(auto item:terrainCatalog()) {
         auto spec=item.toObject();

@@ -1,5 +1,6 @@
 #include "Heightmap.h"
 #include "TerrainOps.h"
+#include "Snow.h"
 #include "Drainage.h"
 #include "TerrainColor.h"
 #include <QColorSpace>
@@ -41,7 +42,7 @@ double noise(double x, double z, unsigned seed) {
                      std::lerp(lattice(i,j+1,seed),lattice(i+1,j+1,seed),u),v);
 }
 using terrain::bands;
-const QStringList channelNames{"output_wetness","output_erosion","output_sediment","output_rockiness","output_riverbank"};
+const QStringList channelNames{"output_wetness","output_erosion","output_sediment","output_rockiness","output_riverbank","output_snow_depth","output_snow_cover"};
 QJsonArray catalog() {
     QJsonArray result;
     const QJsonArray points{QJsonArray{.18,.05},QJsonArray{.65,.38},QJsonArray{.34,.68},QJsonArray{.7,.95}};
@@ -218,7 +219,16 @@ struct Raster {
     QHash<QString,ReadyField> fields;
     QString height, region, coverage;
     QStringList order;
-    std::array<QString,5> channels{};
+    std::array<QString,7> channels{};
+    // Lower secondary ports into graph-local, collision-free identities so
+    // dependency counts, preview targets and cache signatures stay per port.
+    QHash<QString,QHash<QString,QString>> projections;
+    terrain::SnowScale scale{1,1,128,0};
+    void setScale(const TerrainInstance &i) {
+        scale={std::max(1,i.width-1)*i.scaleX/(100.*std::max(1,w-1)),
+               std::max(1,i.depth-1)*i.scaleZ/(100.*std::max(1,h-1)),
+               (i.high-i.low)*i.scaleY/100.,double(i.rotationY)};
+    }
     TerrainProgress progress;
     TerrainAudit audit;
     uint64_t budget=std::min<uint64_t>(12ull<<30,terrainMemoryBudget(physicalMemoryBytes(),45));
@@ -265,10 +275,31 @@ struct Raster {
         for (auto v:cs) {
             auto c=v.toObject();
             auto a=c["fromNode"].toString(), b=c["toNode"].toString(), p=c["toPort"].toString();
-            if (!nodes.contains(a) || !nodes.contains(b) || c["fromPort"]!="value" ||
+            const auto port=c["fromPort"].toString();
+            const auto src=nodes.value(a)["type"].toString(), dst=nodes.value(b)["type"].toString();
+            const bool snow=src=="snow_world_v1";
+            if(!specs.contains(src) || !specs.contains(dst) ||
+               (port=="cover" && dst=="snow_world_v1" && p=="value") ||
+               (port!="value" && !(snow && (port=="depth" || port=="cover"))) ||
+               ((port=="depth")!=(dst=="output_snow_depth")) ||
+               (dst=="output_snow_cover" && port!="cover") ||
+               (port=="cover" && dst=="output_height") ||
+               (dst=="snow_world_v1" && terrain::isRgb(src,nodes.value(a)["parameters"].toObject())))
+                return fail("地形端口类型不匹配，请检查雪厚、覆盖率和高度");
+            if (!nodes.contains(a) || !nodes.contains(b) ||
                 nodes.value(a)["type"].toString().startsWith("output_") || inputs[b].contains(p) ||
                 !specs.value(nodes.value(b)["type"].toString())["inputs"].toArray().contains(p))
                 return fail("地形连线无效");
+            if(port!="value") {
+                auto &projection=projections[a][port];
+                if(projection.isEmpty()) {
+                    projection=QString("$%1").arg(nodes.size());
+                    while(nodes.contains(projection))projection+="_";
+                    nodes[projection]=QJsonObject{{"type","$"+port}};
+                    inputs[projection]["value"]=a;
+                }
+                a=projection;
+            }
             inputs[b][p]=a;
             ++uses[a];
         }
@@ -316,6 +347,8 @@ struct Raster {
                     depends |= usesSource.contains(it.value());
                 }
                 if(depends)usesSource.insert(id);
+                if(op=="snow_world_v1")
+                    params["$scale"]=QJsonArray{scale.dx,scale.dz,scale.rise,scale.yaw};
                 const QJsonArray signature{w,h,low,high,sea,op,params,parents,
                     depends?QString::number(quintptr(source.get()),16):QString{}};
                 keys[id]=QCryptographicHash::hash(QJsonDocument(signature).toJson(QJsonDocument::Compact),
@@ -325,7 +358,8 @@ struct Raster {
         uses.clear();
         for (auto it=order.crbegin();it!=order.crend();++it) {
             if(!needed.contains(*it))continue;
-            if (!keys.isEmpty()) {
+            // A cached surface alone cannot satisfy a secondary outlet.
+            if (!keys.isEmpty() && !projections.contains(*it)) {
                 auto cached=cache.find(keys.value(*it),source);
                 if(cached) {
                     fields.insert(*it,std::move(cached));
@@ -357,6 +391,12 @@ struct Raster {
             if (stop.load()) return false;
             auto n=nodes.value(id);
             auto op=n["type"].toString();
+            if(op.startsWith("$")) {
+                if(!fields.contains(id))return fail("积雪输出缺失");
+                const auto parent=inputs.value(id).value("value");
+                if(--uses[parent]==0 && !keep(parent)) fields.remove(parent);
+                continue;
+            }
             const bool reused=fields.contains(id);
             if(progress)progress(3+88*done++/std::max(1,int(needed.size())),
                 (reused?QString("复用 · "):QString{})+specs.value(op)["name"].toString());
@@ -371,7 +411,7 @@ struct Raster {
                     audit(id,op,*result,primary.get(),elapsed.nsecsElapsed()/1.e6);
                 }
                 fields.insert(id,result);
-                if(!keys.isEmpty() && !op.startsWith("output_") && !stop.load())
+                if(!keys.isEmpty() && !op.startsWith("output_") && !projections.contains(id) && !stop.load())
                     cache.save(keys.value(id),usesSource.contains(id)?source:Image{},result,fieldGeneration);
                 for(const auto &dep:inputs.value(id)) if(--uses[dep]==0 && !keep(dep)) fields.remove(dep);
             };
@@ -401,6 +441,18 @@ struct Raster {
             auto guide=get("guide"), mask=get("mask");
             const terrain::Op operation{w,h,stop,p,get,v,mask,*result,
                 available-(!hydro && !topology.order.empty()?bytes*4:0),error,low,high,sea};
+            if(op=="snow_world_v1") {
+                const auto ports=projections.value(id);
+                auto output=[&](const char *port)->std::shared_ptr<Field> {
+                    return needed.contains(ports.value(port))?std::make_shared<Field>():nullptr;
+                };
+                auto depth=output("depth"),cover=output("cover");
+                if(!terrain::solveSnow(operation,scale,depth.get(),cover.get()))return false;
+                if(depth)fields.insert(ports.value("depth"),depth);
+                if(cover)fields.insert(ports.value("cover"),cover);
+                publish(result);
+                continue;
+            }
             if(hydro) {
                 if(!terrain::drainage(op,operation,topology)||stop.load()||!error.isEmpty())return false;
                 topoPreserve=preserveId;
@@ -703,7 +755,7 @@ struct Raster {
         }
         return true;
     }
-    Image image(const QString &id) const {
+    Image image(const QString &id,bool depth=false) const {
         auto field=fields.value(id);
         if (!field || stop.load()) return {};
         auto result=std::make_shared<HeightmapData>();
@@ -713,7 +765,7 @@ struct Raster {
             for(int z=first;z<end;++z) {
                 if(stop.load())return;
                 for(int k=z*w;k<(z+1)*w;++k)
-                    result->values[k]=uint16_t(std::clamp(double((*field)[k]),0.,1.)*65535+.5);
+                    result->values[k]=uint16_t(std::clamp(double((*field)[k])*(depth?1024.:65535.),0.,65535.)+.5);
             }
         });
         if(stop.load())return {};
@@ -928,6 +980,7 @@ bool bakeTerrain(TerrainInstance &i,const QJsonObject &g, QString &error,const s
         w=std::max(1,int(std::round(w*scale)));h=std::max(1,int(std::round(h*scale)));
     }
     Raster r{source,w,h,stop,i.low+i.y,i.high+i.y,sea};
+    r.setScale(i);
     if(progress)progress(1,QString("准备 %1 × %2 高度与通道").arg(w).arg(h));
     if (!r.prepare(g)) {error=r.error;return false;}
     if(memoryLimit)r.budget=std::min(memoryLimit,r.budget);
@@ -966,8 +1019,12 @@ bool bakeTerrain(TerrainInstance &i,const QJsonObject &g, QString &error,const s
         if(!r.channels[k].isEmpty())channels[k]=r.image(r.channels[k]);
         if(stop.load())return false;
     }
+    auto snowDepth=r.image(r.channels[5],true);
+    auto snowCover=r.image(r.channels[6]);
     if(source && image && *source==*image) image=source;
     if(stop.load() || !image)return false;
+    i.snowDepth=std::move(snowDepth);
+    i.snowCover=std::move(snowCover);
     i.channels=std::move(channels);
     i.recipe=g;
     i.draft={};
@@ -979,6 +1036,7 @@ Image previewHeight(const TerrainInstance &i,const QJsonObject &g,const QString 
                     double split,const std::atomic_bool &stop,int edge,int sea) {
     edge=std::clamp(edge,32,512);
     Raster r{i.original?i.original:i.image,edge,edge,stop,i.low+i.y,i.high+i.y,sea};
+    r.setScale(i);
     if(!r.prepare(g)) return {};
     const auto target=node.isEmpty()?r.height:node;
     if(!r.nodes.contains(target)) return {};
@@ -1002,6 +1060,7 @@ QImage terrainBitmap(const TerrainInstance &i,const QJsonObject &graph,const QSt
     const int w=i.image->width,h=i.image->depth;
     if(qint64(w)*h>67108864) {error="位图导出最多支持 8192² 像素";return {};}
     Raster r{i.original?i.original:i.image,w,h,stop,i.low+i.y,i.high+i.y,sea};
+    r.setScale(i);
     if(!r.prepare(graph)){error=r.error;return {};}
     auto id=node.isEmpty()?r.height:node;
     const auto n=r.nodes.value(id);
@@ -1030,6 +1089,7 @@ QImage terrainBitmap(const TerrainInstance &i,const QJsonObject &graph,const QSt
 }
 QString terrainPreview(const TerrainInstance &i,const QString &id,const std::atomic_bool &stop,int sea) {
     Raster r{i.original?i.original:i.image,192,192,stop,i.low+i.y,i.high+i.y,sea};
+    r.setScale(i);
     const auto graph=i.draft.isEmpty()?terrainRecipe(i):i.draft;
     if (!r.prepare(graph)) return {};
     bool locate=r.nodes.value(id)["type"]=="isolate";
@@ -1068,14 +1128,23 @@ QString terrainPreview(const TerrainInstance &i,const QString &id,const std::ato
     preview.save(&buffer,"PNG");
     return "data:image/png;base64,"+QString::fromLatin1(buffer.data().toBase64());
 }
-std::array<double,5> terrainChannelsAt(const std::vector<TerrainInstance> &instances,int x,int z,const QString &source) {
-    std::array<double,5> values{};
+std::array<double,9> terrainChannelsAt(const std::vector<TerrainInstance> &instances,int x,int z,const QString &source) {
+    std::array<double,9> values{};
     for(auto &i:instances) {
         if(i.libraryOnly || !i.enabled || (!source.isEmpty() && i.id!=source))continue;
         double y,u,v,alpha;
-        if(i.surface(x,z,y,u,v,alpha))
-            for(size_t k=0;k<values.size();++k)
+        if(i.surface(x,z,y,u,v,alpha) && alpha>0) {
+            for(size_t k=0;k<i.channels.size();++k)
                 if(i.channels[k])values[k]=std::lerp(values[k],i.channels[k]->sample(u,v),alpha);
+            if(i.snowDepth) {
+                values[5]=std::lerp(values[5],i.snowDepth->sample(u,v)*(65535./1024.),alpha);
+                values[7]=1;
+            }
+            if(i.snowCover) {
+                values[6]=std::lerp(values[6],i.snowCover->sample(u,v),alpha);
+                values[8]=1;
+            }
+        }
     }
     return values;
 }

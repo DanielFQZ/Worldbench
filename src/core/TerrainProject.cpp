@@ -39,6 +39,9 @@ QJsonObject saveTerrain(const std::vector<TerrainInstance> &instances, bool inli
                                    {"channels", QJsonArray{index(i.channels[0]),index(i.channels[1]),index(i.channels[2]),
                                                           index(i.channels[3]),index(i.channels[4])}},
                                    {"coverage", index(i.coverage)},
+                                   {"snow", i.snowDepth || i.snowCover ? QJsonValue(QJsonObject{
+                                       {"version",1},{"depth1024",index(i.snowDepth)},{"coverage",index(i.snowCover)}})
+                                       : QJsonValue(QJsonValue::Undefined)},
                                    {"draft", i.draft},
                                    {"recipe", i.recipe},
                                    {"x", i.x},
@@ -158,6 +161,18 @@ bool loadTerrain(const QJsonObject &o, std::vector<TerrainInstance> &out, QStrin
                 int n=values[k].toInt();
                 if (n>=0) i.channels[k]=images[n];
             }
+        }
+        if (a.contains("snow")) {
+            const auto snow=a["snow"].toObject();
+            if (snow.size()!=3 || snow["version"]!=1) return fail();
+            auto field=[&](const char *key,TerrainInstance::Image &dst) {
+                if (!integer(snow[key],-1,int(images.size())-1)) return false;
+                int idx=snow[key].toInt();
+                if(idx<0) return true;
+                dst=images[idx];
+                return dst && dst->width==i.image->width && dst->depth==i.image->depth;
+            };
+            if(!field("depth1024",i.snowDepth) || !field("coverage",i.snowCover)) return fail();
         }
         if (a.contains("draft") && !a["draft"].isObject()) return fail();
         i.draft=a["draft"].toObject();

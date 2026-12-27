@@ -87,6 +87,17 @@ void addTerrainOps(QJsonArray &catalog) {
     add("strata","地层","侵蚀","按倾斜岩层与硬度差调整地形，或输出地层权重。",{"value","guide","mask"},
         {{"period",.08},{"direction",20},{"tilt",.14},{"warp",.08},{"strength",.025},{"field",0}},
         {{"field",QJsonArray{"地层高度","硬岩权重"}}});
+    add("snow_world_v1","积雪与滑移 · 世界尺度","侵蚀",
+        "按资产格距模拟。供给控制降雪，范围限制搬运，蒙版控制最终混合。雪厚只接雪厚输出。",
+        {"value","supply","domain","sun","mask"},
+        {{"lineY",48},{"transition",8},{"fallDepth",1},{"angleLimit",35},{"adhesion",.25},{"travel",4},
+         {"windDirection",0},{"drift",0},{"thaw",0},{"sunMelt",0},{"fullCover",.5}});
+    auto snow=catalog.last().toObject();
+    snow["outputs"]=QJsonArray{"value","depth","cover"};
+    snow["outputTypes"]=QJsonArray{"height","blocks","weight"};
+    catalog.replace(catalog.size()-1,snow);
+    add("output_snow_depth","雪厚输出","输出","保存雪厚，单位为格，供地表和散布读取。",{"value"},{});
+    add("output_snow_cover","积雪覆盖输出","输出","保存 0–1 的积雪覆盖率。",{"value"},{});
     add("snowpack","积雪与滑移","侵蚀","按雪线、坡度与风向重新分配积雪。",{"value","mask"},
         {{"snowLine",.56},{"thickness",.06},{"direction",30},{"drift",.6},{"talus",.02},{"iterations",3},{"field",0}},
         {{"field",QJsonArray{"积雪后高度","积雪厚度"}}});
@@ -104,6 +115,15 @@ void addTerrainOps(QJsonArray &catalog) {
 bool validateParams(const QString &type,QJsonObject &p,QString &error) {
     auto reject=[&](QString why){error=why;return false;};
     auto numeric=[](QJsonValue v){return v.isDouble() && std::isfinite(v.toDouble()) && std::abs(v.toDouble())<=1e7;};
+    if(type=="snow_world_v1") {
+        auto range=[&](const char *key,double lo,double hi){
+            return !p.contains(key) || (numeric(p[key]) && p[key].toDouble()>=lo && p[key].toDouble()<=hi);
+        };
+        if(!range("lineY",-4096,4096)||!range("transition",0,4096)||!range("fallDepth",0,32)||
+           !range("angleLimit",0,89.9)||!range("adhesion",0,1)||!range("travel",0,256)||
+           !range("drift",0,1)||!range("thaw",0,64)||!range("sunMelt",0,64)||!range("fullCover",.001,64))
+            return reject("世界尺度积雪参数超出范围");
+    }
     auto points=[&](QJsonArray a,int min,int max,bool sorted=false) {
         if(a.size()<min||a.size()>max) return false;
         double last=-1;

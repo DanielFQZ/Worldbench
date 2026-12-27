@@ -1460,7 +1460,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                             [](auto &n){return n.type=="region" || bool(n.subgraph);});
                         const bool useChannels=std::any_of(plan.instructions.begin(),plan.instructions.end(),
                             [](auto &n){return n.type=="wetness" || n.type=="erosion" || n.type=="sediment" ||
-                                n.type=="rockiness" || n.type=="riverbank" || bool(n.subgraph);});
+                                n.type=="rockiness" || n.type=="riverbank" || n.type.startsWith("snow_") ||
+                                n.type.startsWith("has_snow_") || bool(n.subgraph);});
                         const bool useSlope = std::any_of(plan.instructions.begin(),plan.instructions.end(),
                             [](const auto &n){return n.type=="cliff" || n.type=="snowline" || n.type=="meadow" ||
                                 n.type=="slope" || n.type=="normal_y" || bool(n.subgraph);});

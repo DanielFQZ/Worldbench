@@ -265,6 +265,39 @@ int main(int argc, char **argv) {
             QTest::mouseClick(window,Qt::LeftButton,{},header());
             QTest::keyClick(window,Qt::Key_Delete);
             check(frames().isEmpty(),"remove restored group");
+            {
+                auto snowGraph=after;
+                QVariantList nodes,links;
+                auto add=[&](QString key,QString type,int x,int y) {
+                    nodes.append(QVariantMap{{"id",key},{"type",type},{"parameters",QVariantMap{{"uiX",x},{"uiY",y}}}});
+                };
+                add("src","grayscale",0,0);add("snow","snow_world_v1",260,0);
+                add("target","output_snow_depth",520,26);add("height","output_height",520,160);
+                links.append(QVariantMap{{"fromNode","src"},{"fromPort","value"},{"toNode","snow"},{"toPort","value"}});
+                snowGraph["nodes"]=nodes;snowGraph["connections"]=links;
+                check(QMetaObject::invokeMethod(board,"submitTerrain",Q_ARG(QVariant,QVariant(snowGraph))) &&
+                      QTest::qWaitFor([&]{return findItem(findItem,canvas,"pcgPin_snow:out:depth");},3000),
+                      "editor exposes separate snow depth pin");
+                QMetaObject::invokeMethod(canvas,"frame",Q_ARG(QVariant,QVariant(false)));
+                QTest::qWait(350);
+                auto centerOf=[&](QString name){
+                    auto *pin=findItem(findItem,canvas,name);
+                    check(pin!=nullptr,"visible snow outlet");
+                    return pin->mapToScene(pin->boundingRect().center()).toPoint();
+                };
+                const auto a=centerOf("pcgPin_snow:out:depth"),b=centerOf("pcgPin_target:value");
+                QTest::mousePress(window,Qt::LeftButton,{},a);
+                QTest::mouseMove(window,(a+b)/2,40);
+                QTest::mouseMove(window,b,40);
+                QTest::mouseRelease(window,Qt::LeftButton,{},b);
+                check(QTest::qWaitFor([&]{
+                    auto wires=editor.terrainGraph(id)["connections"].toList();
+                    return wires.size()==2 && wires.back().toMap()["fromPort"]=="depth";
+                },2000),"drag snow depth into a typed output");
+                editor.undo();
+                check(editor.terrainGraph(id)["connections"].toList().size()==1,"undo only the snow connection");
+                editor.undo();
+            }
             // Fill the workspace with parameter-heavy branches at their saved positions.
             auto dense=after;
             auto cards=dense.value("nodes").toList(), wires=dense.value("connections").toList();

@@ -27,7 +27,7 @@ Rectangle {
     readonly property int maxPullX: 30
     FontMetrics { id: labelMetrics }
     FontMetrics { id: titleMetrics; font.bold: true }
-    readonly property var inputNames: ({a:"A",b:"B",t:qsTr("权重"),mask:qsTr("遮罩"),guide:qsTr("引导图"),dx:qsTr("X 位移"),dz:qsTr("Z 位移"),sample:qsTr("采样图"),angle:qsTr("角度"),amount:qsTr("强度"),noise:qsTr("噪声"),hardness:qsTr("硬度"),deposit:qsTr("堆积"),rain:qsTr("降雨"),preserve:qsTr("保留区"),water:qsTr("水域"),sources:qsTr("源头"),distance:qsTr("岸距"),c:"C",d:"D",value:host.terrainMode?qsTr("高度"):qsTr("数值")})
+    readonly property var inputNames: ({supply:qsTr("降雪供给"),domain:qsTr("模拟范围"),sun:qsTr("日照"),a:"A",b:"B",t:qsTr("权重"),mask:qsTr("遮罩"),guide:qsTr("引导图"),dx:qsTr("X 位移"),dz:qsTr("Z 位移"),sample:qsTr("采样图"),angle:qsTr("角度"),amount:qsTr("强度"),noise:qsTr("噪声"),hardness:qsTr("硬度"),deposit:qsTr("堆积"),rain:qsTr("降雨"),preserve:qsTr("保留区"),water:qsTr("水域"),sources:qsTr("源头"),distance:qsTr("岸距"),c:"C",d:"D",value:host.terrainMode?qsTr("高度"):qsTr("数值")})
     // Measure the same single-line labels for live nodes and menu placement.
     function cardLayout(n) {
         const spec = host.nodeSpec(n), output = !n.type.startsWith("output_")
@@ -36,17 +36,20 @@ Rectangle {
         const labels = spec.inputs.map((key,i) => host.singleLine(macro?.inputs[i]?.label || inputNames[key] || key))
         const summary = n.type === "constant" ? String(n.parameters.value ?? 1) :
                         n.type === "parameter" ? host.singleLine(n.parameters.name || "") : ""
-        const outLabel = output ? qsTr("数值") : ""
-        const outWidth = output ? labelMetrics.advanceWidth(outLabel) + 8 : 0
+        const outputs = output ? (spec.outputs || ["value"]) : []
+        const outputLabels = outputs.map(port => port==="depth" ? qsTr("雪厚（格）") :
+            port==="cover" ? qsTr("覆盖率") : outputs.length>1 ? qsTr("雪面高度") : qsTr("数值"))
+        const outLabel = outputLabels[0] || ""
+        const outWidth = output ? Math.max(...outputLabels.map(s=>labelMetrics.advanceWidth(s))) + 8 : 0
         let content = labelMetrics.advanceWidth(summary) + outWidth
         for (let i=0; i<labels.length; ++i)
-            content = Math.max(content,labelMetrics.advanceWidth(labels[i]) + (i===0 ? outWidth : 0))
+            content = Math.max(content,labelMetrics.advanceWidth(labels[i]) + (i<outputs.length ? outWidth : 0))
         // Cap even user-defined macro labels inside the original 256-unit column pitch.
         const width = Math.min(232, Math.ceil(Math.max(minCardWidth, titleMetrics.advanceWidth(title)+64, content+2*cardPadding+2)))
         return {width:width, title:title, labels:labels, inputs:spec.inputs, output:output,
                 compactInset:blockPreview.insetForInputs(spec.inputs.length),
-                outLabel:outLabel, summary:summary,
-                portHeight:72 + rowStep * Math.max(0, spec.inputs.length - 1)}
+                outLabel:outLabel, outputs:outputs, outputLabels:outputLabels, summary:summary,
+                portHeight:72 + rowStep * Math.max(0, spec.inputs.length - 1, outputs.length - 1)}
     }
     property real zoom: 1
     property point pan: Qt.point(0, 0)
@@ -106,7 +109,7 @@ Rectangle {
         const pins = Object.create(null)
         for (const c of links) {
             if (!lifted(c)) pins[c.toNode + ":" + c.toPort] = c
-            pins[c.fromNode + ":out"] = c
+            pins[socket(c.fromNode,true,c.fromPort).key] = c
         }
         return pins
     }
@@ -164,11 +167,11 @@ Rectangle {
         return Qt.point(p.x + (output ? row.width-inset : inset), p.y + pinY + index * rowStep)
     }
     function socket(id, output, port) {
-        return {id:id, output:output, port:port, key:id+":"+(output ? "out" : port)}
+        return {id:id, output:output, port:port, key:id+":"+(output ? (port==="value" ? "out" : "out:"+port) : port)}
     }
     function anchor(s) {
         if (!s || !table[s.id]) return Qt.point(0,0)
-        return pin(s.id, s.output, s.output ? 0 : table[s.id].inputs.indexOf(s.port))
+        return pin(s.id, s.output, s.output ? Math.max(0,table[s.id].outputs.indexOf(s.port)) : table[s.id].inputs.indexOf(s.port))
     }
     function endOf(s) {
         const p = anchor(s)
@@ -188,8 +191,11 @@ Rectangle {
                     continue
                 }
                 const inset = blockInset(row)
-                if (!overview && row.output && Math.abs(x-row.width+inset) <= margin && Math.abs(y-pinY) <= margin)
-                    return {pin:socket(row.id,true,"value"), id:row.id}
+                if (!overview && row.output && Math.abs(x-row.width+inset) <= margin) {
+                    const j=Math.round((y-pinY)/rowStep)
+                    if(j>=0 && j<row.outputs.length && Math.abs(y-pinY-j*rowStep)<=margin)
+                        return {pin:socket(row.id,true,row.outputs[j]), id:row.id}
+                }
                 const k = Math.round((y-pinY)/rowStep)
                 if (!overview && Math.abs(x-inset) <= margin && k >= 0 && k < row.inputs.length && Math.abs(y-pinY-k*rowStep) <= margin)
                     return {pin:socket(row.id,false,row.inputs[k]), id:row.id}
@@ -220,7 +226,10 @@ Rectangle {
     function wireTarget(item) {
         if (item.pin || !item.id || blocked.has(item.id)) return item.pin || null
         const row = table[item.id]
-        if (!sourcePin.output) return row.output ? socket(row.id,true,"value") : null
+        if (!sourcePin.output) {
+            const index=Math.round((world(cursor).y-row.y-pinY)/rowStep)
+            return row.output ? socket(row.id,true,row.outputs[index] || "value") : null
+        }
         if (!row.inputs.length) return null
 
         // An explicit row can replace its connection. Elsewhere on the card,
@@ -335,7 +344,7 @@ Rectangle {
             g.nodes.push(n)
         }
         for (const c of clipboard.links)
-            g.connections.push({fromNode:rename[c.fromNode], fromPort:"value", toNode:rename[c.toNode], toPort:c.toPort})
+            g.connections.push({fromNode:rename[c.fromNode], fromPort:c.fromPort, toNode:rename[c.toNode], toPort:c.toPort})
         if (host.save(g)) choose(ids)
     }
     function duplicate() {
@@ -345,16 +354,16 @@ Rectangle {
     }
     function disconnectPin(s) {
         const g = host.clone()
-        g.connections = g.connections.filter(c => s.output ? c.fromNode !== s.id : c.toNode !== s.id || c.toPort !== s.port)
+        g.connections = g.connections.filter(c => s.output ? c.fromNode !== s.id || c.fromPort !== s.port : c.toNode !== s.id || c.toPort !== s.port)
         if (links.length !== g.connections.length) host.save(g)
     }
     function link(g,a,b,old) {
         const from = a.output ? a : b, to = a.output ? b : a
-        if (old ? old.toNode === to.id && old.toPort === to.port : occupied[to.key]?.fromNode === from.id)
+        if (old ? old.toNode === to.id && old.toPort === to.port : occupied[to.key]?.fromNode === from.id && occupied[to.key]?.fromPort === from.port)
             return false
         g.connections = g.connections.filter(c => !(c.toNode === to.id && c.toPort === to.port) &&
             !(old && c.toNode === old.toNode && c.toPort === old.toPort))
-        g.connections.push({fromNode:from.id,fromPort:"value",toNode:to.id,toPort:to.port})
+        g.connections.push({fromNode:from.id,fromPort:from.port,toNode:to.id,toPort:to.port})
         return true
     }
     property string category:""
@@ -426,7 +435,7 @@ Rectangle {
             // Lift only the destination. The graph stays intact until a valid drop.
             reroute = s.output ? null : occupied[s.key] || null
             disconnectOnDrop = reroute && !(m.modifiers & Qt.ShiftModifier) ? s : null
-            sourcePin = reroute ? socket(reroute.fromNode,true,"value") : s
+            sourcePin = reroute ? socket(reroute.fromNode,true,reroute.fromPort) : s
             if (reroute) over = s
             mode = "wire"
             return
@@ -667,7 +676,7 @@ Rectangle {
         text: {
             if (!pin) return ""
             const row = board.table[pin.id]
-            return output ? row.outLabel : row.labels[row.inputs.indexOf(pin.port)] || pin.port
+            return output ? row.outputLabels[row.outputs.indexOf(pin.port)] : row.labels[row.inputs.indexOf(pin.port)] || pin.port
         }
         anchorPoint: {
             if (!pin) return Qt.point(0,0)
@@ -689,7 +698,7 @@ Rectangle {
                 required property int index
                 readonly property var modelData: board.links[index] || {fromNode:"",toNode:"",toPort:""}
                 objectName: "pcgWire_"+modelData.toNode+"_"+modelData.toPort
-                a: board.endOf(board.socket(modelData.fromNode,true,"value"))
+                a: board.endOf(board.socket(modelData.fromNode,true,modelData.fromPort))
                 b: board.endOf(board.socket(modelData.toNode,false,modelData.toPort))
                 readonly property color baseInk: board.pickedSet.has(modelData.fromNode) || board.pickedSet.has(modelData.toNode) ? "#acd1ff" : "#759bca"
                 z: board.hoveredWire === index ? .5 : 0
@@ -708,7 +717,7 @@ Rectangle {
                 ToolTip.visible:!board.mode && !menu.visible && titleHover.hovered && ToolTip.text.length>0
                 ToolTip.text:[titleText.truncated ? row.title : "", board.host.nodeSpec(modelData).description].filter(Boolean).join("\n")
                 readonly property var row: board.table[modelData.id] || {inputs:[],portHeight:72,width:board.minCardWidth,compactInset:0,
-                    labels:[],title:"",outLabel:"",summary:""}
+                    labels:[],title:"",outLabel:"",outputs:[],outputLabels:[],summary:""}
                 readonly property point spot: board.position(modelData.id)
                 readonly property real inset: board.blockInset(row)
                 readonly property bool chosen: board.pickedSet.has(modelData.id)
@@ -731,6 +740,7 @@ Rectangle {
                     x: card.inset
                     footprintWidth: card.width
                     inputCount: card.row.inputs.length
+                    outputCount: card.row.outputs.length
                     nodeKind: card.modelData.type
                     title: card.row.title
                     accent: card.accent
@@ -774,6 +784,32 @@ Rectangle {
                         anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
                         buildState: card.buildState
                         tipsEnabled: !board.mode && !menu.visible
+                    }
+                }
+                Repeater {
+                    model: card.row.outputs.slice(1)
+                    delegate: Item {
+                        required property string modelData
+                        required property int index
+                        width: card.width
+                        y: board.pinY+(index+1)*board.rowStep
+                        Socket {
+                            id: extraDot
+                            y: -height/2
+                            inset: card.inset
+                            visible: !board.overview
+                            label: card.row.outputLabels[index+1] || ""
+                            socketData: board.socket(card.modelData.id,true,modelData)
+                        }
+                        Text {
+                            objectName: "pcgPinLabel_" + extraDot.socketData.key
+                            visible: !board.compact
+                            anchors.right: parent.right
+                            anchors.rightMargin: board.cardPadding
+                            y: -height/2
+                            color: Theme.secondary
+                            text: extraDot.label
+                        }
                     }
                 }
                 Socket {
@@ -824,7 +860,7 @@ Rectangle {
                             x:board.cardPadding; y:-height/2
                             color: Theme.text
                             wrapMode: Text.NoWrap
-                            width: Math.max(0,card.width - 2*x - (index===0 && outputLabel.visible ? outputLabel.width+8 : 0))
+                            width: Math.max(0,card.width - 2*x - (index<card.row.outputs.length ? board.cardPadding+labelMetrics.advanceWidth(card.row.outputLabels[index])+8 : 0))
                             elide: Text.ElideRight
                             ToolTip.visible: truncated && pinHover.hovered && !board.mode
                             ToolTip.text: text

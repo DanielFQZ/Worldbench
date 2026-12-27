@@ -817,6 +817,8 @@ void Editor::generateTerrain(const QString &id,const QVariantMap &graph,int styl
                 copy.recipe=result.first.recipe;
                 copy.region=result.first.region;
                 copy.channels=result.first.channels;
+                copy.snowDepth=result.first.snowDepth;
+                copy.snowCover=result.first.snowCover;
                 copy.coverage=result.first.coverage;
             }
         }

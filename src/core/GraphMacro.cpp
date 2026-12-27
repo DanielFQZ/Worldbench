@@ -53,7 +53,8 @@ bool validBody(const QJsonObject &d,bool terrain,QString &error,int depth=1) {
     };
     for(const QJsonValue c:links) {
         const auto from=c["fromNode"].toString(),to=c["toNode"].toString();
-        if(!members.contains(from) || c["fromPort"]!="value" ||
+        if(!members.contains(from) || (c["fromPort"]!="value" &&
+           !(terrain && members.value(from)["type"]=="snow_world_v1" && c["fromPort"]=="cover")) ||
            !port(to,c["toPort"].toString()))return fail("宏内连线无效或端口重复");
         incoming[to].append(from);
         outgoing.insert(from);

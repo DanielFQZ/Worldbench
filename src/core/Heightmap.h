@@ -41,11 +41,13 @@ struct TerrainInstance {
     std::shared_ptr<const HeightmapData> original, region, coverage;
     using Image = std::shared_ptr<const HeightmapData>;
     std::array<Image,5> channels{};
+    // Optional baked fields. Depth uses 1/1024 block per code, cover uses UNORM16.
+    Image snowDepth, snowCover;
     // Inspector-only overlays, never serialized into a project or library.
     Image previewField;
     int previewMode=0,previewOpacity=75;
-    std::array<Image,10> rasters() const {
-        return {image,mask,original,region,channels[0],channels[1],channels[2],channels[3],channels[4],coverage};
+    std::array<Image,12> rasters() const {
+        return {image,mask,original,region,channels[0],channels[1],channels[2],channels[3],channels[4],coverage,snowDepth,snowCover};
     }
     QJsonObject recipe, draft;
     std::shared_ptr<const TerrainEdits> edits;
@@ -84,7 +86,7 @@ std::shared_ptr<const HeightmapData> previewHeight(const TerrainInstance &, cons
 QImage terrainBitmap(const TerrainInstance &,const QJsonObject &,const QString &,int sea,
                      const std::atomic_bool &,QString &error,int mode=0);
 QString terrainPreview(const TerrainInstance &instance, const QString &nodeId, const std::atomic_bool &stop,int sea=12);
-std::array<double,5> terrainChannelsAt(const std::vector<TerrainInstance> &,int,int,const QString &);
+std::array<double,9> terrainChannelsAt(const std::vector<TerrainInstance> &,int,int,const QString &);
 double regionAt(const std::vector<TerrainInstance> &instances, int x, int z, const QString &source);
 inline constexpr int MaxHeightmapEdge = 16384;
 inline constexpr size_t MaxTerrainPixels = 1536ull * 1024 * 1024;

@@ -63,7 +63,7 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                         zoom: graphZoom
                         WB.GraphNodeBlock {
                             id: node; title: "Long procedural terrain erosion pass"; buildState: "built"
-                            nodeKind: "multiply"; inputCount: 2; zoom: graphZoom
+                            objectName: "multiPort"; nodeKind: "multiply"; inputCount: 2; outputCount: 3; zoom: graphZoom
                         }
                         WB.NodeBuildLight { id: light }
                     }
@@ -96,6 +96,8 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
             check(QMetaObject::invokeMethod(spin,"valueModified") &&
                   spin->property("lastEdit").toInt()==(preview?-24:24), "numeric previews and final input are distinct");
         }
+        auto *multi=standalone->findChild<QObject *>("multiPort");
+        check(multi && multi->property("implicitHeight").toInt()==88,"third output has its own socket row");
         standalone.reset();
         check(warnings.isEmpty(), "standalone UI module has no context or binding warnings");
     }

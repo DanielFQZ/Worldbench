@@ -137,6 +137,7 @@ WB.WorkbenchWindow {
                         required property int index
                         width: 84
                         captionWidth: width
+                        outputCount: index===1 ? 3 : 1
                         nodeKind: ["perlin", "erosion", "output_height"][index]
                         title: [qsTr("噪声"), qsTr("侵蚀"), qsTr("高度输出")][index]
                         buildState: modelData

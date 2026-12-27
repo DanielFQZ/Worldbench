@@ -12,7 +12,7 @@ namespace wb::graphbuild {
 struct Node {
     QString type;
     QJsonObject parameters;
-    QHash<QString, QString> inputs;
+    QHash<QString, QString> inputs, sourcePorts;
     bool operator==(const Node &) const = default;
 };
 using Nodes = QHash<QString, Node>;
@@ -25,8 +25,11 @@ inline Nodes indexGraph(const QJsonObject &graph) {
         p.remove("uiY");
         nodes.insert(n["id"].toString(), Node{n["type"].toString(), p, {}});
     }
-    for (const QJsonValue c : graph["connections"].toArray())
-        nodes[c["toNode"].toString()].inputs.insert(c["toPort"].toString(), c["fromNode"].toString());
+    for (const QJsonValue c : graph["connections"].toArray()) {
+        auto &node=nodes[c["toNode"].toString()];
+        node.inputs.insert(c["toPort"].toString(), c["fromNode"].toString());
+        node.sourcePorts.insert(c["toPort"].toString(),c["fromPort"].toString());
+    }
     return nodes;
 }
 
@@ -37,6 +40,8 @@ inline bool hasRaster(const TerrainInstance &t, const QString &type) {
     };
     if (!populated(t.image)) return false;
     if (type == "output_height") return true;
+    if (type == "output_snow_depth") return populated(t.snowDepth);
+    if (type == "output_snow_cover") return populated(t.snowCover);
     if (type == "output_region") return populated(t.region);
     if (type == "output_coverage") return populated(t.coverage);
     static const QStringList channels{"output_wetness", "output_erosion", "output_sediment",

@@ -40,6 +40,22 @@ struct Graph {
     }
 };
 
+// Keep the baseline continents intact. Each snow graph consumes a completed
+// continent, including the original coast, at its actual vertical scale.
+inline PcgGraph snowGraph(const TerrainInstance &t) {
+    Graph r;
+    r.g.id=t.id;r.g.name=t.name;
+    auto src=r.node("grayscale");
+    auto snow=r.op("snow_world_v1",src,{{"lineY",t.low+.35*(t.high-t.low)},{"travel",1.},
+                                        {"fullCover",2.},{"transition",20.}});
+    r.op("output_snow_depth",snow);
+    r.g.connections.back().fromPort="depth";
+    r.op("output_snow_cover",snow);
+    r.g.connections.back().fromPort="cover";
+    r.op("output_height",snow);
+    return r.g;
+}
+
 // Four independent coasts with overlapping, separately editable subregions.
 // Interleave two families of postprocessing so every operation can reach a
 // terminal at least twice without exceeding the editor's 64-node limit.
@@ -358,6 +374,15 @@ void run(const QString &folder,int side) {
         for(const auto &field:t.rasters())if(field) {
             auto [a,b]=std::minmax_element(field->values.begin(),field->values.end());
             check(*a!=*b,"quantized output must not collapse to a constant");
+        }
+        if(i%2==0) {
+            auto snow=t;
+            snow.original=t.image;
+            const auto graph=snowGraph(snow);
+            seen=0;
+            if(!bakeTerrain(snow,graph.toJson(),error,stop,std::min(side,1024),{},w.seaLevel,0,inspect))
+                throw std::runtime_error(error.toStdString());
+            check(seen==graph.nodes.size() && snow.snowDepth && snow.snowCover,"snow on completed continent");
         }
         w.heights.instances.push_back(t);
     }

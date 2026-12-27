@@ -282,6 +282,8 @@ bool Editor::resolveSceneLinks(SceneBook &book, wb::World &w, QString &error) {
                 instance.region=source.region;
                 instance.coverage=source.coverage;
                 instance.channels=source.channels;
+                instance.snowDepth=source.snowDepth;
+                instance.snowCover=source.snowCover;
                 changed=true;
             }
         }

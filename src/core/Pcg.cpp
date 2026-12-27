@@ -33,6 +33,10 @@ const std::vector<NodeSpec> specs{
     {"sediment","地形 · 沉积量","",{}},
     {"rockiness","地形 · 裸岩","",{}},
     {"riverbank","地形 · 河岸权重","",{}},
+    {"snow_depth","地形 · 雪厚（格）","",{}},
+    {"snow_cover","地形 · 积雪覆盖率","",{}},
+    {"has_snow_depth","地形 · 有雪厚数据","",{}},
+    {"has_snow_cover","地形 · 有积雪覆盖数据","",{}},
     {"region", "地形区域权重", "", {}},
     {"invert", "反相", "value", {{"value",0}}},
     {"subtract", "相减", "a,b", {{"a",1},{"b",0}}},
@@ -118,7 +122,7 @@ QJsonArray pcgNodeCatalog() {
             if(type.startsWith("output_")) return "输出";
             if(QStringList{"constant","parameter","input","subgraph","seed"}.contains(type)) return "输入";
             if(QStringList{"world_x","world_z","local_x","local_z","world_height","base_height","slope","normal_y"}.contains(type)) return "空间";
-            if(QStringList{"wetness","erosion","sediment","rockiness","riverbank","region"}.contains(type)) return "地形";
+            if(QStringList{"wetness","erosion","sediment","rockiness","riverbank","snow_depth","snow_cover","has_snow_depth","has_snow_cover","region"}.contains(type)) return "地形";
             if(QStringList{"community","noise","perlin"}.contains(type)) return "噪声";
             if(QStringList{"mask","paint_mask","snowline","cliff","meadow","range","compare"}.contains(type)) return "选区";
             return "运算";
@@ -298,6 +302,8 @@ void PcgInstruction::decode() {
         {"sediment", Op::Sediment},
         {"rockiness", Op::Rockiness},
         {"riverbank", Op::Riverbank},
+        {"snow_depth",Op::SnowDepth},{"snow_cover",Op::SnowCover},
+        {"has_snow_depth",Op::HasSnowDepth},{"has_snow_cover",Op::HasSnowCover},
         {"region", Op::Region},
         {"invert", Op::Invert},
         {"subtract", Op::Subtract},
@@ -414,6 +420,10 @@ void PcgPlan::evaluateValues(const PcgSample &s, std::vector<double> &values,
         case Op::Sediment: r = s.channels[2]; break;
         case Op::Rockiness: r = s.channels[3]; break;
         case Op::Riverbank: r = s.channels[4]; break;
+        case Op::SnowDepth: r = s.channels[5]; break;
+        case Op::SnowCover: r = s.channels[6]; break;
+        case Op::HasSnowDepth: r = s.channels[7]; break;
+        case Op::HasSnowCover: r = s.channels[8]; break;
         case Op::Region: r = s.region; break;
         case Op::Invert: r = 1-v; break;
         case Op::Subtract: r = a-b; break;
