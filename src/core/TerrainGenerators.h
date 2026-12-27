@@ -40,6 +40,7 @@ inline void noiseField(const QString &op,const Op &o) {
     const double continuity=unit(o.num("continuity",.75));
     const auto guide=o.get?o.get("guide"):nullptr;
     const auto roughness=o.get?o.get("roughness"):nullptr;
+    const auto *uMap=o.get?o.get("u"):nullptr,*vMap=o.get?o.get("v"):nullptr;
     int limit=std::clamp(int(o.num("octaves",4)),0,10);
     if(!limit)limit=lac>1?10:1;
     std::array<double,10> frequency{},weight{};
@@ -54,7 +55,7 @@ inline void noiseField(const QString &op,const Op &o) {
         frequency[i]=freq;
         ++count;
     }
-    if(perlin && !warp && !roughness && weight[count-1]==1. && o.out.size()>=65536) {
+    if(perlin && !uMap && !vMap && !warp && !roughness && weight[count-1]==1. && o.out.size()>=65536) {
         const int rows=std::max(1,1048576/o.w);
         bool success=true;
         for(int z=0;z<o.h && success;z+=rows) {
@@ -71,7 +72,8 @@ inline void noiseField(const QString &op,const Op &o) {
     }
     const double warpScale=std::max(scale,4*spacing);
     o.map([&](int k,int col,int row,double,double,double){
-        double x=col*o.dx,z=row*o.dz;
+        double x=uMap?unit((*uMap)[k])*(o.w-1)*o.dx:col*o.dx;
+        double z=vMap?unit((*vMap)[k])*(o.h-1)*o.dz:row*o.dz;
         if(warp!=0) {
             const double u=x/warpScale,v=z/warpScale;
             const double strength=2*warp*unit(readAt(guide,k,1));
@@ -194,10 +196,11 @@ inline bool generateWorld(const QString &op,const Op &o) {
     const double feather=unit(o.num("feather",.2));
     const auto fade=[&](double d){return feather==0?double(d>=0):ease(d/feather);};
     if(op=="radial") {
+        const auto *uMap=o.get?o.get("u"):nullptr,*vMap=o.get?o.get("v"):nullptr;
         const int profile=int(o.num("profile"));
         const double radius=std::max(.0001,o.num("radius",.46));
-        o.map([&](int,int,int,double u,double v,double) {
-            auto p=extent.project(u-cx,v-cz)/radius;
+        o.map([&](int k,int,int,double u,double v,double) {
+            auto p=extent.project(readAt(uMap,k,u)-cx,readAt(vMap,k,v)-cz)/radius;
             if(profile==4)return unit(1-std::abs(p.x())-std::abs(p.y()));
             if(profile==5)return unit(1-std::max(std::abs(p.x()),std::abs(p.y())));
             const double d2=QPointF::dotProduct(p,p);

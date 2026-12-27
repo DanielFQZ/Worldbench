@@ -62,21 +62,29 @@ const std::vector<NodeSpec> specs{
     {"clamp", "限制", "value", {{"min", 0}, {"max", 1}}},
     {"output_surface",
      "地表输出",
-     "value",
+     "value,t,b",
      {{"value", 1},
       {"threshold", 0.5},
       {"probability", false},
+      {"snowLayers", false},
       {"block", "minecraft:stone"},
       {"biome", 0},
       {"under", "minecraft:dirt"},
       {"depth", 3},
+      {"baseWeight", 0.0},
+      {"patchSize", 0.0},
+      {"seed", 0},
       {"alternatives", QJsonArray{}}}},
     {"output_scatter",
      "植被 / 结构输出",
-     "value",
+     "value,t",
      {{"value", 1},
       {"density", 0.5},
       {"spacing", 12},
+      {"jitter", .5},
+      {"seed", 0},
+      {"patchSize", 0.0},
+      {"patchStrength", .75},
       {"assetId", ""},
       {"assets", QJsonArray{}},
       {"rotation", true},
@@ -129,13 +137,22 @@ QJsonArray pcgNodeCatalog() {
         }();
         a.append(QJsonObject{{"type", s.type},{"category",category},
                              {"description",type=="snowline"?"风向为来风方向，0° 从西吹来，90° 从北吹来。风积深度控制迎风坡雪线向下延伸的格数，背风系数控制另一侧。0 格保持原雪线。":
-                                type=="output_surface"?"可同时指定群系。每 4×4 格按中心样本确定，预览影响草方块顶面，导出写入整列群系。":
+                                type=="output_surface"?"T 按累计权重选择方块，B 控制层厚比例。未接 T 时，斑块大小控制混色范围。群系取每 4×4 格中心样本。":
+                                type=="output_scatter"?"T 按累计权重选择资产。抖动为 0 时位于格心，为 1 时覆盖整格。斑块大小以世界格为单位，0 关闭聚集。":
                                 type=="perlin"?"使用世界坐标生成连续的梯度噪波，适合打散材质边界或控制植被密度。":""},
                              {"name", s.name},
                              {"inputs", ports},
                              {"output", "value"},
                              {"valueType", "scalar"},
                              {"parameters", s.defaults}});
+        if(type=="output_surface" || type=="output_scatter") {
+            auto item=a.last().toObject();
+            QJsonObject labels{{"patchSize","斑块大小（格）"},{"seed","随机种子"}};
+            if(type=="output_surface")labels["baseWeight"]="基础方块权重";
+            else {labels["jitter"]="格内抖动";labels["patchStrength"]="聚集强度";}
+            item["labels"]=labels;
+            a.replace(a.size()-1,item);
+        }
     }
     return a;
 }
@@ -176,6 +193,22 @@ static bool compileGraphDepth(const PcgGraph &g, PcgPlan &plan, QString &error, 
         for (auto v : n.parameters)
             if (v.isDouble() && (!std::isfinite(v.toDouble()) || std::abs(v.toDouble()) > 1e9))
                 return fail("节点参数不是有限数值");
+        if(n.type=="output_surface" || n.type=="output_scatter") {
+            const auto &p=n.parameters;
+            auto within=[&](const char *key,double lo,double hi) {
+                return !p.contains(key) || (p[key].isDouble()&&p[key].toDouble()>=lo&&p[key].toDouble()<=hi);
+            };
+            if(!within("patchSize",0,65536) || (p.contains("seed") && !p["seed"].isDouble()) ||
+               (n.type=="output_surface" && (!within("baseWeight",0,1e9) ||
+                   (p.contains("snowLayers")&&!p["snowLayers"].isBool()))) ||
+               (n.type=="output_scatter" && (!within("jitter",0,1)||!within("patchStrength",0,1))))
+                return fail("输出权重、斑块大小、抖动或种子超出范围");
+            for(auto entry:p[n.type=="output_surface"?"alternatives":"assets"].toArray()) {
+                const auto weight=entry.toObject().value("weight");
+                if(!weight.isUndefined() && (!weight.isDouble() || !std::isfinite(weight.toDouble()) ||
+                    weight.toDouble()<0 || weight.toDouble()>1e9))return fail("输出候选权重须为非负有限数值");
+            }
+        }
     }
     QSet<QString> sockets;
     for (int i = 0; i < int(g.connections.size()); ++i) {
@@ -670,13 +703,18 @@ bool validateCreation(const CreationState &s, QString &error) {
                     if (!assets.contains(a.toObject()["id"].toString()))
                         return fail("散布权重列表含缺失资产");
             }
-            if (n.type == "output_surface")
+            if (n.type == "output_surface") {
                 for (auto k : {"block", "under"})
                     if (n.parameters.contains(k)) {
                         BlockState state;
                         if (!parseCreationBlock(n.parameters[k].toString(), state, error))
                             return false;
                     }
+                for(auto a:n.parameters["alternatives"].toArray()) {
+                    BlockState state;
+                    if(!parseCreationBlock(a.toObject()["block"].toString(),state,error))return false;
+                }
+            }
         }
     return true;
 }

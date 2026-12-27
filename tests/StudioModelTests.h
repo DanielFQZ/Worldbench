@@ -1,0 +1,140 @@
+#pragma once
+#include "core/TerrainStudio.h"
+#include <stdexcept>
+
+inline void studioModelChecks() {
+    using namespace wb::terrain;
+    auto require=[](bool ok,const char *why){if(!ok)throw std::runtime_error(why);};
+    constexpr int w=33,h=16,mid=(h/2)*w+w/2;
+    Grid a(w*h),b(w*h),c(w*h),d(w*h),mask(w*h),out(w*h);
+    QString error;
+    std::atomic_bool stop{false};
+    QJsonObject p;
+    bool many=false;
+    Op op{w,h,stop,p,[&](const char *name)->const Grid * {
+        if(!many)return nullptr;
+        if(!qstrcmp(name,"b")||!qstrcmp(name,"green")||!qstrcmp(name,"color")||!qstrcmp(name,"reference"))return &b;
+        if(!qstrcmp(name,"c")||!qstrcmp(name,"blue"))return &c;
+        if(!qstrcmp(name,"d"))return &d;
+        return nullptr;
+    },&a,nullptr,out,1<<20,error,0,64,10,1,2,64,0};
+    auto run=[&](QString type,QJsonObject params={}) {
+        p=params;
+        std::fill(out.begin(),out.end(),-100.f);
+        require(studio(type,op)&&error.isEmpty(),"studio invocation");
+        for(double x:out)require(std::isfinite(x)&&x!=-100,"studio finite result");
+    };
+    auto nearlyEqual=[](double x,double y){return std::abs(x-y)<.00001;};
+    auto fill=[](Grid &g,double x){std::fill(g.begin(),g.end(),float(x));};
+    auto flat=[&](double expected){return std::all_of(out.begin(),out.end(),[&](double x){return nearlyEqual(expected,x);});};
+    for(int i=0;i<w*h;++i)a[i]=(i%w)/32.f;
+    QJsonArray catalog;
+    addStudioOps(catalog);
+    require(catalog.size()==15,"studio catalog count");
+    for(auto node:catalog) {
+        const auto spec=node.toObject();
+        auto params=spec["parameters"].toObject();
+        for(auto key:params.keys())require(spec["labels"].toObject().contains(key),"localized studio parameter");
+        const auto fields=spec["choices"].toObject()["field"].toArray();
+        const auto types=spec["outputTypes"].toArray();
+        require(types.size()==std::max<qsizetype>(fields.size(),1),"all studio fields typed");
+        for(int i=0;i<types.size();++i) {
+            params["field"]=i;
+            require(isRgb(spec["type"].toString(),params)==(types[i]=="color"),"studio preview type");
+            run(spec["type"].toString(),params);
+        }
+    }
+    run("split_height",{{"field",1}});
+    require(out[7]==0&&out[8]==1&&out[16]==1&&out[17]==0,"inclusive band edges");
+    run("split_height",{{"field",1},{"clipping",1}});
+    require(out[0]==.25f&&out[12]==.375f&&out[32]==.5f,"band clamp");
+    run("split_height",{{"field",1},{"clipping",0}});
+    require(out[0]==0&&out[12]==.375f&&out[32]==0,"band clipping");
+    run("normal_map",{{"field",1}});
+    require(flat(.5-1/std::sqrt(5.)),"normal honors rise and one-sided edges");
+    op.yaw=90;
+    run("normal_map",{{"field",2},{"worldSpace",1}});
+    require(flat(.5+1/std::sqrt(5.)),"rotated normal");
+    op.yaw=0;
+    fill(a,.125);
+    run("normal_map");
+    require(rgb(out[mid])==qRgb(128,128,255),"flat RGB normal");
+    run("bake_light",{{"elevation",30},{"ambient",0}});
+    require(flat(.5),"horizontal diffuse illumination");
+    a[mid+3]=.75;
+    run("bake_light",{{"field",2},{"direction",0},{"elevation",30}});
+    require(out[mid]==1&&out[mid+5]==0,"ridge casts directional terrain shadow");
+    run("bake_light",{{"field",2},{"direction",0},{"distance",1}});
+    require(out[mid]==0,"bounded shadow reach");
+    many=true;
+    fill(a,packed(128,128,255));fill(b,packed(204,128,230));
+    run("normal_combine",{{"strength",1}});
+    require(std::abs(qRed(rgb(out[mid]))-204)<=1&&std::abs(qBlue(rgb(out[mid]))-230)<=1,"flat base preserves detail normal");
+    for(int k=0;k<w*h;++k) {
+        a[k]=float(k%w)/32.f;
+        b[k]=.25f+.5f*a[k];
+    }
+    run("mimic",{{"roughness",0},{"elevations",1}});
+    require(out==b,"reference quantiles preserve sample order");
+    for(int k=0;k<w*h;++k)b[k]+=(k&1)?.15f:-.15f;
+    run("mimic",{{"roughness",1},{"elevations",0}});
+    auto first=out;
+    require(first!=a,"mimic transfers detail independently of elevation");
+    run("mimic",{{"roughness",1},{"elevations",0}});
+    require(first==out,"mimic deterministic");
+    op.mask=&mask;
+    run("mimic");
+    require(out==a,"mimic respects black mask");
+    op.mask=nullptr;
+    op.available=16;
+    require(studio("mimic",op)&&!error.isEmpty(),"mimic rejects unavailable scratch");
+    op.available=1<<20;error.clear();
+    fill(a,.4);fill(b,.9);fill(c,.2);fill(d,.8);
+    for(int favor=0;favor<5;++favor) {
+        double total=0;
+        for(int field=0;field<4;++field) {
+            run("weightmap",{{"field",field},{"favor",favor},{"priority",1}});
+            total+=out[mid];
+            if(favor==1&&field==1)require(flat(.6),"upper priority uses remaining budget");
+            if(favor==4&&field==3)require(flat(.1),"highest raw claim goes first");
+        }
+        require(nearlyEqual(total,1.),"normalized material weights");
+    }
+    run("weightmap",{{"field",4}});
+    a=out;
+    run("select_id",{{"firstId",1}});
+    require(flat(1),"normalized weightmap ID selection");
+    run("id_convert",{{"field",2}});
+    require(flat(1),"material integer identifier");
+    run("select_compare",{{"comparison",0},{"feather",0}});
+    require(flat(1),"compare fields");
+    op.mask=&mask;
+    run("select_compare",{{"comparison",0},{"feather",0}});
+    require(flat(0),"comparison mask modulates second value");
+    op.mask=nullptr;
+    fill(a,packed(17,161,230));
+    run("split_color",{{"field",1}});b=out;
+    run("split_color",{{"field",2}});c=out;
+    run("split_color");a=out;
+    run("pack_color");
+    require(rgb(out[mid])==qRgb(17,161,230),"RGB split and pack");
+    fill(a,packed(255,0,0));fill(b,packed(0,0,255));
+    run("layers",{{"strength",.5}});
+    require(rgb(out[mid])==qRgb(128,0,128),"layer opacity interpolates channels");
+    run("adjust_color",{{"hue",120}});
+    require(rgb(out[mid])==qRgb(0,255,0),"HSV hue rotation");
+    run("tint",{{"colorA",255},{"method",2},{"strength",1}});
+    require(rgb(out[mid])==qRgb(0,0,255),"tint replaces hue");
+    fill(a,.5);
+    run("gamma",{{"rgb",0},{"method",0}});
+    require(flat(.21404114),"sRGB to linear");
+    a=out;
+    run("gamma",{{"rgb",0},{"method",1}});
+    require(flat(.5),"linear to sRGB");
+    p={{"field",8}};
+    require(studio("weightmap",op)&&!error.isEmpty(),"out of range field rejected");
+    p={};error.clear();stop=true;
+    fill(out,.37);
+    require(studio("mimic",op)&&flat(.37),"cancelled operation leaves destination untouched");
+    require(!studio("unknown",op),"unknown studio type remains available for dispatch");
+}

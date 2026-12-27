@@ -1,5 +1,6 @@
 #pragma once
 #include "core/Project.h"
+#include "core/TerrainOps.h"
 #include <QSaveFile>
 #include <QElapsedTimer>
 #include <QSettings>
@@ -39,6 +40,141 @@ struct Graph {
         return node("combine",p,{{"a",a},{"b",b},{"mask",mask}});
     }
 };
+
+inline bool extraPlot(const QString &type) {
+    return type.startsWith("vdm_")||QStringList{
+        "river","river_params","coordinate","distortion","uv_remap","curve_generator","mimic","weightmap",
+        "bake_light","normal_map","normal_combine","split_height","select_id","select_compare","id_convert",
+        "layers","split_color","pack_color","adjust_color","tint","gamma"}.contains(type);
+}
+
+// Every recipe connects the highlighted operation to a visible height or an
+// actual paint channel. Vector operations retain both horizontal components up
+// to triangulation. Colour operations feed a scalar channel before painting.
+inline void extraRecipe(Graph &r,const QString &type,const QString &source,const QString &guide,
+                        QString &height,QString &highlight,int variant=0) {
+    const int seed=71+variant*53;
+    auto uv=[&](const QString &coords) {
+        const auto id=r.node("uv_remap",{{"boundary",1}},{{"value",source},{"u",coords},{"v",coords}});
+        r.g.connections.back().fromPort="v";
+        return id;
+    };
+    auto mark=[&](QString id){height=highlight=id;};
+    auto palette=[&](){return r.op("palette",source,{{"colors",2}});};
+    auto ridges=[&](){return r.node("ridge",{{"seed",seed},{"scale",37}});};
+    if(type=="coordinate") {
+        auto coords=r.node(type,{{"direction",30+variant*10},{"zoomX",1.4},{"zoomZ",.7}});
+        height=uv(coords);
+        highlight=coords;
+    } else if(type=="distortion"||type=="uv_remap") {
+        auto coords=r.node("distortion",{{"strength",type=="distortion"?.72:.45},{"mode",type=="distortion"?0:2},
+                                          {"repeat",3+variant},{"radius",.65}});
+        mark(uv(coords));
+    } else if(type=="curve_generator") {
+        mark(r.node(type,{{"period",.29},{"direction",35+variant*10},{"amplitude",.74}}));
+    } else if(type.startsWith("vdm_")) {
+        auto project=[&](const QString &node) {
+            return r.op("vdm_to_hf",node,{{"fill",1},{"cliffAngle",48}});
+        };
+        auto mesh=r.op("vdm_from_hf",source,{{"amplitude",.76},{"offset",6}});
+        if(type=="vdm_primitive"||type=="vdm_to_hf"||type=="vdm_repair") {
+            mesh=r.op("vdm_primitive",mesh,{{"kind",type=="vdm_primitive"?1:3},
+                {"pinch",.5},{"direction",25+variant*15},{"amplitude",.32}});
+        } else if(type=="vdm_displace"||type=="vdm_analyze"||type=="vdm_compare"||type=="vdm_remap") {
+            mesh=r.node("vdm_displace",{{"distance",16+variant*4}},{{"value",mesh},{"guide",guide}});
+        } else if(type!="vdm_from_hf") {
+            mesh=r.op("vdm_noise",mesh,{{"strength",8+variant},{"seed",seed},{"scale",22}});
+        }
+        if(type=="vdm_detail")mesh=r.op(type,mesh,{{"strength",.82},{"radius",7}});
+        if(type=="vdm_optimize"||type=="vdm_repair")mesh=r.op(type,mesh,{{"iterations",10}});
+        if(type=="vdm_output")mesh=r.op(type,mesh,{{"horizontal",1.9},{"amplitude",1.12}});
+        mark(project(mesh));
+        if(type=="vdm_analyze")highlight=r.op(type,mesh);
+        if(type=="vdm_compare")highlight=r.node(type,{{"scale",16}},{{"value",mesh},{"b",source}});
+        if(type=="vdm_remap")highlight=r.node(type,{},{{"value",mesh},{"sample",guide}});
+        if(type=="vdm_to_hf") {
+            r.op("output_rockiness",height);
+            r.g.connections.back().fromPort="cliff";
+        }
+    } else if(type=="river"||type=="river_params") {
+        auto curve=r.op("river_params",guide,{{"start",.18},{"middle",1.},{"end",.38}});
+        height=r.node("river",{{"width",20+variant*2},{"depth",13},{"bankWidth",6}},{{"value",source},{"widthMap",curve}});
+        if(type=="river_params")highlight=curve;
+        else {
+            r.op("output_region",height);
+            r.g.connections.back().fromPort="field1";
+            highlight.clear();
+        }
+    } else if(type=="mimic") {
+        mark(r.node(type,{},{{"value",source},{"reference",ridges()}}));
+    } else if(type=="weightmap") {
+        highlight=r.node(type,{{"favor",1},{"field",1}},{{"value",guide},{"b",source},{"c",ridges()}});
+    } else if(type=="normal_map"||type=="normal_combine") {
+        auto normal=r.op("normal_map",source);
+        if(type=="normal_combine") {
+            auto detail=r.op("normal_map",ridges());
+            normal=r.node(type,{{"strength",.87}},{{"value",normal},{"b",detail}});
+        }
+        highlight=r.op("split_color",normal,{{"field",0}});
+    } else if(type=="split_height") {
+        highlight=r.op(type,source,{{"field",1},{"clipping",2}});
+    } else if(type=="select_id"||type=="id_convert") {
+        auto ids=r.op("id_convert",source,{{"count",5}});
+        if(type=="select_id")highlight=r.op(type,ids,{{"count",5},{"firstId",1}});
+        else mark(ids);
+    } else if(type=="select_compare") {
+        highlight=r.node(type,{{"comparison",1}},{{"value",source},{"b",guide}});
+    } else if(type=="bake_light") {
+        highlight=r.op(type,source,{{"direction",120+variant*30}});
+    } else if(type=="split_color")highlight=r.op(type,palette(),{{"field",1}});
+    else {
+        QString colors;
+        if(type=="pack_color")colors=r.node(type,{},{{"value",source},{"green",guide},{"blue",ridges()}});
+        else if(type=="layers") {
+            auto lava=r.op("palette",guide,{{"colors",3}});
+            colors=r.node(type,{},{{"value",palette()},{"b",lava},{"mask",guide}});
+        } else colors=r.op(type,palette());
+        highlight=r.op("split_color",colors,{{"field",3}});
+    }
+}
+
+inline void supplementalChecks(const QJsonArray &catalog,const std::shared_ptr<HeightmapData> &original,const std::atomic_bool &stop,
+                               QMap<QString,int> &counts,QJsonArray &records) {
+    for(auto spec:catalog) {
+        const auto type=spec.toObject()["type"].toString();
+        if(!extraPlot(type))continue;
+        for(int variant=0;variant<2;++variant) {
+            TerrainInstance t;
+            t.id=type+QString::number(variant);t.name=type;
+            t.image=t.original=original;t.width=t.depth=192;t.low=8;t.high=104;
+            Graph r;r.g.id=t.id;r.g.name=t.name;
+            auto source=r.node("grayscale");
+            auto guide=r.node("linear_gradient",{{"profile",variant}});
+            QString height=source,highlight;
+            extraRecipe(r,type,source,guide,height,highlight,variant);
+            r.op("output_height",height);
+            if(!highlight.isEmpty())r.op("output_region",highlight);
+            bool reached=false;
+            auto inspect=[&](const QString &id,const QString &kind,const terrain::Grid &v,const terrain::Grid *before,double ms) {
+                if(type!=kind)return;
+                auto [lo,hi]=std::minmax_element(v.begin(),v.end());
+                int changed=0;
+                for(size_t k=0;k<v.size();++k) {
+                    if(!std::isfinite(v[k]))throw std::runtime_error("nonfinite "+type.toStdString());
+                    changed+=before&&v[k]!=(*before)[k];
+                }
+                if(*hi>*lo && (!before||changed))reached=true;
+                records.append(Params{{"tile",4+variant},{"id",id},{"type",kind},{"min",*lo},{"max",*hi},
+                    {"changed",changed},{"ms",ms},{"ok",std::isfinite(*lo)&&std::isfinite(*hi)}});
+            };
+            QString error;
+            if(!bakeTerrain(t,r.g.toJson(),error,stop,variant?192:160,{},16,0,inspect))
+                throw std::runtime_error((type+" "+error).toStdString());
+            if(!reached)throw std::runtime_error("supplemental graph produced no variation "+type.toStdString());
+            ++counts[type];
+        }
+    }
+}
 
 // Keep the baseline continents intact. Each snow graph consumes a completed
 // continent, including the original coast, at its actual vertical scale.
@@ -386,6 +522,7 @@ void run(const QString &folder,int side) {
         }
         w.heights.instances.push_back(t);
     }
+    supplementalChecks(terrainCatalog(),original,stop,counts,records);
     for(auto entry:terrainCatalog()) {
         const QString type=entry.toObject()["type"].toString();
         if(counts.value(type)<2)throw std::runtime_error("missing repeated evaluation of "+type.toStdString());

@@ -13,6 +13,12 @@ inline double channel(QRgb c,int field) {
     return qGray(c)/255.;
 }
 inline bool isRgb(const QString &id,const QJsonObject &p) {
+    const int field=p.value("field").toInt(0);
+    if(id=="normal_map")return field==0;
+    if(id=="bake_light"||id=="id_convert")return field==1;
+    if(id=="weightmap")return field==5;
+    if(id=="normal_combine"||id=="layers"||id=="pack_color"||id=="adjust_color"||id=="tint")return true;
+    if(id=="gamma")return p.value("rgb").toInt(1)!=0;
     return ((id=="palette"||id=="image_input")&&p.value("component").toInt(id=="palette"?1:0)==1) ||
         ((id=="switch"||id=="combine"||id=="mix"||id=="multiply"||id=="subtract") && p.value("rgb").toInt()==1);
 }

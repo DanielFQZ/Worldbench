@@ -12,7 +12,9 @@ inline void run(const QString &folder) {
     if(folder.isEmpty() || QFileInfo::exists(folder) || !QDir().mkpath(folder))
         throw std::runtime_error("gallery requires a fresh folder");
     constexpr int pitch=208, edge=192,columns=10;
-    World world=World::create(WorldOptions{pitch*columns,4817,16,4,0,true,pitch*8});
+    const auto catalog=terrainCatalog();
+    const int depth=pitch*((int(catalog.size())+columns-1)/columns);
+    World world=World::create(WorldOptions{pitch*columns,4817,16,4,0,true,depth});
     world.environment.enabled=true;
     world.environment.water=true;
     QString error;
@@ -35,12 +37,14 @@ inline void run(const QString &folder) {
     const auto token=terrain::bindBitmap(file,error,true);
     if(token.isEmpty())throw std::runtime_error(error.toStdString());
     QJsonArray records;
-    const auto catalog=terrainCatalog();
     int plot=0;
+    // Keep the first edition's 73 numbers, then append the new devices.
+    for(bool extra:{false,true})
     for(const auto &category:QStringList{"生成","塑形","侵蚀","选区","合成","输出"})for(const auto entry:catalog) {
         const auto spec=entry.toObject();
         if(spec["category"]!=category)continue;
         const QString type=spec["type"].toString();
+        if(continents::extraPlot(type)!=extra)continue;
         TerrainInstance t;
         const int i=plot++;
         const auto number=QString::number(i+1).rightJustified(2,'0');
@@ -63,7 +67,9 @@ inline void run(const QString &folder) {
         if(type=="islands"){params["scale"]=38;params["radius"]=.17;params["warp"]=6;}
         if(type=="ring")params["ring"]=.5;
         if(type=="worldheight"){params["min"]=25;params["max"]=52;params["relative"]=0;}
-        if(type=="snow_world_v1"||type.startsWith("output_snow_")) {
+        if(extra) {
+            continents::extraRecipe(r,type,source,guide,height,highlight);
+        } else if(type=="snow_world_v1"||type.startsWith("output_snow_")) {
             result=r.op("snow_world_v1",source,{{"lineY",52},{"fallDepth",3},{"drift",.65},{"travel",8}});
             r.op("output_snow_depth",result);r.g.connections.back().fromPort="depth";
             r.op("output_snow_cover",result);r.g.connections.back().fromPort="cover";
@@ -105,12 +111,20 @@ inline void run(const QString &folder) {
         world.heights.instances.push_back(t);
         PcgGraph material;
         material.id="surface-"+number;material.name=t.name;material.surfaceMaterial=true;material.version=2;
-        const auto channel=type=="output_snow_depth"?QString("snow_depth"):
+        const auto channel=type=="vdm_to_hf"?QString("rockiness"):type=="output_snow_depth"?QString("snow_depth"):
             type.startsWith("output_snow_")||type=="snow_world_v1"?QString("snow_cover"):
             QStringList{"output_wetness","output_erosion","output_sediment","output_rockiness","output_riverbank"}.contains(type)?type.mid(7):QString("region");
         const bool snowy=channel.startsWith("snow_") || type=="snowpack";
-        const double threshold=type=="islands"?.18:type=="snowpack"?.60:type=="waterways"?.08:type=="subtract"?.15:type=="constant"?.4:
+        double threshold=type=="islands"?.18:type=="snowpack"?.60:type=="waterways"?.08:type=="subtract"?.15:type=="constant"?.4:
                                type=="flow"?.25:type=="multiply"?.2:type=="occlusion"?.7:.48;
+        // Balance the coloured area of continuous fields while keeping each
+        // binary mask's natural boundary. Save the actual threshold in the graph.
+        if(extra && channel=="region" && t.region) {
+            auto samples=t.region->values;
+            const auto middle=samples.begin()+samples.size()/2;
+            std::nth_element(samples.begin(),middle,samples.end());
+            if(*middle>0&&*middle<65535)threshold=double(*middle)/65535;
+        }
         material.nodes={{"field",channel,{{"uiX",0},{"uiY",0}}},
             {"paint","output_surface",{{"block",snowy?"minecraft:snow_block":i%2==0?"minecraft:dirt":"minecraft:sand"},
               {"under","minecraft:stone"},{"depth",2},{"threshold",threshold},{"uiX",280},{"uiY",0}}}};
@@ -125,7 +139,7 @@ inline void run(const QString &folder) {
     if(plot!=catalog.size())throw std::runtime_error("unrepresented gallery category");
     world.refreshTerrainCells();
     if(!world.rebuildCreation(error))throw std::runtime_error(error.toStdString());
-    world.savedCamera={{"position",QJsonArray{0,1850,150}},{"yaw",0},{"pitch",-85}};
+    world.savedCamera={{"position",QJsonArray{0,depth*1.12,depth*.09}},{"yaw",0},{"pitch",-85}};
     const auto path=folder+"/Worldbench-Terrain-Gallery.wbench";
     World reopened;
     if(!saveProject(path,world,error)||!loadProject(path,reopened,error))throw std::runtime_error(error.toStdString());
@@ -133,12 +147,24 @@ inline void run(const QString &folder) {
         throw std::runtime_error("gallery round trip");
     for(int n=0;n<plot;++n) {
         const auto &t=reopened.heights.instances[n];
+        auto record=records[n].toObject();
+        auto replay=t;
+        const auto target=record["type"].toString();
+        bool observed=false;
+        auto inspect=[&](const QString &,const QString &kind,const terrain::Grid &values,const terrain::Grid *,double) {
+            if(kind!=target)return;
+            const auto [lo,hi]=std::minmax_element(values.begin(),values.end());
+            observed|=(*lo<*hi || target=="constant")&&
+                std::all_of(values.begin(),values.end(),[](float f){return std::isfinite(f);});
+        };
+        if(!bakeTerrain(replay,t.recipe,error,stop,edge,{},world.seaLevel,0,inspect)||!observed||!(replay==t))
+            throw std::runtime_error(("gallery replay "+target+" "+error).toStdString());
+        record["rebuildVerified"]=true;
         int painted=0;
         const auto block=reopened.creation.graphs[n].nodes.back().parameters["block"].toString();
         for(int z=t.z;z<t.z+edge;z+=2)for(int x=t.x;x<t.x+edge;x+=2) {
             if(reopened.palette[reopened.block(x,reopened.height(x,z),z)].name==block)++painted;
         }
-        auto record=records[n].toObject();
         record["paintedSamples"]=painted;
         record["block"]=block;
         records.replace(n,record);

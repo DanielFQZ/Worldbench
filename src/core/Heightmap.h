@@ -83,6 +83,8 @@ void clearTerrainCache();
 bool tryClearTerrainCache();
 std::shared_ptr<const HeightmapData> previewHeight(const TerrainInstance &, const QJsonObject &,
         const QString &,double,const std::atomic_bool &,int edge=192,int sea=12);
+QString exportTerrainVector(const TerrainInstance &,const QJsonObject &,const QString &,int,
+                            const std::atomic_bool &,const QString &);
 QImage terrainBitmap(const TerrainInstance &,const QJsonObject &,const QString &,int sea,
                      const std::atomic_bool &,QString &error,int mode=0);
 QString terrainPreview(const TerrainInstance &instance, const QString &nodeId, const std::atomic_bool &stop,int sea=12);

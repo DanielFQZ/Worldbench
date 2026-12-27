@@ -10,6 +10,7 @@ struct SnowScale {
 // back to local depth using the receiving cell's control area.
 inline bool solveSnow(const Op &o, SnowScale scale, Grid *depth, Grid *cover) {
     const auto [dx,dz,rise,yaw]=scale;
+    if(o.stop.load())return false;
     if(!o.src || !(rise>0) || !(dx>0) || !(dz>0)) {
         o.error="世界尺度积雪需要高度输入和正的高度范围";
         return false;
@@ -51,6 +52,55 @@ inline bool solveSnow(const Op &o, SnowScale scale, Grid *depth, Grid *cover) {
             const double fraction=band>0?ease(.5+(y-line)/band):double(y>=line);
             snow[k]=float(snowfall*fraction*unit(readAt(supply,k,1)));
         }
+    }
+    // A slab which breaks free travels farther than slow local creep.
+    // Trace a finite downhill ray in world space, spreading the volume
+    // along its runout to avoid concentrating it at one landing cell.
+    // The local relaxation below
+    // handles the remaining loose layer and wind.
+    const double runout=std::clamp(o.num("runout",1.),0.,4.);
+    if(runout>0 && travel>0 && snowfall>0 && tangent>0) {
+        next=snow;
+        const double reach=std::min(64.*pitch,runout*std::min(travel,snowfall)*32.*(1.-adhesion));
+        for(int z=0;z<o.h && reach>0;++z) {
+            if(o.stop.load())return false;
+            for(int x=0;x<o.w;++x) {
+                const int k=z*o.w+x;
+                if(snow[k]<=0)continue;
+                const double gx=(o.at(x-1,z)-o.at(x+1,z))*rise/((x>0 && x+1<o.w?2.:1.)*dx);
+                const double gz=(o.at(x,z-1)-o.at(x,z+1))*rise/((z>0 && z+1<o.h?2.:1.)*dz);
+                const double grade=std::hypot(gx,gz);
+                const double release=ease((grade/tangent-.45)/.7);
+                if(release<=0)continue;
+                const double path=reach*std::sqrt(release);
+                const int samples=std::max(1,int(std::ceil(path/pitch)));
+                const double amount=snow[k]*release*(1.-.5*adhesion)/samples;
+                int prev=k;
+                double moved=0;
+                for(int j=1;j<=samples;++j) {
+                    const double t=path*j/samples/grade;
+                    const double px=x+gx*t/dx,pz=z+gz*t/dz;
+                    if(px<0 || px>o.w-1 || pz<0 || pz>o.h-1)break;
+                    const int ix=int(px+.5),iz=int(pz+.5),target=iz*o.w+ix;
+                    if(!valid(target) || !valid(iz*o.w+prev%o.w) || !valid(prev/o.w*o.w+ix)
+                        || (*o.src)[target]>(*o.src)[prev])break;
+                    if(domain && (!valid(int(pz)*o.w+int(px)) || !valid(int(std::ceil(pz))*o.w+int(px)) ||
+                                  !valid(int(pz)*o.w+int(std::ceil(px))) || !valid(int(std::ceil(pz))*o.w+int(std::ceil(px)))))break;
+                    prev=target;
+                    const double fx=px-int(px),fz=pz-int(pz);
+                    for(int row=0;row<2;++row)for(int col=0;col<2;++col) {
+                        const double share=(col?fx:1.-fx)*(row?fz:1.-fz);
+                        if(share<=0)continue;
+                        const int u=int(px)+col,v=int(pz)+row,dest=v*o.w+u;
+                        if(dest==k || (*o.src)[dest]>(*o.src)[k])continue;
+                        next[dest]+=float(amount*share*area(x,z)/area(u,v));
+                        moved+=amount*share;
+                    }
+                }
+                next[k]-=float(moved);
+            }
+        }
+        snow.swap(next);
     }
     struct Direction {int x,z; double distance,drift;};
     Direction dirs[8];

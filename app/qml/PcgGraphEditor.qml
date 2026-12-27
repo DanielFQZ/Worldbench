@@ -15,7 +15,10 @@ Rectangle {
      return catalog.map(s=>{
          const choices={}
          for(const key in s.choices)choices[key]=s.choices[key].map(v=>qsTranslate("Node",v))
-         return Object.assign({},s,{name:qsTranslate("Node",s.name),description:qsTranslate("Node",s.description||""),choices:choices})
+         const labels={}
+         for(const key in s.labels)labels[key]=qsTranslate("Node",s.labels[key])
+         const outputLabels=(s.outputLabels||[]).map(v=>qsTranslate("Node",v))
+         return Object.assign({},s,{labels:labels,outputLabels:outputLabels,name:qsTranslate("Node",s.name),description:qsTranslate("Node",s.description||""),choices:choices})
      })
  }
  property var computedStates: ({})
@@ -64,6 +67,11 @@ Rectangle {
  GraphMacros {id:macros;host:root;board:canvasView}
  readonly property alias macroTools:macros
  function nodeSpec(n) {
+     if(terrainMode && ["perlin","fractal","ridge","radial","shapes"].includes(n?.type) && selected!==n.id) {
+         const full=spec(n.type)
+         return Object.assign({},full,{inputs:full.inputs.filter(p=>!["u","v"].includes(p) ||
+              (graph.connections||[]).some(c=>c.toNode===n.id && c.toPort===p))})
+     }
      if(terrainMode && n?.type==="crystallize" && !n.parameters?.showOffsets) {
          const full=spec(n.type)
          const wired=(graph.connections||[]).some(c=>c.toNode===n.id && (c.toPort==="dx"||c.toPort==="dz"))
@@ -221,7 +229,7 @@ Rectangle {
          const inlineValue=!choices && !blendMode &&
              !["colorA","colorB","biome","assetId","block","under","assets","alternatives"].includes(key) &&
              (typeof value==="number" || typeof value==="boolean")
-         const label=singleLine(macro?.fields.find(f=>f.key===key)?.label || (kind==="snowpack" && key==="iterations" ? qsTr("搬运步长 0–256") : paramName(key)))
+         const label=singleLine(macro?.fields.find(f=>f.key===key)?.label || spec.labels?.[key] || (kind==="snowpack" && key==="iterations" ? qsTr("搬运步长 0–256") : paramName(key)))
          fields[key]={label:label,value:value,choices:choices,blendMode:blendMode,inlineValue:inlineValue}
      }
      return fields
@@ -231,6 +239,8 @@ Rectangle {
     colors:qsTr("配色"),colorA:qsTr("颜色 A"),colorB:qsTr("颜色 B"),component:qsTr("通道"),rgb:qsTr("RGB 颜色混合"),
     seaOffset:qsTr("海平面偏移（格）"),shelfWidth:qsTr("浅海宽度 · 图幅比"),shelfDepth:qsTr("架缘水深（格）"),slopeWidth:qsTr("大陆坡宽度 · 图幅比"),
     oceanDepth:qsTr("深海水深（格）"),landWidth:qsTr("内陆过渡 · 图幅比"),landRise:qsTr("陆地高出海面（格）"),
+    snowLayers:qsTr("按雪厚铺雪块和薄雪（替换表层）"),zoomX:qsTr("横向缩放"),zoomZ:qsTr("纵向缩放"),
+    phase:qsTr("相位"),skew:qsTr("峰值位置"),pinch:qsTr("收腰"),elevation:qsTr("仰角"),pin:qsTr("边界约束"),band:qsTr("修复范围"),cliffAngle:qsTr("悬崖角度"),fill:qsTr("空隙填充"),horizontal:qsTr("水平位移倍数"),
     field:qsTr("输出字段"),vectorMode:qsTr("位移方式"),boundary:qsTr("边界处理"),bipolar:qsTr("双向偏移"),cellSize:qsTr("晶格宽度"),grid:qsTr("格型"),variation:qsTr("高度变化"),
     gap:qsTr("格缝"),bevel:qsTr("倒角"),cut:qsTr("下切深度"),jitter:qsTr("单元抖动"),metric:qsTr("距离度量"),persistence:qsTr("振幅衰减"),lacunarity:qsTr("频率倍率"),midpoint:qsTr("中值"),
     repeat:qsTr("重复次数"),profile:qsTr("渐变剖面"),ring:qsTr("环心比"),mouth:qsTr("火山口占比"),rim:qsTr("边沿高度"),skew:qsTr("峰值位置"),rift:qsTr("双侧裂谷"),
@@ -376,13 +386,23 @@ Rectangle {
   }
  }
  function selectBitmap(id,embed){imageFile.nodeId=id;imageFile.embed=embed;imageFile.open()}
- function exportBitmap(id,mode){bitmapFile.nodeId=id;bitmapFile.mode=mode;bitmapFile.open()}
+ function exportBitmap(id,mode){
+    if(mode===3){channelFolder.nodeId=id;channelFolder.open();return}
+    bitmapFile.nodeId=id;bitmapFile.mode=mode;bitmapFile.open()
+ }
+ FolderDialog {
+    id:channelFolder;property string nodeId
+    title:qsTr("选择位置，所有输出会保存到一个新文件夹")
+    onAccepted:editor.exportTerrainBitmap(root.graphId,nodeId,selectedFolder,3)
+ }
  FileDialog {
     id:imageFile;property string nodeId;property bool embed:false;nameFilters:["PNG (*.png)"]
     onAccepted:editor.chooseTerrainBitmap(root.graphId,nodeId,selectedFile,embed)
  }
  FileDialog {
-    id:bitmapFile;property string nodeId;property int mode;fileMode:FileDialog.SaveFile;defaultSuffix:"png";nameFilters:["PNG (*.png)"]
+    id:bitmapFile;property string nodeId;property int mode;fileMode:FileDialog.SaveFile
+    defaultSuffix:mode===6?"schem":mode===4?"obj":mode===5?"pfm":"png"
+    nameFilters:mode===6?["Sponge Schematic (*.schem)"]:mode===4?["Wavefront OBJ (*.obj)"]:mode===5?["PFM (*.pfm)"]:["PNG (*.png)"]
     onAccepted:editor.exportTerrainBitmap(root.graphId,nodeId,selectedFile,mode)
  }
  FileDialog{id:heightFile;fileMode:FileDialog.SaveFile;defaultSuffix:"png";nameFilters:["PNG (*.png)"];onAccepted:editor.exportTerrainImage(root.graphId,selectedFile)}

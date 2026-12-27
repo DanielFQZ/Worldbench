@@ -157,6 +157,9 @@ QByteArray entityChunk(const QString &path, int cx, int cz) {
 #include "NaturalModelTests.h"
 #include "GeneratorModelTests.h"
 #include "FilterModelTests.h"
+#include "VectorModelTests.h"
+#include "StudioModelTests.h"
+#include "ScatterModelTests.h"
 #include "TerrainGallery.h"
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
@@ -186,6 +189,9 @@ int main(int argc, char **argv) {
             }
         }
         naturalModelChecks();
+        vectorModelChecks();
+        studioModelChecks();
+        scatterModelChecks();
         generatorModelChecks();
         filterModelChecks();
         terrainDesignChecks();

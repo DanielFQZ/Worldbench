@@ -23,10 +23,12 @@ bool validBody(const QJsonObject &d,bool terrain,QString &error,int depth=1) {
        !d["fields"].isArray() || d["fields"].toArray().size()>128 ||
        !d["connections"].isArray())return fail("宏的名称、类型、格式或大小不正确");
     QHash<QString,QJsonObject> members;
-    QHash<QString,QJsonArray> catalog, sockets;
+    QHash<QString,QJsonArray> catalog, sockets, outputs;
     const auto catalogEntries=terrain?terrainCatalog():pcgNodeCatalog();
-    for(const QJsonValue v:catalogEntries)
+    for(const QJsonValue v:catalogEntries) {
         catalog.insert(v["type"].toString(),v["inputs"].toArray());
+        outputs.insert(v["type"].toString(),v["outputs"].toArray());
+    }
     for(const QJsonValue v:nodes) {
         const auto n=v.toObject();
         const auto id=n["id"].toString(),type=n["type"].toString();
@@ -54,7 +56,7 @@ bool validBody(const QJsonObject &d,bool terrain,QString &error,int depth=1) {
     for(const QJsonValue c:links) {
         const auto from=c["fromNode"].toString(),to=c["toNode"].toString();
         if(!members.contains(from) || (c["fromPort"]!="value" &&
-           !(terrain && members.value(from)["type"]=="snow_world_v1" && c["fromPort"]=="cover")) ||
+           !(terrain && c["fromPort"]!="depth" && outputs.value(members.value(from)["type"].toString()).contains(c["fromPort"]))) ||
            !port(to,c["toPort"].toString()))return fail("宏内连线无效或端口重复");
         incoming[to].append(from);
         outgoing.insert(from);

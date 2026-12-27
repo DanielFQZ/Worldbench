@@ -94,6 +94,20 @@ void makeTerrain(World &w,const QString &folder,QString &error) {
             }
             w.heights.instances.push_back(t);
         }
+        QMap<QString,int> extra;
+        QJsonArray extraAudit;
+        continents::supplementalChecks(terrainCatalog(),input,stop,extra,extraAudit);
+        for(auto it=extra.cbegin();it!=extra.cend();++it) {
+            check(it.value()>=2,"two supplemental atlas recipes");
+            totals[it.key()]+=it.value();
+            types.insert(it.key());
+        }
+        for(const QJsonValue value:extraAudit) {
+            auto row=value.toObject();
+            row["active"]=row["ok"];
+            row["terrain"]=QString("supplement-%1").arg(n);
+            audit.append(row);
+        }
         for(const auto entry:terrainCatalog()) {
             auto type=entry.toObject()["type"].toString();
             require(types.contains(type),"terrain type missing in "+names[i]+" "+type);

@@ -87,6 +87,36 @@ double random01(int x, int z, uint32_t seed) {
     n ^= n >> 31;
     return (n >> 11) * 0x1.0p-53;
 }
+// Use world coordinates for both the smooth density field and the grid.
+// Changing the extent of a volume must not move any of its retained points.
+double patchField(int x,int z,double size,uint32_t seed) {
+    double u=x/std::max(1.,size),v=z/std::max(1.,size);
+    int i=int(std::floor(u)),j=int(std::floor(v));
+    auto fade=[](double f){return f*f*(3-2*f);};
+    double t=fade(u-i);
+    auto row=[&](int r){return std::lerp(random01(i,r,seed),random01(i+1,r,seed),t);};
+    return std::lerp(row(j),row(j+1),fade(v-j));
+}
+QPoint scatterLocation(int gx,int gz,int step,double jitter,uint32_t seed) {
+    auto offset=[&](uint32_t salt) {
+        const double r=random01(gx,gz,seed+salt);
+        // Preserve the original integer rounding even for odd cell sizes.
+        if(jitter==.5)return step/4+int(r*step*.5);
+        return std::clamp(int(step*(.5+(r-.5)*jitter)),0,step-1);
+    };
+    return {gx*step+offset(5),gz*step+offset(7)};
+}
+double selectorValue(double x) {
+    return std::clamp(x,0.,std::nextafter(1.,0.));
+}
+int surfaceDepth(const PcgInstruction &output,const std::vector<double> &values,int depth) {
+    return output.b<0?depth:std::max(1,qRound(std::clamp(values[output.b],0.,1.)*depth));
+}
+double surfaceSelector(const PcgInstruction &output,const std::vector<double> &values,
+                       int x,int z,uint32_t seed,double patchSize) {
+    if(output.t>=0)return selectorValue(values[output.t]);
+    return patchSize>0?patchField(x,z,patchSize,seed+3):random01(x,z,seed+3);
+}
 } // namespace
 BlockState transformStructureState(BlockState state, int turn, bool mx, bool mz) {
     auto dir = [&](QString s) {
@@ -1029,19 +1059,23 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                             const auto &output=plan->instructions[j];
                             if (output.type!="output_surface") continue;
                             const auto &p=output.parameters;
-                            const auto seed=uint32_t(w.seed)+uint32_t(j)*2654435761u;
+                            const auto seed=uint32_t(w.seed)+uint32_t(j)*2654435761u+uint32_t(p["seed"].toInt());
                             const double mask=std::clamp(values[j],0.,1.);
                             if (p["probability"].toBool()?random01(x,z,seed+13)>=mask:mask<p["threshold"].toDouble(.5)) continue;
                             c.material=p["block"].toString("minecraft:stone");
                             const auto choices=p["alternatives"].toArray();
-                            double total=0;
+                            const double baseWeight=p["baseWeight"].toDouble();
+                            double total=baseWeight;
                             for (const auto &alt:choices) total+=std::max(0.,alt.toObject()["weight"].toDouble(1));
-                            double r=total*random01(x,z,seed+3);
-                            for (const auto &alt:choices) {
-                                r-=std::max(0.,alt.toObject()["weight"].toDouble(1));
-                                if (r<0) {c.material=alt.toObject()["block"].toString();break;}
+                            double r=total*surfaceSelector(output,values,x,z,seed,p["patchSize"].toDouble())-baseWeight;
+                            if(r>=0 && total>0)for (const auto &alt:choices) {
+                                const auto candidate=alt.toObject();
+                                const double weight=candidate["weight"].toDouble(1);
+                                if(weight<=0)continue;
+                                c.material=candidate["block"].toString();
+                                if ((r-=weight)<0) break;
                             }
-                            const int depth=std::clamp(p["depth"].toInt(3),1,64);
+                            const int depth=surfaceDepth(output,values,std::clamp(p["depth"].toInt(3),1,64));
                             if (depth>1) {
                                 const Block under=block(p["under"].toString("minecraft:dirt"));
                                 for (int y=c.bed-1;y>c.bed-depth;--y) put(x,y,z,under);
@@ -1377,6 +1411,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                             size_t index;
                             uint32_t seed;
                             int spacing;
+                            double jitter,patchSize,patchStrength;
                         };
                         std::vector<Output> outputs;
                         for (size_t i = 0; i < plan.instructions.size(); ++i) {
@@ -1388,8 +1423,10 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                  ((volume.seedDomain.isEmpty() ? volume.id : volume.seedDomain) + "/" + n.id)
                                      .toUtf8())
                                 hash = (hash ^ uint8_t(c)) * 16777619u;
-                            outputs.push_back({i, volume.seed ^ hash,
-                                               std::clamp(n.parameters["spacing"].toInt(12), 2, 128)});
+                            outputs.push_back({i, (volume.seed ^ hash)+uint32_t(n.parameters["seed"].toInt()),
+                                               std::clamp(n.parameters["spacing"].toInt(12), 2, 128),
+                                               n.parameters["jitter"].toDouble(.5),n.parameters["patchSize"].toDouble(),
+                                               n.parameters["patchStrength"].toDouble(.75)});
                         }
                         const auto inverse = volume.orientation().inverted();
                         const auto footprint = volume.footprint();
@@ -1429,10 +1466,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 if (region.isEmpty()) continue;
                                 for (int gz = floorDiv(region.top(), step); gz <= floorDiv(region.bottom(), step); ++gz)
                                     for (int gx = floorDiv(region.left(), step); gx <= floorDiv(region.right(), step); ++gx) {
-                                        int x = gx * step + step / 4 +
-                                                int(random01(gx, gz, o.seed + 5) * step * .5);
-                                        int z = gz * step + step / 4 +
-                                                int(random01(gx, gz, o.seed + 7) * step * .5);
+                                        const auto spot=scatterLocation(gx,gz,step,o.jitter,o.seed);
+                                        const int x=spot.x(),z=spot.y();
                                         if (region.contains(x,z))
                                             candidates[z - z0].push_back(x);
                                     }
@@ -1461,7 +1496,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                         const bool useChannels=std::any_of(plan.instructions.begin(),plan.instructions.end(),
                             [](auto &n){return n.type=="wetness" || n.type=="erosion" || n.type=="sediment" ||
                                 n.type=="rockiness" || n.type=="riverbank" || n.type.startsWith("snow_") ||
-                                n.type.startsWith("has_snow_") || bool(n.subgraph);});
+                                n.type.startsWith("has_snow_") || (n.type=="output_surface" && n.parameters["snowLayers"].toBool()) ||
+                                bool(n.subgraph);});
                         const bool useSlope = std::any_of(plan.instructions.begin(),plan.instructions.end(),
                             [](const auto &n){return n.type=="cliff" || n.type=="snowline" || n.type=="meadow" ||
                                 n.type=="slope" || n.type=="normal_y" || bool(n.subgraph);});
@@ -1520,6 +1556,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 Choice under;
                                 std::vector<Choice> top;
                                 double total = 0;
+                                bool snowLayers = false;
                             };
                             std::vector<Paint> paint;
                             for (const auto &o : outputs) {
@@ -1529,15 +1566,17 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                         std::clamp(p["biome"].toInt(),0,5),
                                         {p["under"].toString("minecraft:dirt")},
                                         {{p["block"].toString("minecraft:stone")}}};
+                                m.total=m.top[0].weight=p["baseWeight"].toDouble();
                                 for (const auto &alt : p["alternatives"].toArray()) {
                                     const auto obj = alt.toObject();
                                     const double weight = std::max(0.,obj["weight"].toDouble(1));
                                     m.top.push_back({obj["block"].toString(), weight});
                                     m.total += weight;
                                 }
+                                m.snowLayers=p["snowLayers"].toBool();
                                 paint.push_back(std::move(m));
                             }
-                            struct Hit { int x, z, h, output, choice; };
+                            struct Hit { int x, z, h, output, choice, depth, eighths; };
                             const int width = x1-x0;
                             std::vector<std::vector<float>> fields(plan.instructions.size());
                             int stripOrigin = 0;
@@ -1574,14 +1613,23 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                             if ((m.probability ? random01(x,z,o.seed+13)>=value : value<m.threshold)
                                                 || random01(x,z,o.seed)>sample.mask) continue;
                                             int which = 0;
+                                            const auto &instruction=plan.instructions[o.index];
                                             if (m.total > 0) {
-                                                double r = random01(x,z,o.seed+3)*m.total;
-                                                for (int j=1; j<int(m.top.size()); ++j) {
-                                                    r -= m.top[j].weight;
-                                                    if (r<=0) { which=j; break; }
+                                                double r = surfaceSelector(instruction,values,x,z,o.seed,o.patchSize)*m.total;
+                                                for (int j=0; j<int(m.top.size()); ++j) {
+                                                    if(m.top[j].weight<=0)continue;
+                                                    which=j;
+                                                    if((r-=m.top[j].weight)<0)break;
                                                 }
                                             }
-                                            hits.push_back({x,z,int(sample.height),i,which});
+                                            // Reuse the baked snow surface. Never raise the terrain twice.
+                                            int eighths=0;
+                                            if(m.snowLayers) {
+                                                eighths=sample.channels[7]?std::clamp(qRound(sample.channels[5]*8),0,512):0;
+                                                if(!eighths)continue;
+                                            }
+                                            const int depth=eighths?(eighths+7)/8:surfaceDepth(instruction,values,m.depth);
+                                            hits.push_back({x,z,int(sample.height),i,which,depth,eighths});
                                         }
                                     }
                                 }
@@ -1592,9 +1640,11 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                     if (!choice.resolved) choice.resolved = block(choice.name);
                                     return *choice.resolved;
                                 };
-                                for (const auto &[x,z,h,index,which] : hits) {
+                                for (const auto &[x,z,h,index,which,depth,eighths] : hits) {
                                     auto &m = paint[index];
-                                    Block top = resolve(m.top[which]), under = resolve(m.under);
+                                    const Block under=eighths?block("minecraft:snow_block"):resolve(m.under);
+                                    const Block top=!eighths?resolve(m.top[which]):eighths%8==0?under:
+                                        block(QString("minecraft:snow[layers=%1]").arg(eighths%8));
                                     if (tiled) {
                                         if (++paintLayers>335544320ull) throw std::runtime_error("地表叠层超过 3.35 亿条，请减少重复输出");
                                         auto &tile=out->paint[GeneratedCreation::tileKey(x-w.originX,z-w.originZ)];
@@ -1602,11 +1652,11 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                         if (m.biome && (x&3)==2 && (z&3)==2)
                                             tile->biomes[(((z-w.originZ)&63)>>2)*16+(((x-w.originX)&63)>>2)] = uint8_t(m.biome);
                                         auto &head=tile->heads[GeneratedCreation::tileIndex(x-w.originX,z-w.originZ)];
-                                        tile->layers.push_back({int16_t(h),int16_t(m.depth),top,under,head});
+                                        tile->layers.push_back({int16_t(h),int16_t(depth),top,under,head});
                                         head=uint32_t(tile->layers.size());
                                     } else {
-                                        runs->push_back({x,h,z,m.depth,top,under});
-                                        for (int y=h;y>h-m.depth;--y) paintCell(x,y,z,y==h?top:under);
+                                        runs->push_back({x,h,z,depth,top,under});
+                                        for (int y=h;y>h-depth;--y) paintCell(x,y,z,y==h?top:under);
                                     }
                                 }
                             };
@@ -1718,14 +1768,14 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                     double value = std::clamp(values[output.index], 0., 1.);
                                     uint32_t seed = output.seed;
                                     if (n.type == "output_scatter") {
-                                        int spacing = std::clamp(p["spacing"].toInt(12), 2, 128);
+                                        int spacing = output.spacing;
                                         int gx = floorDiv(x, spacing), gz = floorDiv(z, spacing);
-                                        int px = gx * spacing + spacing / 4 +
-                                                 int(random01(gx, gz, seed + 5) * spacing * .5),
-                                            pz = gz * spacing + spacing / 4 +
-                                                 int(random01(gx, gz, seed + 7) * spacing * .5);
-                                        if (x != px || z != pz || h <= w.seaLevel || out->heights.contains(w.column(x,z)) ||
-                                            random01(gx, gz, seed + 11) >
+                                        const auto spot=scatterLocation(gx,gz,spacing,output.jitter,seed);
+                                        if (x != spot.x() || z != spot.y() || h <= w.seaLevel || out->heights.contains(w.column(x,z)))
+                                            continue;
+                                        if(output.patchSize>0 && output.patchStrength>0)
+                                            value*=std::lerp(1.,patchField(x,z,output.patchSize,seed+23),output.patchStrength);
+                                        if (random01(gx, gz, seed + 11) >=
                                                 value * mask * std::clamp(p["density"].toDouble(.5), 0., 1.))
                                             continue;
                                         QString id = p["assetId"].toString();
@@ -1734,14 +1784,13 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                         for (auto a : weighted)
                                             total += std::max(0., a.toObject()["weight"].toDouble(1));
                                         if (total > 0) {
-                                            double r = random01(gx, gz, seed + 13) * total;
+                                            double r = (n.t>=0?selectorValue(values[n.t]):random01(gx, gz, seed + 13)) * total;
                                             for (auto a : weighted) {
                                                 auto o = a.toObject();
-                                                r -= std::max(0., o["weight"].toDouble(1));
-                                                if (r <= 0) {
-                                                    id = o["id"].toString();
-                                                    break;
-                                                }
+                                                const double weight=o["weight"].toDouble(1);
+                                                if(weight<=0)continue;
+                                                id = o["id"].toString();
+                                                if ((r-=weight)<0)break;
                                             }
                                         }
                                         if (id.isEmpty())

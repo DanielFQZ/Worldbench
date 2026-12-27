@@ -193,14 +193,15 @@ bool storm(const Op &o,SnowScale scale,Drainage &d) {
 bool catchment(const Op &o,SnowScale scale) {
     if(!o.room(o.out.size()*20))return true;
     Drainage d;
-    const auto rain=o.get("rain");
-    if((rain && rain->size()!=o.src->size()) ||
-       !flood(*o.src,o.w,o.h,nullptr,o.stop,d,{},scale.dx,scale.dz)) {
+    const auto rain=o.get("rain"),sources=o.get("sources"),preserve=o.get("preserve");
+    if((rain && rain->size()!=o.src->size()) || (sources && sources->size()!=o.src->size()) ||
+       !flood(*o.src,o.w,o.h,preserve,o.stop,d,{},scale.dx,scale.dz)) {
         if(!o.stop.load())o.error="汇流高度或降雨尺寸无效";
         return true;
     }
     const GridMetric m(o.w,o.h,scale);
-    if(!rainfall(o,m,d,rain,nullptr,0) ||
+    const double sourceArea=std::max(0.,o.num("sourceFlow",16))/(scale.dx*scale.dz);
+    if(!rainfall(o,m,d,rain,sources,sourceArea) ||
        !distribute(d,m,o.stop,std::clamp(o.num("convergence",1.5),0.,24.),nullptr))return true;
     const double strength=std::max(0.,o.num("strength",1));
     const bool raw=o.num("rawArea")!=0;
@@ -248,6 +249,7 @@ bool breach(const Op &o,Drainage &d,SnowScale scale,double limit) {
         Grid().swap(d.flow);
         std::vector<unsigned char> visited(n,0);
         std::vector<int> basin;
+        basin.reserve(n);
         for(int seed=0;seed<n;++seed) {
             if((seed&4095)==0 && o.stop.load())return false;
             if(visited[seed] || d.filled[seed]<=(*o.src)[seed])continue;
@@ -283,7 +285,31 @@ bool breach(const Op &o,Drainage &d,SnowScale scale,double limit) {
             }
             if(blocked || !count)continue;
             for(int b=d.down[pit];b!=k;b=d.down[b]) {
+                if((--count&4095)==0 && o.stop.load())return false;
                 if(o.out[b]>level) {o.out[b]=level;altered=true;}
+            }
+        }
+    }
+    // Widen the selected cuts by propagating their remaining excavation
+    // depth down a bank ramp. The original elevation and protected cells
+    // stay immutable. This temporary occupies the unused flow allocation.
+    const double halfWidth=.5*std::max(0.,o.num("breachWidth"));
+    if(altered && halfWidth>0) {
+        Grid excavation(n);
+        for(int k=0;k<n;++k) {
+            if((k&8191)==0 && o.stop.load())return false;
+            excavation[k]=(*o.src)[k]-o.out[k];
+        }
+        const double ramp=limit/halfWidth;
+        for(int sign:{1,-1})for(int z=sign>0?0:o.h-1;z>=0 && z<o.h;z+=sign) {
+            if(o.stop.load())return false;
+            for(int x=sign>0?0:o.w-1;x>=0 && x<o.w;x+=sign) {
+                const int k=z*o.w+x;
+                if(readAt(preserve,k)>.5)continue;
+                m.adjacent(x,z,[&](int b,double distance){
+                    excavation[k]=std::max(excavation[k],float(excavation[b]-ramp*distance));
+                });
+                o.out[k]=(*o.src)[k]-excavation[k];
             }
         }
     }
@@ -308,7 +334,10 @@ bool drainageWorld(const QString &type,const Op &o,Drainage &d,SnowScale scale) 
         o.error="水文输入尺寸不符";return true;
     }
     const int field=wet?8:int(o.num("field"));
-    const bool extra=field==8 || (reshape && o.num("breach")>0);
+    if(o.stop.load())return true;
+    const bool channel=!reshape && field!=2 && field!=3 && field!=8 && field!=11 &&
+                       o.num("width",6)>0 && !(field==7 && water);
+    const bool extra=field==8 || channel || (reshape && o.num("breach")>0);
     if(!o.room(size*(d.order.empty()||extra?20:16)))return true;
     if(d.order.empty() && !flood(*o.src,o.w,o.h,preserve,o.stop,d,{},scale.dx,scale.dz)) {
         d.order.clear();
@@ -347,8 +376,60 @@ bool drainageWorld(const QString &type,const Op &o,Drainage &d,SnowScale scale) 
     if(field==8) {
         if(!natural::rainfall(o,metric,d,rain,sources,area) ||
            !natural::distribute(d,metric,o.stop,std::clamp(o.num("convergence",1.5),0.,24.),&slope))return true;
-    } else if(field!=3 && field!=11 && !(field==7 && water) &&
-              !accumulate(d,rain,sources,float(area),o.stop))return true;
+    } else if(field!=3 && field!=11 && !(field==7 && water)) {
+        const double exponent=std::clamp(o.num("convergence"),0.,24.);
+        if(exponent>0) {
+            if(!natural::rainfall(o,metric,d,rain,sources,area) ||
+               !natural::distribute(d,metric,o.stop,exponent,nullptr))return true;
+        } else if(!accumulate(d,rain,sources,float(area),o.stop))return true;
+    }
+    // World-space floodplain. Each cell stores one index into the flow grid,
+    // avoiding a separate distance, width, stage and bed raster per outlet.
+    std::vector<int> reach;
+    const double width=std::max(0.,o.num("width",6)),stage=unit(o.num("stage",.75));
+    auto range=[&](int k,int seed) {
+        return std::hypot((k%o.w-seed%o.w)*scale.dx,(k/o.w-seed/o.w)*scale.dz);
+    };
+    auto radiusAt=[&](int seed) {
+        return .5*width*std::pow(std::min(256.,d.flow[seed]/area),.25);
+    };
+    if(channel) {
+        reach.resize(size,-1);
+        for(size_t k=0;k<size;++k) {
+            if((k&8191)==0 && o.stop.load())return true;
+            if(d.flow[k]>.5*area)reach[k]=int(k);
+        }
+        for(int sign:{1,-1}) {
+            for(int z=sign>0?0:o.h-1;z>=0 && z<o.h;z+=sign) {
+                if(o.stop.load())return true;
+                for(int x=sign>0?0:o.w-1;x>=0 && x<o.w;x+=sign) {
+                    const int k=z*o.w+x;
+                    if(reach[k]==k)continue;
+                    auto offer=[&](int adjacent) {
+                        const int seed=reach[adjacent];
+                        if(seed<0 || seed==reach[k])return;
+                        const double dist=range(k,seed);
+                        if(dist>2.*width+radius)return;
+                        if(reach[k]<0 || dist<range(k,reach[k]))reach[k]=seed;
+                    };
+                    if(x-sign>=0 && x-sign<o.w)offer(k-sign);
+                    if(z-sign>=0 && z-sign<o.h) {
+                        offer(k-sign*o.w);
+                        if(x)offer(k-sign*o.w-1);
+                        if(x+1<o.w)offer(k-sign*o.w+1);
+                    }
+                }
+            }
+        }
+    }
+    if(field==7 && channel) {
+        o.map([&](int k,int,int,double,double,double base){
+            if(d.filled[k]>base)return 0.;
+            const int seed=reach[k];
+            return seed<0?1.:unit((range(k,seed)-radiusAt(seed))/radius);
+        },false);
+        return true;
+    }
     if(field==7 || field==8) {
         o.map([&](int k,int,int,double,double,double a){
             const bool bank=water?(*water)[k]>.5:d.flow[k]>=area || (d.filled[k]>a && d.flow[k]>0);
@@ -356,42 +437,59 @@ bool drainageWorld(const QString &type,const Op &o,Drainage &d,SnowScale scale) 
         },false);
         bankDistance(o.out,o.w,o.h,o.stop,scale);
     }
+    const double humidity=unit(o.num("humidity",.25));
+    const double extent=pitch*std::sqrt(double(std::max(1,o.w-1))*std::max(1,o.h-1));
+    const double drainageLength=extent*.5*(1.-humidity)/std::max(1.e-6,humidity);
     o.map([&](int k,int x,int z,double,double,double base){
         if(field==7)return unit(o.out[k]/radius);
         if(field==11)return double(d.filled[k]>base);
-        const int b=d.down[k];
-        const double vx=b<0?0:(b%o.w-x)*scale.dx;
-        const double vz=b<0?0:(b/o.w-z)*scale.dz;
+        const int center=channel && reach[k]>=0?reach[k]:k;
+        const int b=d.down[center];
+        const double vx=b<0?0:(b%o.w-center%o.w)*scale.dx;
+        const double vz=b<0?0:(b/o.w-center/o.w)*scale.dz;
         if(field==3) {
             if(b<0)return 0.;
             const double bearing=.5+std::atan2(vz,vx)/turn-scale.yaw/360.;
             return bearing-std::floor(bearing);
         }
-        const double q=d.flow[k],ratio=q/area;
+        const double q=d.flow[center],ratio=q/area;
         if(field==2)return unit(std::log1p(q)/logArea);
         if(field==8) {
-            const double grade=std::max(.001,double(slope[k]));
-            const double specific=q*pitch;
-            const double twi=std::log1p(specific/grade);
-            const double saturation=unit(twi/std::log1p(std::sqrt(area)*pitch/.01));
-            const double margin=1.-ease(o.out[k]/radius);
             if(water && (*water)[k]>.5f)return 1.;
-            return unit(saturation+(1.-saturation)*margin*unit(q)*.45);
+            if(q<=0 || humidity<=0)return 0.;
+            // Compare specific catchment length with a slope-dependent
+            // drainage length. Endpoints need a one-sided gradient since
+            // they are outlets in the flood topology.
+            double grade=slope[k];
+            if(b<0)metric.adjacent(x,z,[&](int j,double dist){
+                grade=std::max(grade,std::abs(d.filled[k]-d.filled[j])*rise/dist);
+            });
+            const double flux=q*pitch;
+            const double ratioWet=flux/(flux+grade*drainageLength);
+            const double saturation=std::pow(ratioWet,.75);
+            const double margin=1.-ease(o.out[k]/radius);
+            return unit(saturation+(1.-saturation)*margin*unit(q/area)*humidity);
         }
-        const double stream=ease(ratio-.5);
+        const double section=channel && reach[k]>=0?1.-sq(unit(range(k,center)/radiusAt(center))):1.;
+        const double stream=ease(ratio-.5)*section;
         if(field==0)return stream;
-        const double grade=b<0?0:(d.filled[k]-d.filled[b])*rise/std::hypot(vx,vz);
+        const double grade=b<0?0:(d.filled[center]-d.filled[b])*rise/std::hypot(vx,vz);
         const double hydraulicRadius=std::cbrt(ratio);
         const double velocity=std::sqrt(grade)*hydraulicRadius;
         const double speed=velocity/(1.+velocity);
         if(field==4)return speed*stream;
         const double pool=d.filled[k]-base;
-        const double incision=cut*stream*hydraulicRadius/(1.+hydraulicRadius)*(1.-unit(readAt(hard,k)));
-        const double scour=incision*(.5+.5*speed);
+        const double incision=cut*ease(ratio-.5)*hydraulicRadius/(1.+hydraulicRadius);
+        const double thalweg=(*o.src)[center]-incision*(.5+.5*speed);
+        const double resistance=std::max(unit(readAt(hard,k)),double(readAt(preserve,k)>.5));
+        const double scour=incision>0?std::max(0.,base-thalweg)*section*(1.-resistance):0.;
         const double silt=scour*(1.-speed)*.5;
         const double bed=base-scour+silt;
-        if(field==5)return std::max(0.,double(d.filled[k])-bed);
-        if(field==6)return stream>0 || pool>0?double(d.filled[k]):0.;
+        const double surface=pool>0?double(d.filled[k]):
+            d.filled[center]-(1.-stage)*incision*sq(.5+.5*speed);
+        const double depth=pool>0 || (stream>0 && scour>0 && stage>0)?std::max(0.,surface-bed):0.;
+        if(field==5)return depth;
+        if(field==6)return depth>0?surface:0.;
         if(field==9)return scour;
         if(field==10)return silt;
         return bed;

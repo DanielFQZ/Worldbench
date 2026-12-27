@@ -6,6 +6,10 @@
 #include <QColorSpace>
 #include "TerrainGenerators.h"
 #include "TerrainErosion.h"
+#include "TerrainRivers.h"
+#include "TerrainVectors.h"
+#include "VectorBlocks.h"
+#include "TerrainStudio.h"
 #include "WorldCreation.h"
 #include <QBuffer>
 #include <QElapsedTimer>
@@ -189,6 +193,25 @@ QJsonArray catalog() {
     extend({"palette"},{{"contrast",0},{"linearLight",0},{"alphaA",1},{"alphaB",1}});
     extend({"select_color"},{{"space",0}},{},{{"space",QJsonArray{"RGB","色相","饱和度","明度"}}});
     extend({"mix"},{{"method",0},{"reverse",0}},{},{{"method",QJsonArray{"线性","高度匹配","预乘"}}});
+    extend({"erode"},{},{},{{"field",QJsonArray{"冲刷后高度","流量","侵蚀量","沉积量"}}});
+    extend({"perlin","fractal","ridge","radial","shapes"},{},{"u","v"});
+    terrain::addRiverOps(result);
+    terrain::addVectorOps(result);
+    terrain::addStudioOps(result);
+    for(int i=0;i<result.size();++i) {
+        auto spec=result.at(i).toObject();
+        auto names=spec["choices"].toObject()["field"].toArray();
+        auto ports=spec["outputs"].toArray();
+        if(names.size()<2 && ports.size()<2)continue;
+        if(ports.isEmpty()) {
+            ports.append("value");
+            for(int j=1;j<names.size();++j)ports.append(QString("field%1").arg(j));
+        }
+        if(spec["type"]=="snow_world_v1")names={"雪面高度","雪厚（格）","覆盖率"};
+        spec["outputs"]=ports;
+        if(!spec.contains("outputLabels"))spec["outputLabels"]=names;
+        result.replace(i,spec);
+    }
     return result;
 }
 // A graph may be evaluated concurrently at several preview resolutions.
@@ -260,6 +283,29 @@ struct Raster {
     // Lower secondary ports into graph-local, collision-free identities so
     // dependency counts, preview targets and cache signatures stay per port.
     QHash<QString,QHash<QString,QString>> projections;
+    QHash<QString,QHash<QString,QString>> selections;
+    QString outlet(const QString &id,const QString &port) {
+        if(port=="value")return id;
+        const auto node=nodes.value(id);
+        const auto type=node["type"].toString();
+        bool snow=type=="snow_world_v1";
+        auto &key=(snow?projections:selections)[id][port];
+        if(!key.isEmpty())return key;
+        key=QString("$%1").arg(nodes.size());
+        while(nodes.contains(key))key+="_";
+        if(snow) {
+            nodes[key]=QJsonObject{{"type","$"+port}};
+            inputs[key]["value"]=id;
+        } else {
+            auto params=node["parameters"].toObject();
+            const auto ports=specs.value(type)["outputs"].toArray();
+            int field=0;
+            while(field<ports.size() && ports.at(field)!=port)++field;
+            params["field"]=field;
+            nodes[key]=QJsonObject{{"type",type},{"parameters",params}};
+        }
+        return key;
+    }
     terrain::SnowScale scale{1,1,128,0};
     void setScale(const TerrainInstance &i) {
         scale={std::max(1,i.width-1)*i.scaleX/(100.*std::max(1,w-1)),
@@ -311,46 +357,66 @@ struct Raster {
                 slot=id;
             }
         }
+        const auto original=nodes.keys();
         for (auto v:cs) {
             auto c=v.toObject();
             auto a=c["fromNode"].toString(), b=c["toNode"].toString(), p=c["toPort"].toString();
             const auto port=c["fromPort"].toString();
             const auto src=nodes.value(a)["type"].toString(), dst=nodes.value(b)["type"].toString();
-            const bool snow=src=="snow_world_v1";
+            const auto ports=specs.value(src)["outputs"].toArray();
+            if(!original.contains(a)||!original.contains(b))return fail("地形节点不存在");
+            auto params=nodes.value(a)["parameters"].toObject();
+            if(port!="value") {
+                int field=0;
+                while(field<ports.size() && ports.at(field)!=port)++field;
+                params["field"]=field;
+            }
             if(!specs.contains(src) || !specs.contains(dst) ||
                (port=="cover" && dst=="snow_world_v1" && p=="value") ||
-               (port!="value" && !(snow && (port=="depth" || port=="cover"))) ||
+               (port!="value" && !ports.contains(port)) ||
                ((port=="depth")!=(dst=="output_snow_depth")) ||
                (dst=="output_snow_cover" && port!="cover") ||
                (port=="cover" && dst=="output_height") ||
-               (dst=="snow_world_v1" && terrain::isRgb(src,nodes.value(a)["parameters"].toObject())))
+               (dst=="snow_world_v1" && terrain::isRgb(src,params)))
                 return fail("地形端口类型不匹配，请检查雪厚、覆盖率和高度");
             if (!nodes.contains(a) || !nodes.contains(b) ||
                 nodes.value(a)["type"].toString().startsWith("output_") || inputs[b].contains(p) ||
                 !specs.value(nodes.value(b)["type"].toString())["inputs"].toArray().contains(p))
                 return fail("地形连线无效");
-            if(port!="value") {
-                auto &projection=projections[a][port];
-                if(projection.isEmpty()) {
-                    projection=QString("$%1").arg(nodes.size());
-                    while(nodes.contains(projection))projection+="_";
-                    nodes[projection]=QJsonObject{{"type","$"+port}};
-                    inputs[projection]["value"]=a;
-                }
-                a=projection;
-            }
-            inputs[b][p]=a;
-            ++uses[a];
+            inputs[b][p]=outlet(a,port);
         }
+        // A primary vector connection carries all three components. A user
+        // may replace either axis explicitly, independent of wire order.
+        for(const auto &id:original) {
+            auto type=nodes.value(id)["type"].toString();
+            if(!type.startsWith("vdm_"))continue;
+            const auto sockets=specs.value(type)["inputs"].toArray();
+            auto attach=[&](QString main,QString x,QString z) {
+                const auto src=inputs.value(id).value(main);
+                if(!original.contains(src)||!sockets.contains(x)||!sockets.contains(z))return;
+                const auto op=nodes.value(src)["type"].toString();
+                const auto ports=specs.value(op)["outputs"].toArray();
+                if(!ports.contains("dx")||!ports.contains("dz"))return;
+                if(!inputs.value(id).contains(x))inputs[id][x]=outlet(src,"dx");
+                if(!inputs.value(id).contains(z))inputs[id][z]=outlet(src,"dz");
+            };
+            attach("value","dx","dz");
+            attach("b","bx","bz");
+        }
+        // Resolve after collecting all incoming edges. This also preserves
+        // cycles through a secondary port for the normal cycle check.
+        for(auto it=selections.cbegin();it!=selections.cend();++it)
+            for(const auto &id:it.value()) inputs[id]=inputs.value(it.key());
         for (const auto &id:nodes.keys()) if (!visit(id)) return false;
         if (height.isEmpty()) return fail("请保留一个高度输出");
         return true;
     }
-    bool run(const QString &target, const QString &second={},bool build=false) {
+    bool run(const QString &target, const QString &second={},bool build=false,const QString &third={}) {
         if(!nodes.contains(target)||(!second.isEmpty()&&!nodes.contains(second)))
             return fail("所选地形节点不存在");
         QSet<QString> needed{target};
         if(!second.isEmpty())needed.insert(second);
+        if(!third.isEmpty())needed.insert(third);
         if(build && !coverage.isEmpty()) needed.insert(coverage);
         if(build) for(auto &c:channels) if(!c.isEmpty()) needed.insert(c);
         QHash<QString,QByteArray> keys;
@@ -410,7 +476,7 @@ struct Raster {
                 ++uses[dep];
             }
         }
-        const auto keep=[&](const QString &key){return key==target || key==second || (build && key==coverage) ||
+        const auto keep=[&](const QString &key){return key==target || key==second || key==third || (build && key==coverage) ||
             (build && std::find(channels.begin(),channels.end(),key)!=channels.end());};
 
         // Only keep one topology inside this evaluation. IDs refer to immutable
@@ -533,7 +599,8 @@ struct Raster {
             } else if(op=="constant") {
                 const float value=float(num("value"));
                 operation.map([&](int,int,int,double,double,double){return value;},false);
-            } else if(!terrain::generateWorld(op,operation) && !terrain::erodeWorld(op,operation,scale)
+            } else if(!terrain::rivers(op,operation) && !terrain::vectors(op,operation)
+                      && !terrain::studio(op,operation) && !terrain::generateWorld(op,operation) && !terrain::erodeWorld(op,operation,scale)
                       && !terrain::colorFields(op,operation,bitmapGeneration)
                       && !terrain::landforms(op,operation) && !terrain::filters(op,operation)
                       && !terrain::composite(op,operation) && !op.startsWith("output_")) {
@@ -690,7 +757,7 @@ QJsonObject terrainRecipe(const TerrainInstance &i,int style) {
 void upgradeTerrainGraph(TerrainInstance &terrain) {
     // The old thematic examples are retired. Migrate ordinary math nodes
     // in place, retaining user wiring, constants, names and layout.
-    static const QSet<QString> retired{"valley","river","crest","basin","deposit",
+    static const QSet<QString> retired{"valley","crest","basin","deposit",
         "escarpment","sharpen","scree"};
     auto migrate=[](QJsonObject &graph) {
         // A non-const [] on an empty draft would create a null "nodes"
@@ -701,7 +768,9 @@ void upgradeTerrainGraph(TerrainInstance &terrain) {
             auto n=nodes[i].toObject();
             auto p=n["parameters"].toObject();
             const auto op=n["type"].toString();
-            if(retired.contains(op))return true;
+            // The retired spline-river stored a level and path. Modern
+            // contour rivers use a guide and width/depth inputs instead.
+            if(retired.contains(op) || (op=="river" && (p.contains("points")||p.contains("level"))))return true;
             if(op=="max" || op=="min" || op=="add" || op=="screen") {
                 n["type"]="combine";
                 p["mode"]=op=="max"?0:op=="min"?1:op=="add"?2:5;
@@ -881,6 +950,42 @@ QImage terrainBitmap(const TerrainInstance &i,const QJsonObject &graph,const QSt
         }
     }
     return result;
+}
+QString exportTerrainVector(const TerrainInstance &i,const QJsonObject &graph,const QString &node,int sea,
+                            const std::atomic_bool &stop,const QString &path) {
+    if(!i.image||!validImage(i.image))return "地形数据无效";
+    const int w=i.image->width,h=i.image->depth;
+    Raster r{i.original?i.original:i.image,w,h,stop,i.low+i.y,i.high+i.y,sea};
+    r.setScale(i);
+    if(!r.prepare(graph))return stop.load()?"已取消导出":r.error;
+    const auto type=r.nodes.value(node)["type"].toString();
+    if(type!="vdm_output")return "请选择三维位移输出节点";
+    const auto ports=r.specs.value(type)["outputs"].toArray();
+    if(!ports.contains("dx")||!ports.contains("dz"))return "缺少水平位移输出";
+    auto output=r.nodes.value(node);
+    auto settings=output["parameters"].toObject();
+    settings["field"]=0;
+    output["parameters"]=settings;
+    r.nodes[node]=output;
+    const auto x=r.outlet(node,"dx"),z=r.outlet(node,"dz");
+    for(auto &id:{x,z}) {
+        r.inputs[id]=r.inputs.value(node);
+        if(!r.visit(id))return r.error;
+    }
+    if(!r.run(node,x,false,z))return stop.load()?"已取消导出":r.error;
+    const auto get=[&](const char *p)->const Field * {
+        const QLatin1StringView key(p);
+        if(key=="dx")return r.fields.value(x).get();
+        if(key=="dz")return r.fields.value(z).get();
+        return key=="value"?r.fields.value(node).get():nullptr;
+    };
+    Field scratch;
+    const auto params=r.nodes.value(node)["parameters"].toObject();
+    const terrain::Op op{w,h,stop,params,get,get("value"),nullptr,scratch,r.budget-std::min<uint64_t>(r.budget,uint64_t(w)*h*12),
+                         r.error,r.low,r.high,sea,r.scale.dx,r.scale.dz,r.scale.rise,r.scale.yaw};
+    if(path.endsWith(".schem",Qt::CaseInsensitive))terrain::exportVectorBlocks(path,op);
+    else terrain::exportVectorSurface(path,op);
+    return stop.load()?"已取消导出":r.error;
 }
 QString terrainPreview(const TerrainInstance &i,const QString &id,const std::atomic_bool &stop,int sea) {
     Raster r{i.original?i.original:i.image,192,192,stop,i.low+i.y,i.high+i.y,sea};

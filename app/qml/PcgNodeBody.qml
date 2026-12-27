@@ -284,7 +284,9 @@ ColumnLayout {
       visible:body.host.terrainMode && !!body.nodeId
       Layout.fillWidth:true;Layout.leftMargin:body.padding;Layout.rightMargin:body.padding
       WorkbenchComboBox {
-       id:bitmapMode;Layout.fillWidth:true; Layout.minimumWidth:0;model:[qsTr("节点位图"),qsTr("数值蒙版 · 16 位"),qsTr("湿度 / 侵蚀 / 沉积 RGB")]
+       id:bitmapMode;Layout.fillWidth:true; Layout.minimumWidth:0
+       model:[qsTr("节点位图"),qsTr("数值蒙版 · 16 位"),qsTr("湿度 / 侵蚀 / 沉积 RGB"),qsTr("全部输出 · PNG")].concat(
+             body.current?.type==="vdm_output"?[qsTr("三维网格 · OBJ"),qsTr("三轴位移 · PFM"),qsTr("方块外壳 · SCHEM")]:[])
       }
       WorkbenchButton {
        objectName:"exportTerrainField";text:qsTr("导出…");Layout.minimumWidth:66

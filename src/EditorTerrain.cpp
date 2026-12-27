@@ -1,4 +1,5 @@
 #include "Editor.h"
+#include <QTemporaryDir>
 #include "GraphBuildStates.h"
 #include "Viewport.h"
 #include "core/TerrainColor.h"
@@ -893,7 +894,7 @@ void Editor::exportTerrainBitmap(const QString &id,const QString &node,const QUr
     for(auto &t:m_world.heights.instances)if(t.id==id && t.image) {
         auto stop=startTerrainJob("bitmap",id);
         emit generationChanged();
-        emit terrainBuildProgress(0,"正在导出节点位图");
+        emit terrainBuildProgress(0,"正在导出节点结果");
         auto *watch=new QFutureWatcher<QString>(this);
         connect(watch,&QFutureWatcherBase::finished,this,[this,watch,stop]{
             watch->deleteLater();
@@ -901,12 +902,39 @@ void Editor::exportTerrainBitmap(const QString &id,const QString &node,const QUr
             m_generationStop.reset();
             emit generationChanged();
             const auto error=watch->result();
-            emit terrainBuildFinished(error.isEmpty(),error.isEmpty()?"位图已导出":error);
+            emit terrainBuildFinished(error.isEmpty(),error.isEmpty()?"节点结果已导出":error);
         });
         watch->setFuture(QtConcurrent::run([source=t,node,mode,path=file.toLocalFile(),stop,sea=m_world.seaLevel]() -> QString {
             try {
                 QString error;
                 auto g=source.draft.isEmpty()?wb::terrainRecipe(source):source.draft;
+                if(mode==4||mode==5||mode==6) {
+                    if(!path.endsWith(mode==4?".obj":mode==5?".pfm":".schem",Qt::CaseInsensitive))return "请使用所选格式的扩展名";
+                    return wb::exportTerrainVector(source,g,node,sea,*stop,path);
+                }
+                if(mode==3) {
+                    // Stage beside the destination. Only a complete and
+                    // uncancelled set becomes visible under its final name.
+                    const QDir parent(path);
+                    QTemporaryDir temp(parent.filePath(".wb-XXXXXX"));
+                    if(!temp.isValid())return "无法创建临时文件夹";
+                    int index=0;
+                    for(const QJsonValue entry:g["nodes"].toArray()) {
+                        if(stop->load())return "已取消导出";
+                        const auto type=entry["type"].toString();
+                        if(!type.startsWith("output_"))continue;
+                        const auto target=entry["id"].toString();
+                        auto image=wb::terrainBitmap(source,g,target,sea,*stop,error,1);
+                        if(!error.isEmpty())return error;
+                        if(image.isNull() || !image.save(temp.filePath(QString("%1-%2.png").arg(++index,2,10,QChar('0')).arg(type))))
+                            return "导出地形通道失败";
+                    }
+                    if(stop->load())return "已取消导出";
+                    if(!index || !QDir().rename(temp.path(),parent.filePath("Worldbench-"+QFileInfo(temp.path()).fileName().mid(4))))
+                        return "无法保存通道文件夹";
+                    temp.setAutoRemove(false);
+                    return {};
+                }
                 auto image=wb::terrainBitmap(source,g,node,sea,*stop,error,mode);
                 if(!error.isEmpty())return error;
                 if(stop->load())return "已取消导出";

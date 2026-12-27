@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Shapes
 import "Theme.js" as Theme
+import "GraphPorts.js" as GraphPorts
 
 Rectangle {
     id: board
@@ -27,18 +28,22 @@ Rectangle {
     readonly property int maxPullX: 30
     FontMetrics { id: labelMetrics }
     FontMetrics { id: titleMetrics; font.bold: true }
-    readonly property var inputNames: ({roughness:qsTr("粗糙度"),width:qsTr("宽度"),density:qsTr("密度"),bias:qsTr("偏置"),gain:qsTr("增益"),offset:qsTr("偏移"),period:qsTr("周期"),supply:qsTr("降雪供给"),domain:qsTr("模拟范围"),sun:qsTr("日照"),a:"A",b:"B",t:qsTr("权重"),mask:qsTr("遮罩"),guide:qsTr("引导图"),dx:qsTr("X 位移"),dz:qsTr("Z 位移"),sample:qsTr("采样图"),angle:qsTr("角度"),amount:qsTr("强度"),noise:qsTr("噪声"),hardness:qsTr("硬度"),deposit:qsTr("堆积"),rain:qsTr("降雨"),preserve:qsTr("保留区"),water:qsTr("水域"),sources:qsTr("源头"),distance:qsTr("岸距"),c:"C",d:"D",value:host.terrainMode?qsTr("高度"):qsTr("数值")})
+    readonly property var inputNames: ({structure:qsTr("结构保护"),phase:qsTr("相位"),reference:qsTr("参考图"),color:qsTr("颜色"),green:qsTr("绿色"),blue:qsTr("蓝色"),u:"U",v:"V",bx:qsTr("B 横移"),bz:qsTr("B 纵移"),roughness:qsTr("粗糙度"),width:qsTr("宽度"),density:qsTr("密度"),bias:qsTr("偏置"),gain:qsTr("增益"),offset:qsTr("偏移"),period:qsTr("周期"),supply:qsTr("降雪供给"),domain:qsTr("模拟范围"),sun:qsTr("日照"),a:"A",b:"B",t:qsTr("权重"),mask:qsTr("遮罩"),guide:qsTr("引导图"),dx:qsTr("X 位移"),dz:qsTr("Z 位移"),sample:qsTr("采样图"),angle:qsTr("角度"),amount:qsTr("强度"),noise:qsTr("噪声"),hardness:qsTr("硬度"),deposit:qsTr("堆积"),rain:qsTr("降雨"),preserve:qsTr("保留区"),water:qsTr("水域"),sources:qsTr("源头"),distance:qsTr("岸距"),c:"C",d:"D",value:host.terrainMode?qsTr("高度"):qsTr("数值")})
     // Measure the same single-line labels for live nodes and menu placement.
     function cardLayout(n) {
         const spec = host.nodeSpec(n), output = !n.type.startsWith("output_")
         const macro = n.type === "macro" ? host.macroTools.display(n.parameters.definition) : null
         const title = host.singleLine(spec.name)
-        const labels = spec.inputs.map((key,i) => host.singleLine(macro?.inputs[i]?.label || inputNames[key] || key))
+        const labels = spec.inputs.map((key,i) => host.singleLine(macro?.inputs[i]?.label || spec.labels?.[key] || inputNames[key] || key))
         const summary = n.type === "constant" ? String(n.parameters.value ?? 1) :
                         n.type === "parameter" ? host.singleLine(n.parameters.name || "") : ""
-        const outputs = output ? (spec.outputs || ["value"]) : []
-        const outputLabels = outputs.map(port => port==="depth" ? qsTr("雪厚（格）") :
-            port==="cover" ? qsTr("覆盖率") : outputs.length>1 ? qsTr("雪面高度") : qsTr("数值"))
+        const ports = spec.outputs || ["value"]
+        const names = spec.outputLabels || spec.choices?.field || []
+        const field = n.parameters?.field ?? spec.parameters?.field ?? 0
+        const outputs = output ? GraphPorts.visible(ports, n.type==="snow_world_v1" || picked.includes(n.id),
+                                    links.filter(c=>c.fromNode===n.id).map(c=>c.fromPort)) : []
+        const outputLabels = outputs.map(port => host.singleLine(
+            names[port==="value" ? field : ports.indexOf(port)] || (port==="value" ? qsTr("数值") : port)))
         const outLabel = outputLabels[0] || ""
         const outWidth = output ? Math.max(...outputLabels.map(s=>labelMetrics.advanceWidth(s))) + 8 : 0
         let content = labelMetrics.advanceWidth(summary) + outWidth

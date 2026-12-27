@@ -221,6 +221,67 @@ void terrainDesignChecks() {
         check(composite("mix",op)&&qRed(rgb(out[0]))==128&&qBlue(rgb(out[0]))==128&&qGreen(rgb(out[0]))==0,
               "independent color channels in a mix");
     }
+    {
+        auto g=graph("river",{{"depth",9},{"width",20}});
+        g.nodes.push_back({"bank","output_riverbank",{}});
+        g.connections.insert(g.connections.begin(),PcgConnection{"b","field2","bank","value"});
+        auto t=base;
+        check(bakeTerrain(t,g.toJson(),error,stop) && t.channels[4],"river bank outlet before upstream links");
+        const auto bed=t.image;
+        auto separate=graph("river",{{"depth",9},{"width",20},{"field",2}});
+        auto bank=base;
+        check(bakeTerrain(bank,separate.toJson(),error,stop)&& *bank.image==*t.channels[4] &&
+              *bank.image!=*bed,"independent river outputs");
+        std::vector<TerrainInstance> restored;
+        check(loadTerrain(saveTerrain({t}),restored,error)&&restored.front()==t,"river survives legacy migration");
+        g.connections.push_back({"b","field1","b","guide"});
+        check(!validateDraft(g.toJson(),error),"cycle through river secondary port");
+    }
+    {
+        auto g=graph("vdm_primitive",{{"pinch",.45}});
+        g.nodes.push_back({"v","vdm_output",{}});
+        g.nodes.push_back({"projected","vdm_to_hf",{}});
+        g.connections[1].fromNode="projected";
+        g.connections.push_back({"b","value","v","value"});
+        g.connections.push_back({"v","value","projected","value"});
+        auto t=base;
+        check(bakeTerrain(t,g.toJson(),error,stop),"implicit vector axes");
+        auto projected=t.image;
+        for(auto axis:{"dx","dz"})g.connections.push_back({"b",axis,"v",axis});
+        check(bakeTerrain(t,g.toJson(),error,stop)&&*projected==*t.image,"explicit axes override implicit links");
+        QTemporaryDir temp;
+        const auto path=temp.filePath("surface.pfm");
+        check(exportTerrainVector(t,g.toJson(),"v",0,stop,path).isEmpty() &&
+              QFileInfo(path).size()>t.image->width*t.image->depth*12,"all vector components exported");
+    }
+    for(int width:{128,512}) {
+        WorldOptions opt;
+        opt.width=opt.depth=width;opt.seaLevel=-20;opt.flat=true;opt.baseHeight=10;
+        auto w=World::create(opt);
+        auto t=base;
+        t.width=t.depth=width;t.x=w.originX;t.z=w.originZ;t.low=10;t.high=90;t.feather=0;
+        auto g=graph("snow_world_v1",{{"lineY",-100},{"fallDepth",2.125},{"travel",0}});
+        g.nodes[0].type="constant";g.nodes[0].parameters={{"value",.25}};
+        g.nodes.push_back({"depth","output_snow_depth",{}});
+        g.connections.push_back({"b","depth","depth","value"});
+        check(bakeTerrain(t,g.toJson(),error,stop),"layered snow map");
+        w.heights.instances.push_back(t);
+        w.refreshTerrainCells();
+        int y=w.height(0,0);
+        PcgGraph material;
+        material.id=material.name="snow";material.surfaceMaterial=true;material.version=2;
+        material.nodes={{"paint","output_surface",{{"snowLayers",true},{"value",1}}}};
+        w.creation.graphs.push_back(material);
+        PcgVolume vol;
+        vol.id=vol.name="test";vol.graphId=material.id;vol.transition=0;
+        vol.min={float(w.originX),0,float(w.originZ)};vol.max={float(w.originX+width),110,float(w.originZ+width)};
+        w.creation.volumes.push_back(vol);
+        if(!w.rebuildCreation(error))throw std::runtime_error(error.toStdString());
+        auto at=[&](int dy){return w.palette.at(w.block(0,y+dy,0));};
+        check(w.height(0,0)==y && at(0).name=="minecraft:snow" && at(0).properties.value("layers")=="1" &&
+              at(-1).name=="minecraft:snow_block" && at(-2).name=="minecraft:snow_block" &&
+              at(-3).name!="minecraft:snow_block","fractional snow above two solid layers");
+    }
     for(auto item:terrainCatalog()) {
         auto spec=item.toObject();
         const QString id=spec["type"].toString();

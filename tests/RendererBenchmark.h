@@ -83,8 +83,9 @@ static void rendererBenchmark(Editor &e, Viewport *v, QQuickWindow &window, cons
     const auto &s = w.creation;
     const bool samples = args.contains("--terrain-gallery");
     if (samples) {
-        check(!atlas && w.generated && s.volumes.size()==73 && w.heights.instances.size()==73 &&
-              w.width==2080 && w.depth==1664, "complete terrain gallery");
+        const int plots=int(wb::terrainCatalog().size());
+        check(!atlas && w.generated && int(s.volumes.size())==plots && int(w.heights.instances.size())==plots &&
+              w.width==2080 && w.depth==208*((plots+9)/10), "complete terrain gallery");
     } else {
         check(w.generated && !s.volumes.empty() && !s.waterNodes.empty(), "benchmark scene intact");
     }
@@ -252,10 +253,16 @@ static void rendererBenchmark(Editor &e, Viewport *v, QQuickWindow &window, cons
                   metrics->sharedToken.load()==metrics->sharedOutputToken.load(), "correct backend and current frame");
     };
     if (samples) {
-        capture("plots",0,1850,150,0,-85);
-        capture("landforms",-300,348,-217,0,-48);
-        capture("weather",624,304,147,0,-42);
-        capture("masks",-266,300,490,0,-50);
+        capture("plots",0,w.depth*1.12,w.depth*.09,0,-85);
+        const auto shift=w.originZ+832;
+        capture("landforms",-300,348,shift-217,0,-48);
+        capture("weather",624,304,shift+147,0,-42);
+        capture("masks",-266,300,shift+490,0,-50);
+        for(const auto &plot:w.heights.instances) {
+            if(plot.name.contains("矢量投影与悬崖"))capture("cliffs",plot.x+96,246,plot.z+245,0,-48);
+            if(plot.name.endsWith("河流"))capture("river",plot.x+96,246,plot.z+245,0,-48);
+            if(plot.name.endsWith("法线合成"))capture("normals",plot.x+96,246,plot.z+245,0,-48);
+        }
         check(!fallbackCount,"terrain gallery must settle");
         return;
     }

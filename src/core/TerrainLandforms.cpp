@@ -143,9 +143,10 @@ void layout(const Op &o,const Extent &extent,unsigned seed,int field,double scal
         rough|=shapes.back().rough>0;
     }
     const bool invert=o.num("invert")!=0;
+    const auto *uMap=o.get?o.get("u"):nullptr,*vMap=o.get?o.get("v"):nullptr;
     const double clip=unit(o.num("softClip"))*.5,background=o.num("background");
     o.map([&](int k,int x,int z,double u,double v,double){
-        const auto pos=extent.project(u,v);
+        const auto pos=extent.project(readAt(uMap,k,u),readAt(vMap,k,v));
         double d=-4,value=0,alpha=0;
         double breakup=0;
         if(rough) {
@@ -179,7 +180,7 @@ void layout(const Op &o,const Extent &extent,unsigned seed,int field,double scal
         }
         return value;
     },false);
-    if(field==3 && (rough||shapes.size()>1) && !o.stop.load())redistance(o,extent);
+    if(field==3 && (rough||shapes.size()>1||uMap||vMap) && !o.stop.load())redistance(o,extent);
 }
 
 struct Cell {

@@ -195,6 +195,21 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
                   "apply draft to raster over stdio")
             assets = bridge.call("terrain_graph", {"action":"inspect"})["assets"]
             check(next(t["width"] for t in assets if t["id"]==terrain_id)==256, "built dimension reported")
+            river = {"id":terrain_id,"name":"River","nodes":[
+                {"id":"base","type":"perlin","parameters":{}},
+                {"id":"river","type":"river","parameters":{"width":16}},
+                {"id":"bed","type":"output_height","parameters":{}},
+                {"id":"bank","type":"output_riverbank","parameters":{}}],
+                "connections":[{"fromNode":src,"fromPort":port,"toNode":dst,"toPort":"value"}
+                    for src,port,dst in [("river","field20","bank"),("river","value","bed"),("base","value","river")]]}
+            mutate("terrain_graph",{**stage,"graph":river},error=True)
+            river["connections"][0]["fromPort"]="field2"
+            check(mutate("terrain_graph",{**stage,"graph":river})["pending"],"stage river bank and bed")
+            river_job=mutate("terrain_graph",{"action":"build","id":terrain_id,"edge":128})
+            check(wait_job(river_job)["state"]=="completed" and
+                  inspect_graph()["graph"]["connections"]==river["connections"],"river outlets over stdio")
+            mutate("undo")
+            mutate("undo")
             snow = {"id":terrain_id,"name":"Snow","nodes":[
                 {"id":"base","type":"constant","parameters":{"value":.5}},
                 {"id":"snow","type":"snow_world_v1","parameters":{"lineY":0}},

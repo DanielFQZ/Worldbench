@@ -23,6 +23,7 @@
 <file alias="GraphNodeBlock.qml">qml/Worldbench/UI/GraphNodeBlock.qml</file>
 <file alias="GraphPortHint.qml">qml/Worldbench/UI/GraphPortHint.qml</file>
 <file alias="NodeBuildLight.qml">qml/Worldbench/UI/NodeBuildLight.qml</file>
+<file alias="GraphPorts.js">qml/Worldbench/UI/GraphPorts.js</file>
 <file alias="NodePaths.js">qml/Worldbench/UI/NodePaths.js</file>
 <file alias="WorkbenchIconButton.qml">qml/Worldbench/UI/WorkbenchIconButton.qml</file>
 <file alias="WorkbenchWindow.qml">qml/Worldbench/UI/WorkbenchWindow.qml</file>
