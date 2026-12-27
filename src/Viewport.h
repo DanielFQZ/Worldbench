@@ -66,6 +66,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     Q_PROPERTY(bool snapEnabled READ snapEnabled WRITE setSnapEnabled NOTIFY cameraChanged)
     Q_PROPERTY(int rawPackets READ rawPackets NOTIFY cameraChanged)
     Q_PROPERTY(int textureAnisotropy READ textureAnisotropy WRITE setTextureAnisotropy NOTIFY cameraChanged)
+    Q_PROPERTY(bool showInstanceBounds READ showInstanceBounds WRITE setShowInstanceBounds NOTIFY showInstanceBoundsChanged)
     Q_PROPERTY(bool showInstanceIcons READ showInstanceIcons WRITE setShowInstanceIcons NOTIFY cameraChanged)
     Q_PROPERTY(int instanceIconOptions READ instanceIconOptions WRITE setInstanceIconOptions NOTIFY instanceIconOptionsChanged)
     Q_PROPERTY(int iconRevision READ iconRevision NOTIFY iconProjectionChanged)
@@ -121,6 +122,8 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     int rawPackets() const { return m_rawPackets; }
     int textureAnisotropy() const { return m_textureAnisotropy; }
     void setTextureAnisotropy(int value);
+    bool showInstanceBounds() const { return m_showInstanceBounds; }
+    void setShowInstanceBounds(bool enabled);
     bool showInstanceIcons() const { return m_showInstanceIcons; }
     void setShowInstanceIcons(bool enabled);
     // Persist these independent visibility flags by value, not by menu order.
@@ -189,6 +192,9 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     QVariantList creationOverlay() const;
     size_t denseTargetCount() const { return m_denseTargets.size(); }
     Q_INVOKABLE QVariantList markerSnapshot() const { return creationOverlay(); }
+    Q_INVOKABLE QVariantList markerDelegates() const {
+        return creationOverlay().isEmpty() ? QVariantList{} : m_delegateMarkers;
+    }
     // Invokable return values are snapshots. QML list-property indexing can
     // otherwise re-enter a C++ property reader once per element.
     Q_INVOKABLE QVariantMap gizmoSnapshot() const { return gizmoOverlay(); }
@@ -252,6 +258,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     void metricsChanged();
     void editorChanged();
     void transparentWaterChanged();
+    void showInstanceBoundsChanged();
     void instanceIconOptionsChanged();
     void iconProjectionChanged();
     void volumePreviewChanged();
@@ -377,7 +384,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     void finishBuilderBox(bool cancel = false);
     int m_textureAnisotropy = 8;
     bool m_transparentWater = false;
-    bool m_blockGrid = false, m_showInstanceIcons = true;
+    bool m_blockGrid = false, m_showInstanceIcons = true, m_showInstanceBounds = true;
     int m_instanceIconOptions = DefaultIcons;
     int m_iconRevision = 0;
     QSizeF m_iconSize;
@@ -391,7 +398,10 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     };
     mutable std::vector<OcclusionCell> m_iconHeights;
     mutable std::vector<int16_t> m_iconTerrainCeilings;
+    // First unoccupied Y above every authored block, structure and paint layer in a chunk.
+    mutable std::vector<int16_t> m_iconObjectCeilings;
     std::weak_ptr<const wb::MeshScene> m_invalidIconScene;
+    int iconObjectCeiling(const wb::World &world, int page) const;
     void cacheIconTerrainCeilings(const wb::World &world) const;
     mutable uint64_t m_iconWorldRevision=~uint64_t(0);
     mutable std::weak_ptr<const wb::GeneratedCreation> m_iconGeneration;
@@ -426,6 +436,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
         bool enabled, terrain;
         mutable bool occluded = false, detailed = false;
         mutable QVector3D testedFrom{}, blocker{};
+        mutable float sightY=0;
         mutable uint64_t testedRevision=~uint64_t(0);
     };
     struct MarkerGroup {
@@ -441,7 +452,8 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
         int terrain = -2, volume = -2, preset = -2, water = -2, road = -2;
     };
     mutable GizmoIndices m_gizmoIndices;
-    mutable QVariantList m_visibleMarkers;
+    mutable QVariantList m_visibleMarkers, m_delegateMarkers;
+    QQuickItem *m_badgeLayer = nullptr;
     QQuickItem *m_dotLayer = nullptr;
     struct DenseTarget { QPointF pos; QString id; float radius; };
     mutable std::vector<DenseTarget> m_denseTargets;

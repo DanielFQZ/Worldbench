@@ -19,12 +19,14 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
             WB.WorkbenchWindow {
                 width: 256; height: 400
                 property real graphZoom: .20
+                property bool showOutline: true
                 property bool labelsShown: node.showLabel && group.showLabel
                 property bool overview: !node.showLabel && !group.showLabel
                 property bool valid: heading.height === WB.Theme.headingHeight + 1 &&
                     Qt.colorEqual(badge.contentItem.color, WB.Theme.warning) &&
                     !hint.enabled && hint.x > hint.anchorPoint.x && hint.x + hint.width <= 256 &&
                     spin.implicitHeight === WB.Theme.controlHeight &&
+                    outline.implicitHeight === WB.Theme.controlHeight && outline.checked &&
                     card.implicitHeight === WB.Theme.placementHeight &&
                     row.implicitHeight === WB.Theme.outlinerHeight && node.buildLight.buildState === "built" && group.description === notes.text &&
                     node.label.x > node.buildLight.x + node.buildLight.width &&
@@ -70,6 +72,13 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                     WB.WorkbenchComboBox { model: ["a","b"] }
                     WB.WorkbenchButton { id: badge; text: "Status"; warning: true }
                     WB.WorkbenchCheckBox {}
+                    WB.MenuCheckBox {
+                        id: outline; objectName: "standaloneOutline"
+                        width: 240; text: "Wireframes"; hint: "Show bounds"
+                        separatorBefore: true
+                        checked: showOutline
+                        onClicked: showOutline = checked
+                    }
                     WB.WorkbenchSlider {}
                     WB.BlueProgressBar {}
                     WB.WorkbenchMenu { WB.ContextAction { text: "Action" } }
@@ -86,6 +95,12 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
         check(component.isReady(), "an external QML engine can import Worldbench.UI 1.0");
         std::unique_ptr<QObject> standalone(component.create());
         check(standalone && standalone->property("valid").toBool(), "standalone controls share metrics and arithmetic");
+        auto *outline=standalone->findChild<QQuickItem *>("standaloneOutline");
+        check(outline && outline->isEnabled(), "independent menu check box imports without an editor");
+        standalone->setProperty("showOutline",false);
+        check(!outline->property("checked").toBool(), "standalone menu follows the host visibility setting");
+        standalone->setProperty("showOutline",true);
+        check(outline->property("checked").toBool(), "standalone menu follows default restoration");
         check(standalone->property("labelsShown").toBool(), "group and node names remain at 20 percent");
         standalone->setProperty("graphZoom",.19);
         check(standalone->property("overview").toBool(), "overview hides both group and node labels");

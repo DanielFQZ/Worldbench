@@ -42,7 +42,7 @@ Rectangle {
                         id:iconFilterButton
                         objectName:"instanceIconsFilter"
                         implicitWidth:20
-                        hint:qsTr("实例图标筛选")
+                        hint:qsTr("实例图标与线框设置")
                         checked:iconFilter.visible
                         contentItem:Text {
                             text:"▾";font.pixelSize:16;color:Theme.text
@@ -70,7 +70,15 @@ Rectangle {
                                     id:options
                                     width:optionScroller.availableWidth-10
                                     spacing:2
-                                    Label {text:qsTr("实例图标");font.bold:true;leftPadding:4;bottomPadding:4}
+                                    Label {text:qsTr("实例显示");font.bold:true;leftPadding:4;bottomPadding:4}
+                                    MenuCheckBox {
+                                        objectName:"instanceBoundsToggle"
+                                        width:options.width
+                                        text:qsTr("实例线框")
+                                        hint:qsTr("隐藏实例图标后，仍可单独显示线框。")
+                                        checked:viewport.showInstanceBounds
+                                        onClicked:viewport.showInstanceBounds=checked
+                                    }
                                     Repeater {
                                         model:[
                                             [VoxelViewport.CompactIcons,qsTr("随距离缩小密集道路和河道节点")],
@@ -85,17 +93,15 @@ Rectangle {
                                             [VoxelViewport.PortIcons,qsTr("连接端口（＋）")],
                                             [VoxelViewport.NetworkLinks,qsTr("道路与水体连线")]
                                         ]
-                                        delegate:Column {
+                                        delegate:MenuCheckBox {
                                             required property var modelData
                                             required property int index
+                                            objectName:"instanceIconOption"+modelData[0]
                                             width:options.width
-                                            Rectangle {visible:index===2||index===9;height:1;width:parent.width;color:Theme.border}
-                                            WorkbenchCheckBox {
-                                                objectName:"instanceIconOption"+modelData[0]
-                                                text:modelData[1];width:parent.width
-                                                checked:!!(viewport.instanceIconOptions & modelData[0])
-                                                onClicked:viewport.instanceIconOptions^=modelData[0]
-                                            }
+                                            separatorBefore:index===0||index===2||index===9
+                                            text:modelData[1]
+                                            checked:!!(viewport.instanceIconOptions & modelData[0])
+                                            onClicked:viewport.instanceIconOptions^=modelData[0]
                                         }
                                     }
                                     Label {
@@ -106,7 +112,11 @@ Rectangle {
                                     WorkbenchButton {
                                         objectName:"restoreInstanceIcons"
                                         width:parent.width;text:qsTr("恢复默认")
-                                        onClicked:{viewport.instanceIconOptions=VoxelViewport.DefaultIcons;viewport.showInstanceIcons=true}
+                                        onClicked:{
+                                            viewport.instanceIconOptions=VoxelViewport.DefaultIcons
+                                            viewport.showInstanceIcons=true
+                                            viewport.showInstanceBounds=true
+                                        }
                                     }
                                 }
                             }

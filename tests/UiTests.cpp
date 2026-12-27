@@ -1370,6 +1370,12 @@ int main(int argc, char **argv) {
             wait();
             editor.setSelectedNode(second);
             clickItem("instanceIconsFilter");
+            auto boundsChecked=[&] {
+                auto *option=named("instanceBoundsToggle");
+                check(option && option->isEnabled() && option->isVisible(),"wireframe option stays available");
+                return option->property("checked").toBool();
+            };
+            check(v->showInstanceBounds() && boundsChecked(),"instance bounds default to visible");
             clickItem("instanceIconOption"+QString::number(Viewport::WaterIcons));
             check(!(v->instanceIconOptions() & Viewport::WaterIcons) && !named("waterSocket_"+first),
                   "marker category hides its badges and sockets");
@@ -1393,7 +1399,25 @@ int main(int argc, char **argv) {
             wait();
             clickItem("instanceIconsToggle");
             check(v->creationOverlay().isEmpty() && !named("waterSocket_"+first),"master toggle also hides ports");
+            check(v->showInstanceBounds(),"hiding icons preserves instance wireframes");
+            clickItem("instanceIconsFilter");
+            for(bool expected:{false,true,false}) {
+                clickItem("instanceBoundsToggle");
+                check(v->showInstanceBounds()==expected && boundsChecked()==expected &&
+                      !v->showInstanceIcons() && v->instanceIconOptions()==Viewport::DefaultIcons &&
+                      v->creationOverlay().isEmpty(),"wireframes toggle independently with all icons hidden");
+            }
+            QTest::keyClick(win,Qt::Key_Escape);
+            wait();
             clickItem("instanceIconsToggle");
+            check(v->showInstanceIcons() && !v->showInstanceBounds(),"restoring icons keeps wireframes hidden");
+            clickItem("instanceIconsFilter");
+            check(!boundsChecked(),"reopening the menu preserves the wireframe choice");
+            clickItem("restoreInstanceIcons");
+            check(v->showInstanceIcons() && v->showInstanceBounds() && boundsChecked() &&
+                  v->instanceIconOptions()==Viewport::DefaultIcons,"defaults restore both wireframes and icon options");
+            QTest::keyClick(win,Qt::Key_Escape);
+            wait();
             const int rev=v->iconRevision();
             QTest::mouseMove(win,v->mapToScene({v->width()*.51,v->height()*.51}).toPoint(),10);
             QTest::qWait(50);

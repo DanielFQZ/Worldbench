@@ -4,6 +4,8 @@
 #include <QCursor>
 #include <QQuaternion>
 #include <QSGGeometryNode>
+#include <QPainter>
+#include <QSGTextureMaterial>
 #include <QSGVertexColorMaterial>
 #include <QJsonArray>
 #include <QKeySequence>
@@ -104,6 +106,105 @@ class NetworkDots final : public QQuickItem {
         return node;
     }
 };
+// A texture atlas for unselected, fixed-size instance badges. Keep the
+// texture on the scene graph node so destroying a window releases its GPU copy.
+class InstanceBadges final : public QQuickItem {
+    static constexpr int side=26, kinds=5;
+    struct Batch final : QSGGeometryNode {
+        std::unique_ptr<QSGTexture> texture;
+        QSGTextureMaterial ink;
+        QSGGeometry mesh{QSGGeometry::defaultAttributes_TexturedPoint2D(),0};
+        explicit Batch(QQuickWindow *window) {
+            QImage image(side*kinds*3,side*2*3,QImage::Format_ARGB32_Premultiplied);
+            image.fill(Qt::transparent);
+            QPainter p(&image);
+            p.setRenderHint(QPainter::Antialiasing);
+            p.scale(3,3);
+            const QColor cyan("#82cfdd");
+            for(int row=0;row<2;++row) for(int i=0;i<kinds;++i) {
+                p.save();
+                p.translate(i*side+1,row*side+1);
+                p.setBrush(QColor("#202c3b"));
+                p.setPen(QPen(row?QColor("#74818d"):cyan,1));
+                p.drawEllipse(QRectF(.5,.5,23,23));
+                p.translate(4,4);
+                p.scale(2./3.,2./3.);
+                p.setPen(QPen(cyan,1.8,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+                p.setBrush(Qt::NoBrush);
+                auto line=[&](std::initializer_list<QPointF> points) {
+                    p.drawPolyline(points.begin(),int(points.size()));
+                };
+                switch(i) {
+                case 0:
+                    line({{2,19},{9,6},{13,13},{17,8},{22,19},{2,19}});
+                    line({{7,10},{9,12},{11,10}});
+                    break;
+                case 1:
+                    for (QPointF c : {QPointF(5,6),QPointF(5,18),QPointF(19,12)}) p.drawEllipse(c,3,3);
+                    line({{8,6},{12,6},{12,18},{8,18}});
+                    line({{12,12},{16,12}});
+                    break;
+                case 2:
+                    line({{2,8},{12,3},{22,8},{12,13},{2,8}});
+                    line({{2,12},{12,17},{22,12}});
+                    line({{2,16},{12,21},{22,16}});
+                    break;
+                case 3:
+                    line({{3,9},{12,14},{21,9},{21,17},{12,22},{3,17},{3,9}});
+                    line({{12,14},{12,22}});
+                    line({{3,9},{1,4},{10,1},{12,5},{14,1},{23,4},{21,9}});
+                    line({{3,9},{12,5},{21,9}});
+                    break;
+                case 4:
+                    line({{3,7},{12,2},{21,7},{21,17},{12,22},{3,17},{3,7},{12,12},{21,7}});
+                    line({{12,12},{12,22}});
+                    break;
+                }
+                p.restore();
+            }
+            p.end();
+            texture.reset(window->createTextureFromImage(image));
+            if (!texture) return;
+            ink.setTexture(texture.get());
+            ink.setFiltering(QSGTexture::Linear);
+            mesh.setDrawingMode(QSGGeometry::DrawTriangles);
+            setGeometry(&mesh);
+            setMaterial(&ink);
+        }
+    };
+  public:
+    explicit InstanceBadges(QQuickItem *parent): QQuickItem(parent) {
+        setFlag(ItemHasContents);
+        setClip(true);
+    }
+    struct Badge { QPointF center; int kind; bool enabled; };
+    std::vector<Badge> badges;
+    static int kind(const QString &glyph) {
+        if(glyph=="terrain") return 0;
+        if(glyph=="graph" || glyph=="range") return 1;
+        if(glyph=="material" || glyph=="materialRange") return 2;
+        if(glyph=="open") return 3;
+        if(glyph=="closed") return 4;
+        return -1;
+    }
+  protected:
+    QSGNode *updatePaintNode(QSGNode *old, UpdatePaintNodeData *) override {
+        if (badges.empty()) {delete old;return nullptr;}
+        auto *node=old?static_cast<Batch *>(old):new Batch(window());
+        if (!node->texture) {delete node;return nullptr;}
+        node->mesh.allocate(int(badges.size())*6);
+        auto *v=node->mesh.vertexDataAsTexturedPoint2D();
+        for (const auto &badge:badges) {
+            for (int corner : {0,1,2,2,1,3}) {
+                const int x=corner&1,y=corner>>1;
+                (v++)->set(float(badge.center.x())+(x-.5f)*side,float(badge.center.y())+(y-.5f)*side,
+                           float(badge.kind+x)/kinds,((badge.enabled?0:1)+y)*.5f);
+            }
+        }
+        node->markDirty(QSGNode::DirtyGeometry);
+        return node;
+    }
+};
 bool matchesShortcut(const QKeyEvent *event, const QString &sequence) {
     if (sequence.isEmpty())
         return false;
@@ -116,11 +217,19 @@ bool matchesShortcut(const QKeyEvent *event, const QString &sequence) {
 Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
     auto *dots = new NetworkDots(this);
     m_dotLayer = dots;
-    connect(this,&Viewport::iconProjectionChanged,dots,[this,dots] {
+    auto *badges = new InstanceBadges(this);
+    m_badgeLayer = badges;
+    connect(this,&Viewport::iconProjectionChanged,dots,[this,dots,badges] {
         dots->setSize(size());
-        if (m_iconsDirty) dots->dots.clear();
+        badges->setSize(size());
+        if (m_iconsDirty) {
+            dots->dots.clear();
+            badges->badges.clear();
+            m_delegateMarkers.clear();
+        }
         creationOverlay();
         dots->update();
+        badges->update();
     });
     initializeBuildingPreview();
     m_rendererMode = sharedRendererMode().value();
@@ -140,6 +249,7 @@ Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
         m_textureAnisotropy = 8;
     m_showInstanceIcons = QSettings().value("rendering/instanceIcons", true).toBool();
     QSettings iconPreferences;
+    m_showInstanceBounds = iconPreferences.value("rendering/instanceBounds", true).toBool();
     m_instanceIconOptions = iconPreferences.value("rendering/instanceIconOptions", int(DefaultIcons)).toInt()
                             & (DefaultIcons | SelectedIconsOnly);
     // Saved pre.65 filters could not include roads. Migrate once so an
@@ -373,6 +483,13 @@ void Viewport::setTextureAnisotropy(int value) {
     emit cameraChanged();
     update();
 }
+void Viewport::setShowInstanceBounds(bool enabled) {
+    if (m_showInstanceBounds == enabled) return;
+    m_showInstanceBounds = enabled;
+    QSettings().setValue("rendering/instanceBounds", enabled);
+    emit showInstanceBoundsChanged();
+    update();
+}
 void Viewport::setShowInstanceIcons(bool enabled) {
     if (m_showInstanceIcons == enabled)
         return;
@@ -464,6 +581,7 @@ void Viewport::setEditor(Editor *e) {
     refreshNavigationBindings();
     m_iconHeights.clear();
     m_iconTerrainCeilings.clear();
+    m_iconObjectCeilings.clear();
     m_invalidIconScene.reset();
     m_centerRevision=~uint64_t(0);
     if (e) {
@@ -513,6 +631,7 @@ void Viewport::setEditor(Editor *e) {
             m_hit = {};
             m_iconHeights.clear();
             m_iconTerrainCeilings.clear();
+            m_iconObjectCeilings.clear();
             // worldReset invalidates even a scene whose numeric revision is
             // unchanged. Until a new mesh is published, use live columns.
             m_invalidIconScene=m_editor->scene();
@@ -2384,6 +2503,47 @@ void Viewport::rebuildMarkerGroups() const {
     m_anchorsDirty = false;
 }
 
+int Viewport::iconObjectCeiling(const wb::World &world, int page) const {
+    auto &cached = m_iconObjectCeilings[page];
+    if (cached >= wb::World::MinY) return cached;
+    // Visit only chunks along visible rays. A single block, including a painted
+    // overhang above the bed, must never be skipped. Bound work on dense pages
+    // by falling back to normal traversal instead of scanning a huge structure.
+    int top = wb::World::MinY;
+    auto include = [&](const auto &pages) {
+        const auto *cells = pages.page(page);
+        if (!cells || top == wb::World::MaxY) return;
+        if (cells->size() > 4096) {
+            top = wb::World::MaxY;
+            return;
+        }
+        uint64_t highest = 0;
+        for (const auto &cell : *cells) highest = std::max(highest, cell.first);
+        top = std::max(top, wb::World::MinY + 1 + int(highest / world.width / world.depth));
+    };
+    include(world.overrides);
+    include(world.layerCells);
+    if (world.generated) {
+        include(world.generated->cells);
+        const int x = page % world.chunksX() * 16, z = page / world.chunksX() * 16;
+        const auto &paint = world.generated->paint;
+        auto it = paint.find(wb::GeneratedCreation::tileKey(x,z));
+        if (it != paint.end() && top < wb::World::MaxY) {
+            const auto &tile = *it->second;
+            for (int j = z; j < z+16; ++j) for (int i = x; i < x+16; ++i) {
+                auto index = tile.heads[wb::GeneratedCreation::tileIndex(i,j)];
+                while (index) {
+                    const auto &layer = tile.layers[index-1];
+                    top = std::max(top, int(layer.top)+1);
+                    index = layer.previous;
+                }
+            }
+        }
+    }
+    cached = int16_t(top);
+    return top;
+}
+
 void Viewport::cacheIconTerrainCeilings(const wb::World &world) const {
     const auto scene=m_editor->scene();
     // Exact cutouts retain the full-resolution min/max of each terrain chunk.
@@ -2432,6 +2592,7 @@ QVariantList Viewport::creationOverlay() const {
     if (m_iconHeights.empty() || generationChanged || m_iconWorldRevision!=m_editor->revision()) {
         m_iconGeneration=world.generated;
         m_iconTerrainCeilings.clear();
+        m_iconObjectCeilings.clear();
         // Small editing projects use a proportionally smaller cache.
         if (m_markerGroups.size()>1 || (!m_markerGroups.empty() && !m_markerGroups.front().items.empty()))
             m_iconHeights.assign(world.width<512 && world.depth<512 ? 16384 : 262144,{});
@@ -2443,6 +2604,8 @@ QVariantList Viewport::creationOverlay() const {
         cacheIconTerrainCeilings(world);
     const bool useCeilings=m_iconTerrainCeilings.size()==size_t(world.chunksX())*world.chunksZ() &&
                            world.bedPreview.isEmpty() && !m_editor->terrainSolo();
+    if (useCeilings && m_iconObjectCeilings.empty())
+        m_iconObjectCeilings.assign(m_iconTerrainCeilings.size(),wb::World::MinY-1);
     int skipped=0;
     auto hidden = [&](QVector3D anchor, const MarkerAnchor &item) {
         const auto ray=m_camera-anchor;
@@ -2478,7 +2641,7 @@ QVariantList Viewport::creationOverlay() const {
         }
         float t=0;
         int page=-1;
-        int ceiling=wb::World::MaxY;
+        int ceiling=wb::World::MaxY, clearAbove=wb::World::MaxY;
         bool sparse=false;
         while(t<end && world.contains(c[0],c[1],c[2])) {
             const int axis=next[0]<next[1]?(next[0]<next[2]?0:2):(next[1]<next[2]?1:2);
@@ -2490,11 +2653,14 @@ QVariantList Viewport::creationOverlay() const {
                         world.generated->paint.contains(wb::GeneratedCreation::tileKey(
                             c[0]-world.originX,c[2]-world.originZ))));
                 ceiling=useCeilings ? m_iconTerrainCeilings[page] : wb::World::MaxY;
+                clearAbove=ceiling;
+                if (sparse && ceiling<wb::World::MaxY)
+                    clearAbove=std::max(ceiling,iconObjectCeiling(world,page));
             }
             // Above this bound only authored or generated cells can occlude.
             // Keep the voxel DDA intact so even a one-block wall is tested.
             const bool above=c[1]>=ceiling;
-            if (above && !sparse) {
+            if (c[1]>=clearAbove) {
                 ++skipped;
                 t=next[axis];
                 c[axis]+=step[axis];
@@ -2567,8 +2733,11 @@ QVariantList Viewport::creationOverlay() const {
             // A composited terrain can bury its own editing pivot. Test
             // visibility from its surface without moving the transform gizmo.
             auto sight=position;
-            if(item.terrain && world.contains(qFloor(sight.x()),0,qFloor(sight.z())))
-                sight.setY(std::max(sight.y(),float(world.height(qFloor(sight.x()),qFloor(sight.z()))+7)));
+            if(item.terrain && !moving && world.contains(qFloor(sight.x()),0,qFloor(sight.z()))) {
+                if (item.testedRevision!=m_iconWorldRevision)
+                    item.sightY=std::max(sight.y(),float(world.height(qFloor(sight.x()),qFloor(sight.z()))+7));
+                sight.setY(item.sightY);
+            }
             const bool networkNode=!std::strcmp(item.kind,"water") || !std::strcmp(item.kind,"road");
             const float distance=(position-m_camera).length();
             const float scale=compact && networkNode && item.priority!=0
@@ -2591,7 +2760,8 @@ QVariantList Viewport::creationOverlay() const {
     auto network = [](const MarkerAnchor &m) {
         return !std::strcmp(m.kind,"water") || !std::strcmp(m.kind,"road");
     };
-    if (candidates.size()>size_t(limit)) {
+    if (candidates.size()>size_t(limit) &&
+        std::count_if(candidates.begin(),candidates.end(),[&](const auto &item){return network(*item.marker);})>limit) {
         std::stable_sort(candidates.begin(), candidates.end(), [](const auto &a,const auto &b) {
             if(a.marker->priority!=b.marker->priority)return a.marker->priority<b.marker->priority;
             // Keep a small lead for existing controls to avoid swapping a
@@ -2603,6 +2773,9 @@ QVariantList Viewport::creationOverlay() const {
     layer->dots.clear();
     m_denseTargets.clear();
     m_visibleMarkers.clear();
+    m_delegateMarkers.clear();
+    auto &badges=static_cast<InstanceBadges *>(m_badgeLayer)->badges;
+    badges.clear();
     int detailed = 0;
     for (const auto &item : candidates) {
         const bool networkNode = network(*item.marker);
@@ -2618,6 +2791,13 @@ QVariantList Viewport::creationOverlay() const {
             {"x", item.pos.x()}, {"y", item.pos.y()}, {"w", item.distance},{"scale",scale},
             {"selected", item.marker->priority <= 1}, {"enabled", item.marker->enabled}, {"kind", QString::fromLatin1(item.marker->kind)},
             {"glyph",item.marker->glyph}};
+        // Keep one authoritative picking list. The selected labels and
+        // network interaction affordances stay in the foreground QML layer.
+        const int kind = InstanceBadges::kind(item.marker->glyph);
+        if (candidates.size()>48 && item.marker->priority>1 && kind>=0 && scale==1.f)
+            badges.push_back({item.pos,kind,item.marker->enabled});
+        else
+            m_delegateMarkers.append(m_visibleMarkers.constLast());
     }
     m_iconsDirty = false;
     m_metrics->iconMicros = int(timer.nsecsElapsed()/1000);

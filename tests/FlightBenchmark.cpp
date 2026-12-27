@@ -62,6 +62,99 @@ int main(int argc, char **argv) {
     const int beforeGI=v->renderMetrics()->giFrames.load();
     QJsonArray shutterFraction;
     const auto &w = editor.world();
+    if (app.arguments().contains("--overview")) {
+        editor.setTool(-1);
+        auto overview=[&](int i){
+            v->applyCamera({{"position",QJsonArray{int(220*std::sin(i*.035)),2560,3410}},
+                           {"yaw",2*std::sin(i*.035)},{"pitch",-42}});
+        };
+        if (app.arguments().contains("--no-bounds")) v->setShowInstanceBounds(false);
+        overview(0);
+        if(!settle())return 12;
+        QTest::qWait(1200);
+        const QString prefix=app.arguments()[2];
+        // Exercise the dense drawing path with an actual click, even when
+        // most of the markers around it overlap in the overview.
+        if (app.arguments().contains("--verify-badges")) {
+            v->setShowInstanceIcons(true);
+            const auto initialOptions=v->instanceIconOptions();
+            const auto initialSelection=editor.selectedNode();
+            const auto initialBounds=v->showInstanceBounds();
+            v->setShowInstanceBounds(false);
+            {
+                Viewport reopened;
+                if (reopened.showInstanceBounds()) return 17;
+            }
+            v->setInstanceIconOptions(Viewport::TerrainIcons);
+            QTest::qWait(200);
+            const auto markers=v->markerSnapshot();
+            if (markers.size()<50 || v->markerDelegates().size()>=markers.size()) return 18;
+            const auto target=markers.at(markers.size()/2).toMap();
+            const QPointF point(target.value("x").toDouble(),target.value("y").toDouble());
+            QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,v->mapToScene(point).toPoint());
+            if (!QTest::qWaitFor([&]{return editor.selectedNode()==target.value("id").toString();},2000))
+                return 19;
+            auto delegates=v->markerDelegates();
+            if (std::none_of(delegates.cbegin(),delegates.cend(),[&](const QVariant &row){
+                const auto m=row.toMap();
+                return m.value("id")==target.value("id") && m.value("selected").toBool();
+            })) return 20;
+            v->setShowInstanceIcons(false);
+            if (!v->markerSnapshot().isEmpty() || !v->markerDelegates().isEmpty()) return 21;
+            editor.setSelectedNode(initialSelection);
+            v->setInstanceIconOptions(initialOptions);
+            v->setShowInstanceBounds(initialBounds);
+            v->setShowInstanceIcons(true);
+            overview(0);
+            QTest::qWait(300);
+            std::cout<<"Dense terrain click, selection label, hidden state and persisted bounds passed"<<std::endl;
+        }
+        auto stats=[](std::vector<double> v) {
+            std::sort(v.begin(),v.end());
+            return QJsonObject{{"p50",v[v.size()/2]},{"p95",v[v.size()*95/100]},{"max",v.back()}};
+        };
+        for (bool enabled:{true,false}) {
+            v->setShowInstanceIcons(enabled);
+            overview(0);
+            QTest::qWait(700);
+            auto visible=v->markerSnapshot().size();
+            QString path=prefix+(enabled?"-on":"-off");
+            if (!window->grabWindow().save(path+".png"))return 13;
+            std::vector<double> frames,icons,calls;
+            QEventLoop loop;
+            QElapsedTimer elapsed;
+            int n=0;
+            constexpr int warm=12,total=108;
+            qint64 last=0;
+            QObject::connect(window,&QQuickWindow::frameSwapped,&loop,[&] {
+                if (n>=total) return;
+                auto now=elapsed.nsecsElapsed();
+                if(n>=warm)frames.push_back((now-last)/1e6);
+                last=now;
+                auto start=elapsed.nsecsElapsed();
+                overview(++n);
+                if (n>warm) {
+                    calls.push_back((elapsed.nsecsElapsed()-start)/1e6);
+                    icons.push_back(v->renderMetrics()->iconMicros.load()/1e3);
+                }
+                if(n>=total)loop.quit();
+            },Qt::QueuedConnection);
+            QTimer::singleShot(90000,&loop,&QEventLoop::quit);
+            elapsed.start();
+            overview(-1);
+            loop.exec();
+            if(frames.size()!=total-warm)return 14;
+            QJsonObject report{{"frames",stats(frames)},{"projection",stats(icons)},{"camera",stats(calls)},
+                {"skips",v->renderMetrics()->iconTerrainSkips.load()},{"visible",int(visible)},{"width",v->width()},{"height",v->height()},{"icons",enabled},
+                {"bounds",v->showInstanceBounds()},{"samples",int(frames.size())}};
+            QFile output(path+".json");
+            if(!output.open(QIODevice::WriteOnly))return 15;
+            auto data=QJsonDocument(report).toJson(QJsonDocument::Compact);
+            output.write(data);
+            std::cout<<data.constData()<<std::endl;
+        }
+        return 0;
+    }
     const auto quadrant = app.arguments().indexOf("--quadrant");
     bool valid=false;
     const int tile = quadrant<0 ? -1 : app.arguments().value(quadrant+1).toInt(&valid);

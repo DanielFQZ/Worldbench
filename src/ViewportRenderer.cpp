@@ -841,7 +841,8 @@ class Renderer final : public QQuickRhiItemRenderer {
                     fills.push_back({p.x(),p.y(),p.z(),0,1,0,ink.x(),ink.y(),ink.z(),.095f,-1,-1});
                 }
         };
-        for (const auto &stored : creation.volumes) {
+        // Visibility is independent of icon picking, tool previews and map overlays.
+        if (viewport.showInstanceBounds()) for (const auto &stored : creation.volumes) {
             if (!stored.visible) continue;
             const auto &v = viewport.volumeForDisplay(stored);
             const auto pose = v.orientation();
@@ -865,7 +866,7 @@ class Renderer final : public QQuickRhiItemRenderer {
                 prism(ring, v.min.y(), v.max.y(), shift*pose, true, false, material);
             }
         }
-        if ((!m_duplicateOffset.isNull() || !m_motion.group.isNull()) && !m_builderActive) {
+        if (viewport.showInstanceBounds() && (!m_duplicateOffset.isNull() || !m_motion.group.isNull()) && !m_builderActive) {
             QMatrix4x4 shift;
             shift.translate(m_duplicateOffset + m_motion.group);
             for (const auto &t : viewport.editor()->world().heights.instances)

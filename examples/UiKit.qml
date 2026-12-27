@@ -72,10 +72,20 @@ WB.WorkbenchWindow {
                 value: 28
             }
         }
-        WB.WorkbenchCheckBox {
-            id: label
-            text: qsTr("显示名称")
-            checked: true
+        RowLayout {
+            Layout.fillWidth: true
+            WB.WorkbenchCheckBox {
+                id: label
+                text: qsTr("显示名称")
+                checked: true
+            }
+            WB.MenuCheckBox {
+                id: outline
+                Layout.fillWidth: true
+                text: qsTr("实例线框")
+                hint: qsTr("隐藏实例图标后，仍可单独显示线框。")
+                checked: true
+            }
         }
         Rectangle {
             id: target
@@ -90,6 +100,14 @@ WB.WorkbenchWindow {
                 visible: gallery.pin.x < 0
                 color: WB.Theme.secondary
                 text: heading.hint
+            }
+            Rectangle {
+                visible: gallery.pin.x >= 0 && outline.checked
+                anchors.centerIn: glyph
+                width: glyph.width + 6
+                height: glyph.height + 6
+                color: "transparent"
+                border.color: WB.Theme.secondary
             }
             WB.WorkbenchGlyph {
                 id: glyph

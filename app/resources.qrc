@@ -31,6 +31,7 @@
 <file alias="PlacementCard.qml">qml/Worldbench/UI/PlacementCard.qml</file>
 <file alias="WorkbenchGlyph.qml">qml/Worldbench/UI/WorkbenchGlyph.qml</file>
 <file alias="MenuSurface.qml">qml/Worldbench/UI/MenuSurface.qml</file>
+<file alias="MenuCheckBox.qml">qml/Worldbench/UI/MenuCheckBox.qml</file>
 <file alias="MenuHighlight.qml">qml/Worldbench/UI/MenuHighlight.qml</file>
 <file alias="ReferenceOption.qml">qml/ReferenceOption.qml</file>
 <file alias="ContextAction.qml">qml/Worldbench/UI/ContextAction.qml</file>

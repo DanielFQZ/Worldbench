@@ -5,6 +5,7 @@ ContextAction 1.0 ContextAction.qml
 GraphNodeBlock 1.0 GraphNodeBlock.qml
 GraphPortHint 1.0 GraphPortHint.qml
 HelpIcon 1.0 HelpIcon.qml
+MenuCheckBox 1.0 MenuCheckBox.qml
 MenuHighlight 1.0 MenuHighlight.qml
 MenuSurface 1.0 MenuSurface.qml
 NodeBuildLight 1.0 NodeBuildLight.qml
