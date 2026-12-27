@@ -6,6 +6,7 @@ import QtQuick.Dialogs
 ColumnLayout {
  id:panel;objectName:"terrainInstanceControls";spacing:10
  property var instance:editor.terrainDetails
+ property bool showScale:true
  enabled:!editor.assetBusy || (!panel.instance.libraryOnly && editor.canResumeTerrainTransform)
  PanelHeading {
   Layout.leftMargin:12;Layout.rightMargin:8
@@ -28,12 +29,15 @@ ColumnLayout {
  AxisTriplet{Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;caption:qsTr("位置 · 中心 X/Z，竖直偏移 Y");keys:["centerX","y","centerZ"];values:[panel.instance.centerX,panel.instance.y,panel.instance.centerZ];minimums:[-2000000,-10000,-2000000];maximums:[2000000,10000,2000000]}
  AxisTriplet{Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;caption:qsTr("旋转 · 度（Y为竖直轴）");keys:["rotationX","rotationY","rotationZ"];values:[panel.instance.rotationX,panel.instance.rotationY,panel.instance.rotationZ];minimum:-180;maximum:180}
  AxisTriplet{Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;caption:qsTr("缩放 · %");keys:["scaleX","scaleY","scaleZ"];values:[panel.instance.scaleX,panel.instance.scaleY,panel.instance.scaleZ];minimum:1;maximum:1600}
- GridLayout {enabled:!editor.assetBusy;
+ GridLayout {enabled:!editor.assetBusy;visible:panel.showScale
   columns:2;Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
   Label{text:qsTr("宽度 X")} WorkbenchSpinBox{returnFocusTarget:editor.cameraController;Layout.fillWidth:true;from:1;to:16384;value:panel.instance.width||1;onScrubStarted:editor.beginTerrainEdit();onScrubFinished:function(cancelled){editor.endTerrainEdit(cancelled)};onValueModified:editor.setTerrainOption("width",value)}
   Label{text:qsTr("长度 Z")} WorkbenchSpinBox{returnFocusTarget:editor.cameraController;Layout.fillWidth:true;from:1;to:16384;value:panel.instance.depth||1;onScrubStarted:editor.beginTerrainEdit();onScrubFinished:function(cancelled){editor.endTerrainEdit(cancelled)};onValueModified:editor.setTerrainOption("depth",value)}
   Label{text:qsTr("黑色映射 Y")} WorkbenchSpinBox{returnFocusTarget:editor.cameraController;Layout.fillWidth:true;from:-63;to:panel.instance.valid?panel.instance.high:318;value:panel.instance.low||0;onScrubStarted:editor.beginTerrainEdit();onScrubFinished:function(cancelled){editor.endTerrainEdit(cancelled)};onValueModified:editor.setTerrainOption("low",value)}
   Label{text:qsTr("白色映射 Y")} WorkbenchSpinBox{returnFocusTarget:editor.cameraController;Layout.fillWidth:true;from:panel.instance.valid?panel.instance.low:-63;to:318;value:panel.instance.high||0;onScrubStarted:editor.beginTerrainEdit();onScrubFinished:function(cancelled){editor.endTerrainEdit(cancelled)};onValueModified:editor.setTerrainOption("high",value)}
+ }
+ GridLayout {enabled:!editor.assetBusy;
+  columns:2;Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
   RowLayout {
    Label{text:qsTr("混合方式")}
    HelpIcon {

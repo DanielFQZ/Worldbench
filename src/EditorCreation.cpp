@@ -2542,19 +2542,20 @@ void Editor::previewGraphTerrain(const QString &id,const QVariantMap &graph,cons
         if(graph.isEmpty() && node.isEmpty() && !mode) {displayRelief(t);return;}
         auto stop=m_reliefStop=std::make_shared<std::atomic_bool>(false);
         auto *watch=new QFutureWatcher<wb::TerrainInstance>(this);
-        connect(watch,&QFutureWatcherBase::finished,this,[this,stop,watch,id]{
+        connect(watch,&QFutureWatcherBase::finished,this,[this,stop,watch,id,revision=m_revision,scene=activeSceneId()]{
             watch->deleteLater();
-            if(stop->load() || !m_assetInspector || m_assetInspector->m_inspectionId!=id) return;
+            if(stop!=m_reliefStop || revision!=m_revision || scene!=activeSceneId() || stop->load() || !m_assetInspector || m_assetInspector->m_inspectionId!=id) return;
             auto result=watch->result();
             if(result.image) displayRelief(std::move(result));
         });
         watch->setFuture(QtConcurrent::run([copy=wb::TerrainInstance(t),recipe=QJsonObject::fromVariantMap(graph),node,split,stop,edge,sea=m_world.seaLevel,mode,opacity]() mutable {
             try {
                 if(mode==1||mode==2)copy.previewField=wb::previewHeight(copy,recipe,node,split,*stop,edge,sea);
-                if(mode>=5&&mode<=9)copy.previewField=copy.channels[mode-5];
+                if((mode==1||mode==2) && !copy.previewField){copy.image.reset();return copy;}
                 copy.previewMode=mode;
                 copy.previewOpacity=std::clamp(opacity,0,100);
-                if(!stop->load())copy.image=wb::previewHeight(copy,recipe,mode?QString():node,mode?-1:split,*stop,edge,sea);
+                if(!stop->load())copy.image=wb::previewHeight(copy,recipe,mode?QString():node,mode?-1:split,*stop,edge,sea,&copy);
+                if(mode>=5&&mode<=9)copy.previewField=copy.channels[mode-5];
             }
             catch(const std::exception &) {copy.image.reset();}
             return copy;

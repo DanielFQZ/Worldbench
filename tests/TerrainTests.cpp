@@ -28,6 +28,67 @@ int main(int argc, char **argv) {
         const QString base = app.arguments().value(1, temporary.path());
         check(QDir().mkpath(base), "fixture output");
         {
+            using namespace wb;
+            using wb::graphbuild::terrainStates;
+            TerrainInstance t;
+            t.id=t.name="extent";
+            t.width=513;t.depth=257;t.low=0;t.high=64;
+            PcgGraph graph;
+            graph.id=t.id;
+            graph.nodes={{"p","perlin",{{"octaves",7},{"scale",37},{"warp",6}}},
+                         {"height","output_height",{}},{"g","slope",{{"min",.12},{"max",.35}}},
+                         {"wet","output_wetness",{}},{"flat","constant",{{"value",.5}}},
+                         {"rock","output_rockiness",{}}};
+            graph.connections={{"p","value","height","value"},{"p","value","g","value"},
+                               {"g","value","wet","value"},{"flat","value","rock","value"}};
+            const auto recipe=graph.toJson();
+            std::atomic_bool stop=false;
+            QString error;
+            check(bakeTerrain(t,recipe,error,stop,257) && t.gridSize()==QSize(257,129),"sample footprint endpoints");
+            const auto height=t.image;
+            t.x=441;t.z=-76;t.previewEdge=65;
+            check(!t.scalePending(12),"translation and preview changes leave bake current");
+            TerrainInstance view=t;
+            auto pixels=previewHeight(t,recipe,{},-1,stop,0,12,&view);
+            check(pixels && pixels->width==65 && pixels->depth==33 &&
+                  view.channels[0] && view.channels[0]->width==65 && view.channels[3]->depth==33 &&
+                  t.image==height && t.channels[0]->width==257,"preview evaluates its own channel set");
+            for(int z=0;z<33;++z)for(int x=0;x<65;++x)
+                check(pixels->values[z*65+x]==height->values[z*4*257+x*4],"fixed layers agree on coincident samples");
+            t.scaleY=200;
+            auto states=terrainStates(t);
+            check(t.scalePending(12) && states["height"]=="built" && states["wet"]=="pending" &&
+                  states["rock"]=="built","vertical edit only propagates through slope");
+            t.scaleY=100;t.sampleX=512;
+            states=terrainStates(t);
+            check(states["height"]=="pending" && states["wet"]=="pending" && states["rock"]=="built",
+                  "moving the sample window propagates without a graph draft");
+            std::vector<TerrainInstance> loaded;
+            check(loadTerrain(saveTerrain({t}),loaded,error) && loaded.front()==t && loaded.front().scalePending(12),
+                  "saved pending state survives reload");
+            stop=true;
+            check(!bakeTerrain(t,recipe,error,stop,513) && t==loaded.front(),"cancel keeps settings and pixels");
+            stop=false;
+            check(bakeTerrain(t,recipe,error,stop) && !t.scalePending(12) && *height!=*t.image,"stored bake edge and origin");
+            for(int z=0;z<129;++z)
+                check(height->values[z*257+256]==t.image->values[z*257],"adjacent anchored windows share one edge");
+            t.width=1;
+            check(t.gridSize()==QSize(1,257) && bakeTerrain(t,recipe,error,stop) && t.image->width==1,
+                  "one sample on a collapsed axis");
+            t.depth=1;
+            check(t.gridSize()==QSize(1,1),"single point terrain");
+            t.width=513;t.depth=257;
+            check(t.gridSize()==QSize(257,129),"repeated resizes use the physical spans");
+            auto autoGraph=graph;
+            autoGraph.nodes[0].parameters["octaves"]=0;
+            auto coarse=previewHeight(t,autoGraph.toJson(),{},-1,stop,65);
+            auto fine=previewHeight(t,autoGraph.toJson(),{},-1,stop,257);
+            bool detail=false;
+            for(int z=0;z<33;++z)for(int x=0;x<65;++x)
+                detail|=coarse && fine && coarse->values[z*65+x]!=fine->values[z*4*257+x*4];
+            check(detail,"automatic noise adds detail at higher sampling density");
+        }
+        {
             using namespace wb::graphbuild;
             wb::TerrainInstance terrain;
             terrain.id = "lights";

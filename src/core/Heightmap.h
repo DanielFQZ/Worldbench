@@ -54,6 +54,13 @@ struct TerrainInstance {
     int x = 0, z = 0, width = 128, depth = 128;
     int y = 0, rotationX = 0, rotationY = 0, rotationZ = 0;
     int scaleX = 100, scaleY = 100, scaleZ = 100;
+    // The sample window travels independently from the scene transform.
+    int previewEdge=192, buildEdge=0, sampleX=0, sampleZ=0;
+    QJsonObject builtScale;
+    int targetEdge() const;
+    QSize gridSize(int edge=0) const;
+    QJsonObject sampling(int sea, int edge=0) const;
+    bool scalePending(int sea) const;
     QVector3D pivot() const;
     QMatrix4x4 localToWorld() const;
     bool surface(int worldX, int worldZ, double &value, double &u, double &v, double &alpha) const;
@@ -67,6 +74,7 @@ struct TerrainInstance {
     double apply(double base, int worldX, int worldZ) const;
     bool operator==(const TerrainInstance &other) const;
 };
+QJsonObject terrainDependencies(const QString &type,const QJsonObject &parameters,const QJsonObject &scale);
 QJsonObject terrainRecipe(const TerrainInstance &instance, int style = 0);
 QJsonArray terrainCatalog();
 void upgradeTerrainGraph(TerrainInstance &);
@@ -82,7 +90,7 @@ void clearTerrainCache();
 // Best effort for project switches. A concurrent owner may keep its cache.
 bool tryClearTerrainCache();
 std::shared_ptr<const HeightmapData> previewHeight(const TerrainInstance &, const QJsonObject &,
-        const QString &,double,const std::atomic_bool &,int edge=192,int sea=12);
+        const QString &,double,const std::atomic_bool &,int edge=0,int sea=12,TerrainInstance *view=nullptr);
 QString exportTerrainVector(const TerrainInstance &,const QJsonObject &,const QString &,int,
                             const std::atomic_bool &,const QString &);
 QImage terrainBitmap(const TerrainInstance &,const QJsonObject &,const QString &,int sea,

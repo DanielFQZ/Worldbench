@@ -53,7 +53,35 @@ Pane {
    Settings {id:prefs;category:"TerrainWorkspace";property int splitMode:0;property bool showInstance:true}
    readonly property real workWidth: width-(terrainControls.visible?terrainControls.width:0)
    readonly property bool horizontal:workWidth>=865 && (prefs.splitMode===1 || (prefs.splitMode===0 && workWidth>height*1.45))
-   readonly property bool moving:graphView.terrainScrubbing || divider.pressed
+   readonly property var details:editor.terrainDetails
+   readonly property bool activeTerrain:!!details.valid && details.id===panel.asset.id
+   readonly property int previewEdge:activeTerrain ? (details.previewEdge ?? 192) : 192
+   property string scaleEditingId:""
+   readonly property bool moving:graphView.terrainScrubbing || divider.pressed || !!scaleEditingId
+   readonly property string scaleSignature:activeTerrain ? JSON.stringify([details.id,details.width,details.depth,
+       details.low,details.high,details.sampleX,details.sampleZ,details.buildEdge,previewEdge,
+       details.y,details.rotationY,details.scaleX,details.scaleY,details.scaleZ,editor.seaLevel]) : ""
+   property string observedTerrain:""
+   property int observedEdge:0
+   property bool customPreview:false
+   onScaleSignatureChanged:{
+       if(!activeTerrain || !graphView || !preview)return
+       // Changing the preview size alone does not invalidate a completed build.
+       if(observedTerrain!==details.id)customPreview=false
+       else if(observedEdge!==previewEdge)customPreview=true
+       observedTerrain=details.id
+       observedEdge=previewEdge
+       graphView.unbuilt=editor.terrainPending(details.id)
+       graphView.updateStates()
+       graphView.queueField(false)
+       queuePreview()
+   }
+   function finishScaleEdit(cancelled){
+       if(!scaleEditingId)return
+       editor.endTerrainEdit(cancelled || scaleEditingId!==panel.asset.id)
+       scaleEditingId=""
+   }
+   Component.onDestruction:finishScaleEdit(true)
    readonly property string target:lockResult.checked?"":graphView.detailId
    readonly property bool comparable:!!target && (graphView.graph.connections||[]).some(c=>c.toNode===target && c.toPort==="value")
    function updatePreview() {
@@ -62,14 +90,43 @@ Pane {
        const selected=graphView.node(target)
        const compare=comparable && compareInput.checked
        const useNode=selected && (selected.type!=="output_height" || compare)
-       editor.previewGraphTerrain(panel.asset.id,draft || (useNode || graphView.unbuilt || overlay.currentIndex ? graphView.graph:{}),useNode?target:"",compare?divider.value:-1,moving?72:320,overlay.currentIndex,Math.round(opacitySlider.value*100))
+       const evaluate=useNode || graphView.unbuilt || customPreview || !!scaleEditingId || overlay.currentIndex
+       editor.previewGraphTerrain(panel.asset.id,draft || (evaluate ? graphView.graph:{}),useNode?target:"",compare?divider.value:-1,moving?Math.min(72,previewEdge):previewEdge,overlay.currentIndex,Math.round(opacitySlider.value*100))
    }
    Timer {id:preview;interval:workspace.moving?34:130;onTriggered:workspace.updatePreview()}
    function queuePreview(){if(!moving || !preview.running)preview.restart()}
    onMovingChanged:preview.restart()
    onTargetChanged:preview.restart()
-   onVisibleChanged:if(visible)preview.restart()
-   Connections {target:editor;function onGenerationChanged(){if(!editor.generatingTerrain)preview.restart()}}
+   onVisibleChanged:if(visible)preview.restart();else finishScaleEdit(true)
+   Connections {
+    target:editor
+    function onGenerationChanged(){if(!editor.generatingTerrain)preview.restart()}
+    function onTerrainBuildFinished(success){if(success)workspace.customPreview=false;preview.restart()}
+   }
+   TerrainScaleBar {
+    objectName:"terrainScaleBar"
+    Layout.fillWidth:true
+    Layout.minimumWidth:0
+    terrain:workspace.activeTerrain ? workspace.details : ({})
+    enabled:workspace.activeTerrain && (!editor.assetBusy || !!workspace.scaleEditingId || editor.generatingTerrain)
+    building:editor.generatingTerrain
+    pending:graphView.unbuilt
+    returnFocusTarget:editor.cameraController
+    canBuild:!!graphView.graph.id && !editor.commandBusy && !workspace.scaleEditingId
+    onScrubStarted:{
+        if(!workspace.activeTerrain)return
+        workspace.scaleEditingId=panel.asset.id
+        editor.beginTerrainEdit()
+    }
+    onScrubFinished:cancelled=>workspace.finishScaleEdit(cancelled)
+    onEditRequested:function(key,nextValue){
+        if(!workspace.activeTerrain || (workspace.scaleEditingId && workspace.scaleEditingId!==panel.asset.id))return
+        const options={}
+        options[key]=nextValue
+        editor.setTerrainOptions(options)
+    }
+    onBuildRequested:if(workspace.activeTerrain)editor.generateTerrain(graphView.graphId,graphView.graph,0,0)
+   }
    RowLayout {
     Layout.fillWidth:true;Layout.margins:6
     WorkbenchButton {
@@ -84,10 +141,7 @@ Pane {
     WorkbenchCheckBox {id:compareInput;visible:workspace.width>=720;enabled:workspace.comparable;text:qsTr("对比输入");onToggled:preview.restart()}
     WorkbenchSlider {id:divider;visible:workspace.comparable&&compareInput.checked;Layout.preferredWidth:100;value:.5;onMoved:workspace.queuePreview()}
     Label {text:editor.generatingTerrain?qsTr("正在构建…"):graphView.node(workspace.target)?graphView.nodeSpec(graphView.node(workspace.target)).name:qsTr("最终高度");color:Theme.secondary;Layout.fillWidth:true;elide:Text.ElideRight}
-    Label {visible:workspace.width>=820;text:workspace.moving?qsTr("快速预览"):graphView.unbuilt?qsTr("中精度 · 待构建"):workspace.target?qsTr("节点预览"):qsTr("已构建");color:graphView.unbuilt?Theme.accent:Theme.secondary}
-    WorkbenchComboBox {id:resolution;Layout.preferredWidth:98;model:[qsTr("原尺寸"),"512","1024","2048","4096","8192","16384"];currentIndex:3}
-    WorkbenchButton {objectName:"buildTerrain";text:qsTr("构建");enabled:!!graphView.graph.id&&!editor.commandBusy&&!editor.generatingTerrain
-      onClicked:editor.generateTerrain(graphView.graphId,graphView.graph,0,[0,512,1024,2048,4096,8192,16384][resolution.currentIndex])}
+    Label {visible:workspace.width>=820 && (workspace.moving || !!workspace.target);text:workspace.moving?qsTr("快速预览"):qsTr("节点预览");color:Theme.secondary}
     WorkbenchComboBox {id:style;visible:workspace.width>1220;model:[qsTr("高山雪线"),qsTr("峡谷岩层"),qsTr("峡谷至雪岭")]}
     WorkbenchButton {text:qsTr("创建配套材质");visible:style.visible;enabled:!editor.generatingTerrain;onClicked:if(editor.createLandscapeMaterial(style.currentIndex+1))panel.assetRequested(editor.pcgGraphs[editor.pcgGraphs.length-1].id)}
    }
@@ -98,7 +152,7 @@ Pane {
      SplitView.preferredWidth:278;SplitView.minimumWidth:244
      SplitView.maximumWidth:Math.max(244,Math.min(420,workspace.width-560))
      clip:true;contentWidth:availableWidth
-     TerrainPanel {width:terrainControls.availableWidth;enabled:editor.selectedNode===panel.asset.id&&!editor.assetBusy&&!editor.generatingTerrain}
+     TerrainPanel {width:terrainControls.availableWidth;showScale:false;enabled:editor.selectedNode===panel.asset.id&&!editor.assetBusy&&!editor.generatingTerrain}
     }
     SplitView {
      SplitView.fillWidth:true
@@ -154,10 +208,10 @@ Pane {
           // A pending graph also needs its inspector bound before the
           // asynchronous node preview arrives. Keep the last valid mesh
           // when editing this same graph.
-          if(boundTerrain!==terrain.id || (!workspace.target && !graphView.unbuilt)) {
+          if(boundTerrain!==terrain.id) {
               if(panel.controller.showAssetPreview(terrain.id))boundTerrain=terrain.id
           }
-          preview.restart()
+          workspace.queuePreview()
       }
       onTerrainChanged:refresh()
       onVisibleChanged:refresh()

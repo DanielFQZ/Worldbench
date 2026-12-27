@@ -21,10 +21,10 @@ struct Extent {
 // Quintic interpolation of hashed values complements the gradient basis in
 // Perlin. Rotating successive octaves prevents long axis-aligned ridges.
 inline double valueNoise(double x,double z,unsigned seed) {
-    int i=int(std::floor(x)),j=int(std::floor(z));
+    int64_t i=int64_t(std::floor(x)),j=int64_t(std::floor(z));
     auto fade=[](double t){return t*t*t*(10+t*(6*t-15));};
     const double fx=fade(x-i),fz=fade(z-j);
-    auto row=[&](int r){return std::lerp(randomAt(i,r,seed),randomAt(i+1,r,seed),fx);};
+    auto row=[&](int64_t r){return std::lerp(randomAt(int(i),int(r),seed),randomAt(int(i+1),int(r),seed),fx);};
     return std::lerp(row(j),row(j+1),fz);
 }
 
@@ -42,38 +42,30 @@ inline void noiseField(const QString &op,const Op &o) {
     const auto roughness=o.get?o.get("roughness"):nullptr;
     const auto *uMap=o.get?o.get("u"):nullptr,*vMap=o.get?o.get("v"):nullptr;
     int limit=std::clamp(int(o.num("octaves",4)),0,10);
-    if(!limit)limit=lac>1?10:1;
+    const bool automatic=limit==0;
+    if(automatic)limit=lac>1?10:1;
     std::array<double,10> frequency{},weight{};
     double freq=1./scale;
     int count=0;
     // Keep a partially resolved octave but fade it out at Nyquist. Never
     // promote an unresolved higher octave to the role of the fundamental.
     for(int i=0;i<limit;++i,freq*=lac) {
-        const double pass=1.-ease((freq*spacing-.25)*4);
+        const double pass=automatic?1.-ease((freq*spacing-.25)*4):1.;
         if(pass==0 && i)break;
         weight[i]=pass;
         frequency[i]=freq;
         ++count;
     }
-    if(perlin && !uMap && !vMap && !warp && !roughness && weight[count-1]==1. && o.out.size()>=65536) {
-        const int rows=std::max(1,1048576/o.w);
-        bool success=true;
-        for(int z=0;z<o.h && success;z+=rows) {
-            if(o.stop.load())return;
-            const PerlinStrip strip{0,z,o.w,std::min(rows,o.h-z),float(o.dx),float(o.dz),float(1/scale),
-                float(lac),float(persistence),seed,uint32_t(count)};
-            success=computePerlin(strip,o.out.data()+size_t(z)*o.w);
-        }
-        if(success) {
-            if(amplitude!=1 || midpoint!=.5 || o.mask)
-                o.map([&](int k,int,int,double,double,double){return midpoint+amplitude*(o.out[k]-.5);});
-            return;
-        }
-    }
-    const double warpScale=std::max(scale,4*spacing);
+    // The zero-origin GPU kernel cannot represent a shifted or centered
+    // lattice. Keep aligned points on one precision path at every size.
+    const double warpScale=automatic?std::max(scale,4*spacing):scale;
     o.map([&](int k,int col,int row,double,double,double){
         double x=uMap?unit((*uMap)[k])*(o.w-1)*o.dx:col*o.dx;
         double z=vMap?unit((*vMap)[k])*(o.h-1)*o.dz:row*o.dz;
+        // The advanced field is centered on its creation window. The
+        // basic fractal uses the independent sampling origin directly.
+        x+=o.sampleX-(perlin?.5*(o.w-1)*o.dx:0.);
+        z+=o.sampleZ-(perlin?.5*(o.h-1)*o.dz:0.);
         if(warp!=0) {
             const double u=x/warpScale,v=z/warpScale;
             const double strength=2*warp*unit(readAt(guide,k,1));
@@ -200,7 +192,8 @@ inline bool generateWorld(const QString &op,const Op &o) {
         const int profile=int(o.num("profile"));
         const double radius=std::max(.0001,o.num("radius",.46));
         o.map([&](int k,int,int,double u,double v,double) {
-            auto p=extent.project(readAt(uMap,k,u)-cx,readAt(vMap,k,v)-cz)/radius;
+            auto p=extent.project(readAt(uMap,k,u)-cx+o.sampleX/extent.width,
+                                  readAt(vMap,k,v)-cz+o.sampleZ/extent.depth)/radius;
             if(profile==4)return unit(1-std::abs(p.x())-std::abs(p.y()));
             if(profile==5)return unit(1-std::max(std::abs(p.x()),std::abs(p.y())));
             const double d2=QPointF::dotProduct(p,p);

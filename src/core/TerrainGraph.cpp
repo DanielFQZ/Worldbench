@@ -307,7 +307,11 @@ struct Raster {
         return key;
     }
     terrain::SnowScale scale{1,1,128,0};
+    QJsonObject geometry;
     void setScale(const TerrainInstance &i) {
+        geometry=i.sampling(sea);
+        geometry["nx"]=w;
+        geometry["nz"]=h;
         scale={std::max(1,i.width-1)*i.scaleX/(100.*std::max(1,w-1)),
                std::max(1,i.depth-1)*i.scaleZ/(100.*std::max(1,h-1)),
                (i.high-i.low)*i.scaleY/100.,double(i.rotationY)};
@@ -452,9 +456,7 @@ struct Raster {
                     depends |= usesSource.contains(it.value());
                 }
                 if(depends)usesSource.insert(id);
-                if(!op.startsWith("output_"))
-                    params["$scale"]=QJsonArray{scale.dx,scale.dz,scale.rise,scale.yaw};
-                const QJsonArray signature{w,h,low,high,sea,op,params,parents,
+                const QJsonArray signature{terrainDependencies(op,params,geometry),op,params,parents,
                     depends?QString::number(quintptr(source.get()),16):QString{}};
                 keys[id]=QCryptographicHash::hash(QJsonDocument(signature).toJson(QJsonDocument::Compact),
                                                    QCryptographicHash::Sha256);
@@ -545,7 +547,8 @@ struct Raster {
             auto result=std::make_shared<Field>(w*h);
             auto mask=get("mask");
             const terrain::Op operation{w,h,stop,p,get,v,mask,*result,
-                available-(!hydro && !topology.order.empty()?bytes*4:0),error,low,high,sea,scale.dx,scale.dz,scale.rise,scale.yaw};
+                available-(!hydro && !topology.order.empty()?bytes*4:0),error,low,high,sea,scale.dx,scale.dz,scale.rise,scale.yaw,
+                geometry["sampleX"].toDouble(),geometry["sampleZ"].toDouble()};
             if(op=="snowpack") {
                 // Old graphs store normalized controls. Convert units once at
                 // evaluation and send them through the same transport solver.
@@ -636,6 +639,86 @@ struct Raster {
     }
 };
 }
+int TerrainInstance::targetEdge() const {
+    return buildEdge ? buildEdge : image ? std::max(2,std::max(image->width,image->depth)) : 512;
+}
+
+QSize TerrainInstance::gridSize(int edge) const {
+    // Preserve unconfigured imports exactly. Once configured, always derive
+    // both dimensions from the footprint, never a rounded previous bake.
+    if(!edge && !buildEdge && image) return {image->width,image->depth};
+    if(!edge)edge=targetEdge();
+    edge=std::clamp(edge,2,MaxHeightmapEdge);
+    const double x=(width-1)*double(scaleX), z=(depth-1)*double(scaleZ);
+    const double longest=std::max({1.,x,z});
+    auto count=[&](double length){
+        return length<=0?1:1+std::max(1,int(std::round((edge-1)*length/longest)));
+    };
+    return {count(x),count(z)};
+}
+
+QJsonObject TerrainInstance::sampling(int sea,int edge) const {
+    auto grid=gridSize(edge);
+    // Integer hundredths of a block keep a saved signature lossless.
+    return {{"nx",grid.width()},{"nz",grid.height()},{"lx",(width-1)*scaleX},{"lz",(depth-1)*scaleZ},
+            {"rise",(high-low)*scaleY},{"base",low+y},{"sea",sea},{"yaw",rotationY},
+            {"sampleX",sampleX},{"sampleZ",sampleZ}};
+}
+
+QJsonObject terrainDependencies(const QString &type,const QJsonObject &p,const QJsonObject &s) {
+    QJsonObject key{{"nx",s.value("nx")},{"nz",s.value("nz")}};
+    if(type.startsWith("output_") || type.startsWith('$'))return key;
+    static const QSet<QString> scalar{"grayscale","image_input","constant","altitude","levels","limit_height",
+        "curve","point_curve","biasgain","invert","combine","mix","multiply","subtract","switch","equalize",
+        "isolate","flip"};
+    if(scalar.contains(type) || (type=="terrace" && p.value("variation").toDouble()==0.))return key;
+    auto add=[&](const char *k){key[k]=s.value(k);};
+    if(type!="worldheight"){add("lx");add("lz");}
+    if(type=="perlin" || type=="fractal" || type=="ridge" || type=="voronoi" || type=="radial") {
+        add("sampleX");add("sampleZ");
+        return key;
+    }
+    if(type=="spline" || type=="footprint" || type=="divide" || type=="blur" || type=="morph" ||
+       type=="chance" || type=="addnoise" || type=="transform" || type=="displace")return key;
+    if(type=="macro")return s;
+    add("rise");
+    if(type=="worldheight" || type=="shelf" || type=="coast" || type.startsWith("snow")) {
+        add("base");
+        if(type=="shelf" || type=="coast" || (type=="worldheight" && p.value("relative").toDouble()!=0))add("sea");
+    }
+    if(type=="coordinate" || type=="drainage" || type=="waterways" || type=="moisture" || type=="aspect" || type=="coast" || type.startsWith("snow") ||
+       type.contains("normal") || type.contains("light") || type.contains("vector") || type.contains("shadow"))
+        add("yaw");
+    return key;
+}
+
+bool TerrainInstance::scalePending(int sea) const {
+    const auto now=sampling(sea);
+    if(!image || now["nx"]!=image->width || now["nz"]!=image->depth)return true;
+    if(now==builtScale || recipe.isEmpty())return false;
+    // Older graphs have no reliable record of the last solver inputs.
+    if(builtScale.isEmpty())return true;
+    const auto nodes=recipe["nodes"].toArray();
+    QSet<QString> live;
+    QMultiHash<QString,QString> parents;
+    for(const QJsonValue link:recipe["connections"].toArray())
+        parents.insert(link["toNode"].toString(),link["fromNode"].toString());
+    QStringList queue;
+    for(const QJsonValue node:nodes)if(node["type"].toString().startsWith("output_"))queue.append(node["id"].toString());
+    while(!queue.isEmpty()) {
+        const auto id=queue.takeLast();
+        if(live.contains(id))continue;
+        live.insert(id);
+        queue.append(parents.values(id));
+    }
+    for(const QJsonValue node:nodes)if(live.contains(node["id"].toString())) {
+        auto type=node["type"].toString();
+        auto p=node["parameters"].toObject();
+        if(terrainDependencies(type,p,now)!=terrainDependencies(type,p,builtScale))return true;
+    }
+    return false;
+}
+
 uint64_t terrainCacheBytes() {
     auto &cache=fieldCache();
     std::lock_guard lock(cache.mutex);
@@ -838,11 +921,9 @@ bool bakeTerrain(TerrainInstance &i,const QJsonObject &g, QString &error,const s
     if(stop.load())return false;
     if(!validImage(i.image)||!validImage(i.original)) {error="高度图尺寸或数据无效";return false;}
     auto source=i.original?i.original:i.image;
-    int w=i.image?i.image->width:512,h=i.image?i.image->depth:512;
-    if(edge>0) {
-        double scale=double(std::clamp(edge,2,MaxHeightmapEdge))/std::max(w,h);
-        w=std::max(1,int(std::round(w*scale)));h=std::max(1,int(std::round(h*scale)));
-    }
+    if(edge<0 || edge==1 || edge>MaxHeightmapEdge) {error="构建分辨率超出范围";return false;}
+    const auto size=i.gridSize(edge);
+    const int w=size.width(), h=size.height();
     Raster r{source,w,h,stop,i.low+i.y,i.high+i.y,sea};
     r.setScale(i);
     if(progress)progress(1,QString("准备 %1 × %2 高度与通道").arg(w).arg(h));
@@ -890,6 +971,8 @@ bool bakeTerrain(TerrainInstance &i,const QJsonObject &g, QString &error,const s
     i.snowDepth=std::move(snowDepth);
     i.snowCover=std::move(snowCover);
     i.channels=std::move(channels);
+    if(edge)i.buildEdge=edge;
+    i.builtScale=i.sampling(sea);
     i.recipe=g;
     i.draft={};
     i.original=source;
@@ -897,15 +980,24 @@ bool bakeTerrain(TerrainInstance &i,const QJsonObject &g, QString &error,const s
     return true;
 }
 Image previewHeight(const TerrainInstance &i,const QJsonObject &g,const QString &node,
-                    double split,const std::atomic_bool &stop,int edge,int sea) {
-    edge=std::clamp(edge,32,512);
-    Raster r{i.original?i.original:i.image,edge,edge,stop,i.low+i.y,i.high+i.y,sea};
+                    double split,const std::atomic_bool &stop,int edge,int sea,TerrainInstance *view) {
+    if(stop.load() || !validImage(i.image) || !validImage(i.original))return {};
+    const auto size=i.gridSize(edge?std::clamp(edge,32,2049):i.previewEdge);
+    Raster r{i.original?i.original:i.image,size.width(),size.height(),stop,i.low+i.y,i.high+i.y,sea};
     r.setScale(i);
     if(!r.prepare(g)) return {};
     const auto target=node.isEmpty()?r.height:node;
     if(!r.nodes.contains(target)) return {};
     const auto compare=split>=0?r.inputs.value(target).value("value"):QString();
-    if(!r.run(target,compare) || stop.load()) return {};
+    if(!r.run(target,compare,view!=nullptr,view?r.region:QString{}) || stop.load()) return {};
+    if(view) {
+        view->coverage=r.image(r.coverage);
+        view->region=r.image(r.region);
+        for(size_t k=0;k<view->channels.size();++k)view->channels[k]=r.image(r.channels[k]);
+        view->snowDepth=r.image(r.channels[5],true);
+        view->snowCover=r.image(r.channels[6]);
+        if(stop.load())return {};
+    }
     if(!compare.isEmpty()) {
         // The comparison overlay belongs to this view alone.
         auto copy=std::make_shared<Field>(*r.fields.value(target));
@@ -921,7 +1013,8 @@ QImage terrainBitmap(const TerrainInstance &i,const QJsonObject &graph,const QSt
                      const std::atomic_bool &stop,QString &error,int mode) {
     if(!i.image||!validImage(i.image)||stop.load())return {};
     if(mode==2)for(const auto &channel:i.channels)if(!validImage(channel)){error="地形通道数据无效";return {};}
-    const int w=i.image->width,h=i.image->depth;
+    const auto grid=i.gridSize();
+    const int w=grid.width(),h=grid.height();
     if(qint64(w)*h>67108864) {error="位图导出最多支持 8192² 像素";return {};}
     Raster r{i.original?i.original:i.image,w,h,stop,i.low+i.y,i.high+i.y,sea};
     r.setScale(i);
@@ -954,7 +1047,8 @@ QImage terrainBitmap(const TerrainInstance &i,const QJsonObject &graph,const QSt
 QString exportTerrainVector(const TerrainInstance &i,const QJsonObject &graph,const QString &node,int sea,
                             const std::atomic_bool &stop,const QString &path) {
     if(!i.image||!validImage(i.image))return "地形数据无效";
-    const int w=i.image->width,h=i.image->depth;
+    const auto grid=i.gridSize();
+    const int w=grid.width(),h=grid.height();
     Raster r{i.original?i.original:i.image,w,h,stop,i.low+i.y,i.high+i.y,sea};
     r.setScale(i);
     if(!r.prepare(graph))return stop.load()?"已取消导出":r.error;
@@ -988,7 +1082,8 @@ QString exportTerrainVector(const TerrainInstance &i,const QJsonObject &graph,co
     return stop.load()?"已取消导出":r.error;
 }
 QString terrainPreview(const TerrainInstance &i,const QString &id,const std::atomic_bool &stop,int sea) {
-    Raster r{i.original?i.original:i.image,192,192,stop,i.low+i.y,i.high+i.y,sea};
+    const auto size=i.gridSize(i.previewEdge);
+    Raster r{i.original?i.original:i.image,size.width(),size.height(),stop,i.low+i.y,i.high+i.y,sea};
     r.setScale(i);
     const auto graph=i.draft.isEmpty()?terrainRecipe(i):i.draft;
     if (!r.prepare(graph)) return {};

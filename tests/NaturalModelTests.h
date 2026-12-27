@@ -255,6 +255,70 @@ inline void naturalModelChecks() {
         require(!exportVectorBlocks(path,mesh) && bytes()==snapshot,"reject non-finite offset before rasterization");
         failure.clear();
     }
+    {
+        constexpr int side=65;
+        Grid heights(side*side),output(side*side),mask(side*side,1.f);
+        QJsonObject p{{"iterations",8},{"repose",45},{"production",.7},{"strength",1},
+                      {"creep",0},{"depositRate",1}};
+        const auto empty=[](const char *)->const Grid *{return nullptr;};
+        Op sample{side,side,stop,p,empty,&heights,nullptr,output,1ull<<20,failure,0,64,0};
+        const auto solve=[&](const char *name,SnowScale s) {
+            failure.clear();
+            require(erodeWorld(name,sample,s) && failure.isEmpty(),"metric solver failed");
+            return output;
+        };
+        // A physical cone changes stability when the same raw samples
+        // represent twice the height. Halving raw heights restores it.
+        const SnowScale normal{1,1,64,0},tall{1,1,128,0};
+        for(int z=0;z<side;++z)for(int x=0;x<side;++x)
+            heights[z*side+x]=float(std::max(0.,24.-.75*std::hypot(x-32,z-32))/64.);
+        require(solve("weather",normal)==heights,"subcritical cone moved");
+        const auto collapse=solve("weather",tall);
+        require(collapse[32*side+32]<heights[32*side+32],"vertical range must affect repose");
+        for(auto &v:heights)v*=.5f;
+        require(solve("weather",tall)==heights,"unchanged physical cone must stay stable");
+
+        for(int z=0;z<side;++z)for(int x=0;x<side;++x) {
+            heights[z*side+x]=x<32?.75f:.25f;
+            if(x==32)mask[z*side+x]=0;
+        }
+        sample.mask=&mask;
+        require(solve("weather",normal)==heights,"long slips crossed an excluded column");
+        sample.mask=nullptr;
+        auto relaxed=solve("weather",normal);
+        const natural::GridMetric cells(side,side,normal);
+        double change=0;
+        for(int i=0;i<side*side;++i) {
+            change+=(relaxed[i]-heights[i])*cells.weight(i);
+            require(relaxed[i]>=.25f && relaxed[i]<=.75f,"talus formed a new extremum");
+        }
+        require(std::abs(change)<1.e-4 && relaxed!=heights,"closed talus volume changed");
+
+        // A particle footprint wider than its travel distance should not
+        // subdivide the rainfall available to the smaller active scales.
+        p={{"iterations",1},{"scales",1},{"pathLength",1.5},{"particleShare",1},
+           {"strength",1},{"bedStrength",0},{"depositRate",1},{"transport",1}};
+        const auto oneBand=solve("erode",normal);
+        p["scales"]=4;
+        require(oneBand==solve("erode",normal),"unresolved parcel scales altered the result");
+        const SnowScale dense{.5,.5,64,0};
+        const auto twoBands=solve("erode",dense);
+        p["scales"]=1;
+        require(twoBands!=solve("erode",dense),"finer spacing failed to resolve the next scale");
+
+        // Feed a whole hillside to each boundary outlet. The retained
+        // sediment must spread upstream instead of piling up at the rim.
+        for(int z=0;z<side;++z)for(int x=0;x<side;++x)
+            heights[z*side+x]=float(1.-x/64.);
+        p["particleShare"]=0;p["pathLength"]=32;
+        const auto retained=solve("erode",normal);
+        change=0;
+        for(int i=0;i<side*side;++i) {
+            change+=(retained[i]-heights[i])*cells.weight(i);
+            require(retained[i]-heights[i]<=1./64.+1.e-6,"outlet formed a sediment spike");
+        }
+        require(std::abs(change)<1.e-4 && retained!=heights,"closed storm lost sediment");
+    }
     o.available=16;
     require(erodeWorld("erode",o,scale) && !failure.isEmpty(),"refuse insufficient storm memory");
 }

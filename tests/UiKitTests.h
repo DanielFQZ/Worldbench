@@ -20,6 +20,18 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                 width: 256; height: 400
                 property int forgotten: 0
                 property int trashed: 0
+                WB.TerrainScaleBar {
+                    id: scaleBar
+                    objectName: "standaloneScale"
+                    width: parent.width
+                    property string lastEdit: ""
+                    property int buildCount: 0
+                    terrain: ({width: 512, depth: 256, low: -24, high: 123, sampleX: -125, sampleZ: 0,
+                               previewEdge: 145, buildEdge: 1025, buildWidth: 1025, buildDepth: 513,
+                               spacingX: .5, spacingZ: .5, rise: 147})
+                    onEditRequested: function(key, nextValue) { lastEdit = key + "=" + nextValue }
+                    onBuildRequested: buildCount++
+                }
                 WB.RecentFileActions {
                     id: actions
                     objectName: "recentActions"
@@ -131,6 +143,26 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
         check(trash->isEnabled() && QMetaObject::invokeMethod(trash, "click") &&
               standalone->property("forgotten").toInt()==1 && standalone->property("trashed").toInt()==1,
               "available files have a separate delete request");
+        auto *bar=standalone->findChild<QQuickItem *>("standaloneScale");
+        auto *strip=standalone->findChild<QQuickItem *>("terrainScaleStrip");
+        auto *sample=standalone->findChild<QQuickItem *>("terrainScale_sampleX");
+        auto *spacing=standalone->findChild<QQuickItem *>("terrainSampleSpacing");
+        auto *build=standalone->findChild<QQuickItem *>("buildTerrain");
+        check(bar && strip && sample && spacing && build && sample->property("value").toInt()==-125 &&
+              spacing->property("text").toString().contains("0.5") &&
+              bar->property("lastEdit").toString().isEmpty(), "standalone terrain bar reads sample offsets and spacing without edits");
+        check(QTest::qWaitFor([&]{
+            const auto rect=build->mapRectToItem(bar, build->boundingRect());
+            return strip->width()>0 && strip->width()<strip->property("contentWidth").toReal() &&
+                   rect.width()>0 && bar->boundingRect().contains(rect) && rect.left()>=strip->x()+strip->width();
+        }), "narrow terrain bar scrolls the parameters and retains its build action");
+        sample->setProperty("value",-335);
+        check(QMetaObject::invokeMethod(sample,"valueModified") &&
+              bar->property("lastEdit").toString()=="sampleX=-335", "sample offset has a distinct edit signal");
+        check(QMetaObject::invokeMethod(build,"click") && bar->property("buildCount").toInt()==1,
+              "standalone terrain bar submits a build request");
+        bar->setProperty("building",true);
+        check(!sample->isEnabled() && !build->isEnabled(), "a running build blocks edits and duplicate requests");
         auto *spin=standalone->findChild<QObject *>("spin");
         check(spin && spin->property("lastEdit").toInt()==0, "binding a number does not emit an edit");
         for (bool preview : {true,false}) {

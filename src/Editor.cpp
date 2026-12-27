@@ -3146,6 +3146,11 @@ void Editor::exportWorld(const QUrl &parent, const QString &name, bool selectedA
     endTerrainEdit();
     endStroke();
     if (assetBusy()) return;
+    for(const auto &terrain:m_world.heights.instances)
+        if(!terrain.libraryOnly && terrain.enabled && terrain.scalePending(m_world.seaLevel)) {
+            emit failure("地形尺度待构建，请先在地形编辑器中构建再导出");
+            return;
+        }
     if (selectedArea && !m_selection.isValid()) {
         emit failure("请先创建选区");
         return;

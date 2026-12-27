@@ -529,7 +529,11 @@ void selection(const Op &o,bool world,bool slope) {
         double value=world?o.low+h*o.rise-(relative?o.sea:0):h;
         if(slope) {
             const auto g=gradient(o,x,z);
-            const double steepness=std::hypot(g.x,g.z)*amplitude;
+            // Raw gradient probes use samples per span. The angle selector
+            // retains the geometric incline measured between endpoints.
+            const double gx=raw && o.w>1?g.x*o.w/(o.w-1):g.x;
+            const double gz=raw && o.h>1?g.z*o.h/(o.h-1):g.z;
+            const double steepness=std::hypot(gx,gz)*amplitude;
             if(raw)return steepness;
             value=std::atan(steepness)*4/turn;
         }

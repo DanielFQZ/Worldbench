@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(Worldbench VERSION 1.3.0 LANGUAGES CXX)
-set(WORLDBENCH_APP_VERSION "1.3.0-pre.4" CACHE STRING "Displayed application version")
+set(WORLDBENCH_APP_VERSION "1.3.0-pre.5" CACHE STRING "Displayed application version")
 # PowerShell can split an unquoted -D argument at the first dot.
 if(NOT WORLDBENCH_APP_VERSION MATCHES "^[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?([+][0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?$")
   message(FATAL_ERROR "Invalid WORLDBENCH_APP_VERSION '${WORLDBENCH_APP_VERSION}'. Run scripts/build.ps1 or quote the entire -DWORLDBENCH_APP_VERSION=... argument.")
@@ -252,11 +252,11 @@ qt_add_executable(worldbench_flight_benchmark tests/FlightBenchmark.cpp src/Edit
 target_link_libraries(worldbench_flight_benchmark PRIVATE worldbench_core Qt6::Quick Qt6::QuickControls2 Qt6::Multimedia Qt6::Concurrent Qt6::Network Qt6::GuiPrivate Qt6::Test KDAB::kddockwidgets)
 qt_add_shaders(worldbench_flight_benchmark flight_shaders GLSL "300es,150" PREFIX /shaders BASE shaders FILES shaders/voxel.vert shaders/voxel.frag shaders/transparent.frag shaders/navigation.frag shaders/interop.frag shaders/sky.vert shaders/sky.frag shaders/shadow.vert shaders/shadow.frag shaders/water.frag shaders/selection.frag shaders/occlusion.frag shaders/building-outline.frag shaders/outline.vert shaders/outline.frag shaders/bounds.vert shaders/bounds.frag)
 
-# With shared Qt these test binaries use the runtime plugins. Scan the shipping
-# application once instead of traversing the entire source tree per test.
+# With shared Qt we deploy the QML plugins from app/qml via windeployqt.
+# Avoid scanning unrelated archived distributions under the source root.
 get_target_property(worldbench_qt_type Qt6::Core TYPE)
 if(worldbench_qt_type STREQUAL "SHARED_LIBRARY")
-  set_target_properties(worldbench_ui_tests worldbench_render_tests worldbench_water_tests
+  set_target_properties(Worldbench worldbench_ui_tests worldbench_render_tests worldbench_water_tests
     worldbench_surface_preview_tests worldbench_creation_ui_tests worldbench_flight_benchmark
     PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
 endif()

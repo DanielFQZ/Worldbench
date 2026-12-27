@@ -213,21 +213,12 @@ void cellular(const Op &o,unsigned seed,int field,double scale) {
     const int metric=std::clamp(int(o.num("metric")),0,2);
     int levels=field==3?1:std::clamp(int(o.num("octaves",1)),1,8);
     const double jitter=unit(o.num("jitter",1)),gain=unit(o.num("persistence",.5));
-    if(field>=0 && field<3 && o.out.size()>=65536) {
-        const int rows=std::max(1,(524288/levels)/o.w);
-        bool success=true;
-        for(int z=0;z<o.h && success;z+=rows) {
-            if(o.stop.load())return;
-            const PerlinStrip strip{0,z,o.w,std::min(o.h-z,rows),float(o.dx),float(o.dz),
-                float(1/scale),2.f,float(gain),seed,uint32_t(levels)};
-            success=computeVoronoi(strip,float(jitter),metric,field,o.out.data()+size_t(z)*o.w);
-        }
-        if(success)return;
-    }
+    const double originX=o.sampleX-.5*(o.w-1)*o.dx;
+    const double originZ=o.sampleZ-.5*(o.h-1)*o.dz;
     o.map([&](int,int x,int z,double,double,double) {
         double sum=0,total=0,g=1,f=1./scale;
         for(int j=0;j<levels;++j) {
-            const auto a=cells(x*o.dx*f,z*o.dz*f,seed+j*7919u,jitter,metric,
+            const auto a=cells((originX+x*o.dx)*f,(originZ+z*o.dz)*f,seed+j*7919u,jitter,metric,
                                field==4||field==5?4:2);
             double value=a.d[1]-a.d[0];
             switch(field) {

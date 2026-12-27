@@ -176,6 +176,43 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             terrain_id = created["id"]
             def inspect_graph():
                 return bridge.call("terrain_graph", {"action":"inspect", "id":terrain_id})
+            original_scale = inspect_graph()["scale"]
+            change = {"id":terrain_id,"changes":{"width":1023,"depth":512,"sampleX":-93,"buildEdge":257}}
+            for key,value in (("sampleX", True), ("sampleZ", "2"), ("previewEdge", 31),
+                              ("buildEdge", 1), ("width", 33.5), ("depth", 0), ("low", 318)):
+                mutate("terrain_instance", {**change,"changes":{**change["changes"],key:value}},error=True)
+                check(inspect_graph()["scale"]==original_scale,"invalid scale patch is atomic")
+            mutate("terrain_instance",{"id":terrain_id,"changes":{"previewEdge":137}})
+            check(not inspect_graph()["pending"] and inspect_graph()["scale"]["previewWidth"]==137,
+                  "preview setting leaves the production grid current")
+            mutate("terrain_instance",change)
+            scale=inspect_graph()["scale"]
+            check(scale["pending"] and scale["buildDepth"]==129 and scale["spacingX"]==scale["spacingZ"] and
+                  scale["sampleX"]==-93, "scale alone invalidates a clean terrain recipe")
+            mutate("undo")
+            check(not inspect_graph()["pending"], "undo restores scale signature")
+            mutate("redo")
+            check(inspect_graph()["pending"],"redo invalidates scale again")
+            check(wait_job(mutate("terrain_graph",{"action":"build","id":terrain_id}))["state"]=="completed" and
+                  not inspect_graph()["pending"],"build uses stored long edge")
+            built=next(t for t in bridge.call("terrain_graph",{"action":"inspect"})["assets"] if t["id"]==terrain_id)
+            check((built["width"],built["depth"])==(257,129),"rectangular output reported over stdio")
+            for _ in range(3):mutate("undo")
+            check(inspect_graph()["scale"]==original_scale,"undo settings and bake together")
+            mutate("creation",{"action":"place_asset","asset_id":terrain_id,"x":0,"y":0,"z":0})
+            placed=bridge.call("world_info")["terrain_instances"][-1]["id"]
+            mutate("terrain_instance",{"id":placed,"changes":{"width":343,"sampleX":15}})
+            check(wait_job(mutate("terrain_graph",{"action":"build","id":placed,"edge":129}))["state"]=="completed",
+                  "build a different footprint of the same asset")
+            inspect_placed=lambda:bridge.call("terrain_graph",{"action":"inspect","id":placed})
+            snapshot=inspect_placed()
+            check(wait_job(mutate("terrain_graph",{"action":"build","id":terrain_id,"edge":161}))["state"]=="completed",
+                  "rebuild library source independently")
+            after_copy=inspect_placed()
+            check(after_copy["scale"]==snapshot["scale"] and after_copy["graph"]==snapshot["graph"] and
+                  not after_copy["pending"] and after_copy["scale"]["buildEdge"]==129,
+                  "independent placement retains its channels and resolution")
+            for _ in range(4):mutate("undo")
             graph = inspect_graph()["graph"]
             next(node for node in graph["nodes"] if node["type"]=="shelf")["parameters"]["shelfWidth"] = .15
             stage = {"action":"stage","id":terrain_id,"graph":graph}

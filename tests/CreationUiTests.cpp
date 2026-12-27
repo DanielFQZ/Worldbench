@@ -128,6 +128,51 @@ int main(int argc, char **argv) {
             };
             check(QTest::qWaitForWindowActive(window),"terrain window active after closing build dialog");
             settle();
+            auto *bar=findItem(findItem,window->contentItem(),"terrainScaleBar");
+            check(bar && bar->isEnabled() && !bar->property("pending").toBool(),"completed terrain has a ready scale bar");
+            const auto fieldPoint=[&](const QString &key) {
+                auto *field=findItem(findItem,bar,"terrainScale_"+key);
+                check(field && field->isEnabled() && field->width()>0,"scale control ready");
+                return field->mapToScene(field->boundingRect().center()).toPoint();
+            };
+            const auto typeScale=[&](const QString &key,const QByteArray &digits) {
+                QTest::mouseClick(window,Qt::LeftButton,{},fieldPoint(key));
+                QTest::qWait(30);
+                QTest::keyClick(window,Qt::Key_A,Qt::ControlModifier);
+                for(auto digit:digits)QTest::keyClick(window,Qt::Key(digit));
+                QTest::keyClick(window,Qt::Key_Return);
+            };
+            const auto previewSize=[&]() {
+                const auto &layers=editor.assetInspector()->world().heights.instances;
+                if(layers.empty() || !layers.front().image)return QSize{};
+                return QSize(layers.front().image->width,layers.front().image->depth);
+            };
+            const auto originalScale=editor.terrainDetails();
+            typeScale("previewEdge","137");
+            check(QTest::qWaitFor([&]{return previewSize()==QSize(137,137);},10000) &&
+                  !bar->property("pending").toBool() && editor.terrainDetails()["pixelsX"]==512,
+                  "typing a custom preview edge evaluates the graph without replacing its build");
+            typeScale("width","1023");
+            check(QTest::qWaitFor([&]{return bar->property("pending").toBool() && previewSize()==QSize(137,69);},10000) &&
+                  editor.terrainPending(id) && editor.terrainDetails()["pixelsX"]==512,
+                  "changing only the extent marks the build stale and redraws a rectangular preview");
+            editor.undo();
+            check(QTest::qWaitFor([&]{return !bar->property("pending").toBool() && previewSize()==QSize(137,137);},10000),
+                  "undoing the extent restores the completed build and chosen preview");
+            const auto scaleStart=fieldPoint("width");
+            QTest::mousePress(window,Qt::LeftButton,{},scaleStart);
+            QTest::mouseMove(window,scaleStart+QPoint(18,0),35);
+            QTest::mouseMove(window,scaleStart+QPoint(30,0),35);
+            QTest::mouseRelease(window,Qt::LeftButton,{},scaleStart+QPoint(30,0));
+            check(editor.terrainDetails()["width"]!=originalScale["width"] && editor.terrainPending(id),
+                  "dragging a scale control stages a single change");
+            editor.undo();
+            check(editor.terrainDetails()["width"]==originalScale["width"] && !editor.terrainPending(id),
+                  "one undo reverses every sample of the drag");
+            editor.undo();
+            check(editor.terrainDetails()["previewEdge"]==originalScale["previewEdge"] && editor.terrainGraph(id)==graph,
+                  "undo preview size without changing the recipe");
+            settle();
             QQuickItem *shore=nullptr,*inspector=nullptr,*handles=nullptr;
             check(QTest::qWaitFor([&]{
                 shore=findItem(findItem,board,"pcgNode_shore");

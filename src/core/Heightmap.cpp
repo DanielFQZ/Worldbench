@@ -118,7 +118,8 @@ double TerrainInstance::apply(double base, int worldX, int worldZ) const {
 bool TerrainInstance::operator==(const TerrainInstance &o) const {
     auto same = [](const auto &a, const auto &b) { return a == b || (a && b && *a == *b); };
     for (size_t k=0;k<channels.size();++k) if (!same(channels[k],o.channels[k])) return false;
-    return previewMode==o.previewMode && previewOpacity==o.previewOpacity && same(previewField,o.previewField) &&
+    return previewEdge==o.previewEdge && buildEdge==o.buildEdge && sampleX==o.sampleX &&
+           sampleZ==o.sampleZ && builtScale==o.builtScale && previewMode==o.previewMode && previewOpacity==o.previewOpacity && same(previewField,o.previewField) &&
            draft==o.draft && id == o.id && librarySourceId == o.librarySourceId && libraryOnly == o.libraryOnly && name == o.name && sourceName == o.sourceName && maskName == o.maskName && x == o.x &&
            z == o.z && width == o.width && depth == o.depth && low == o.low && high == o.high &&
            blend == o.blend && opacity == o.opacity && feather == o.feather &&
@@ -228,7 +229,9 @@ bool validateTerrain(const std::vector<TerrainInstance> &instances, QString &err
             i.blendSmoothness < 0 || i.blendSmoothness > 128 || i.blendEdge < 0 || i.blendEdge > 1024 ||
             i.feather < 0 || i.feather > 50 || i.y < -10000 || i.y > 10000 || std::abs(i.rotationX) > 180 ||
             std::abs(i.rotationY) > 180 || std::abs(i.rotationZ) > 180 || i.scaleX < 1 || i.scaleX > 1600 ||
-            i.scaleY < 1 || i.scaleY > 1600 || i.scaleZ < 1 || i.scaleZ > 1600) {
+            i.scaleY < 1 || i.scaleY > 1600 || i.scaleZ < 1 || i.scaleZ > 1600 ||
+            i.previewEdge<32 || i.previewEdge>2049 || i.buildEdge<0 || i.buildEdge==1 || i.buildEdge>MaxHeightmapEdge ||
+            i.sampleX < -2000000 || i.sampleX > 2000000 || i.sampleZ < -2000000 || i.sampleZ > 2000000) {
             error = "地貌实例参数或标识不合法";
             return false;
         }

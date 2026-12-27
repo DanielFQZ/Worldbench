@@ -34,6 +34,31 @@ WB.WorkbenchWindow {
         anchors.margins: WB.Theme.panelInset
         anchors.topMargin: heading.height + WB.Theme.panelGap
         spacing: WB.Theme.rowGap
+        WB.TerrainScaleBar {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            property var draft: ({width: 1024, depth: 512, low: 16, high: 208,
+                                  sampleX: 0, sampleZ: 0, previewEdge: 257, buildEdge: 1025})
+            property var initial
+            property bool initialPending: false
+            terrain: {
+                const x = draft.width - 1, z = draft.depth - 1
+                const ratio = (draft.buildEdge - 1) / Math.max(1, x, z)
+                const w = x ? Math.max(2, Math.round(x * ratio) + 1) : 1
+                const d = z ? Math.max(2, Math.round(z * ratio) + 1) : 1
+                return Object.assign({}, draft, {buildWidth: w, buildDepth: d, rise: draft.high - draft.low,
+                                                spacingX: x / Math.max(1, w - 1), spacingZ: z / Math.max(1, d - 1)})
+            }
+            onScrubStarted: { initial = draft; initialPending = pending }
+            onScrubFinished: cancelled => { if (cancelled) { draft = initial; pending = initialPending } }
+            onEditRequested: function(key, nextValue) {
+                const options = Object.assign({}, draft)
+                options[key] = nextValue
+                draft = options
+                if (key !== "previewEdge") pending = true
+            }
+            onBuildRequested: pending = false
+        }
         WB.RecentFileActions {
             Layout.alignment: Qt.AlignRight
             onOpenRequested: result.text = openHint

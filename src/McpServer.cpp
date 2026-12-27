@@ -170,13 +170,16 @@ QJsonArray toolList() {
     add("terrain_graph",
         "Inspect loaded terrain assets and node_types or pass id to read its editable graph. "
         "Use expected_revision with stage (id and graph), build (id, uses latest draft) or create "
-        "(preset 1-10, including 7 shelf, 8 islands, 9 basalt, 10 lava rift). Optional edge 32-16384. "
+        "(preset 1-10, including 7 shelf, 8 islands, 9 basalt, 10 lava rift). Optional edge 2-16384, defaults to stored buildEdge. Inspect reports scale, pending and states. "
         "Build/create return job_id. Use status/cancel with that job_id for terrain builds. "
         "Check state=completed and re-read revision before editing. Cancel preserves the last successful build.",
         {{"action",str},{"id",str},{"job_id",str},{"preset",integer},{"edge",integer},
          {"graph",QJsonObject{{"type","object"}}},{"expected_revision",revision}},{"action"},false);
     add("terrain_instance",
         "Atomically adjust an existing heightmap instance. Inspect world_info.terrain_instances first. "
+        "Loaded terrain assets also accept edits by terrain_graph id. Set previewEdge (32..2049), "
+        "buildEdge (2..16384), sampleX/sampleZ (integer block offsets +/-2000000, independent of placement). "
+        "Rebuild when pending. One transaction rejects invalid fields together. "
         "Set changes.inverted to a boolean to reflect relief around low + y. "
         "changes may contain x,y,z,rotationX/Y/Z (-180..180),scaleX/Y/Z (1..1600 "
         "percent),width,depth,low,high,blend (0 replace,1 add,2 max,3 min,4 smart maximum or smart minimum when inverted),opacity (0..100),"

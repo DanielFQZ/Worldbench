@@ -82,7 +82,9 @@ inline QVariantMap invalidGraph(const QJsonObject &graph) {
     return result;
 }
 
-inline QVariantMap terrainStates(const TerrainInstance &t, bool failed = false) {
+inline QVariantMap terrainStates(const TerrainInstance &t, bool failed = false,int sea=12) {
+    const auto now=t.sampling(sea);
+    const bool dirtyScale=t.scalePending(sea);
     const auto recipe = terrainRecipe(t);
     const auto &current = t.draft.isEmpty() ? recipe : t.draft;
     QString error;
@@ -104,6 +106,8 @@ inline QVariantMap terrainStates(const TerrainInstance &t, bool failed = false) 
         const bool output = node.type.startsWith("output_");
         bool invalid = (output && !node.inputs.contains("value")) || missingBitmap(node.type, node.parameters);
         bool dirty = !active.contains(id) || !available.contains(id) || node != baked.value(id);
+        if(dirtyScale && terrainDependencies(node.type,node.parameters,now)!=
+                        terrainDependencies(node.type,node.parameters,t.builtScale))dirty=true;
         for (const auto &source : node.inputs) {
             const auto state = visit(source);
             invalid |= state == "error";

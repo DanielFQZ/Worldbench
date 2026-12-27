@@ -125,12 +125,29 @@ void Editor::refreshTerrainSolo() {
     solo->refreshTerrainCells();
     m_soloWorld = std::move(solo);
 }
+QJsonObject Editor::terrainScaleInfo(const wb::TerrainInstance &i) const {
+    const auto size=i.gridSize();
+    const auto preview=i.gridSize(i.previewEdge);
+    auto spacing=[](int footprint,int percent,int samples) {
+        return samples>1?(footprint-1)*percent/(100.*(samples-1)):0.;
+    };
+    return {{"previewEdge",i.previewEdge},{"buildEdge",i.targetEdge()},
+            {"sampleX",i.sampleX},{"sampleZ",i.sampleZ},
+            {"width",i.width},{"depth",i.depth},{"low",i.low},{"high",i.high},
+            {"buildWidth",size.width()},{"buildDepth",size.height()},
+            {"previewWidth",preview.width()},{"previewDepth",preview.height()},
+            {"spacingX",spacing(i.width,i.scaleX,size.width())},
+            {"spacingZ",spacing(i.depth,i.scaleZ,size.height())},
+            {"rise",(i.high-i.low)*i.scaleY/100.},{"base",i.low+i.y},
+            {"pending",!i.draft.isEmpty() || i.scalePending(m_world.seaLevel)}};
+}
+
 QVariantMap Editor::terrainDetails() const {
     const int index = selectedTerrainIndex();
     if (index < 0)
         return {{"valid", false}};
     const auto &i = m_world.heights.instances[index];
-    return {{"valid", true},
+    QVariantMap result{{"valid", true},
             {"libraryOnly", i.libraryOnly},
             {"id", i.id},
             {"name", i.name},
@@ -167,6 +184,8 @@ QVariantMap Editor::terrainDetails() const {
                 m_world.heights.instances.end(), [](const auto &t) { return !t.libraryOnly; })},
             {"canDown", !i.libraryOnly && std::any_of(m_world.heights.instances.begin(),
                 m_world.heights.instances.begin() + index, [](const auto &t) { return !t.libraryOnly; })}};
+    result.insert(terrainScaleInfo(i).toVariantMap());
+    return result;
 }
 void Editor::commitTerrain(std::vector<wb::TerrainInstance> next, const QString &label, const QString &createdId) {
     if (assetBusy())
@@ -326,95 +345,89 @@ void Editor::setTerrainOptions(const QVariantMap &values) {
     const int index = selectedTerrainIndex();
     if (index < 0 || (m_terrainStart ? paintBlocked() : assetBusy()))
         return;
-    auto next = m_world.heights.instances;
-    auto &i = next[index];
-    for (auto it = values.begin(); it != values.end(); ++it) {
-        const auto key = it.key();
-        const auto value = it.value();
-        if (key == "enabled")
-            i.enabled = value.toBool();
-        else if (key == "inverted" && value.metaType().id() == QMetaType::Bool)
-            i.inverted = value.toBool();
-        else if (key == "name")
-            i.name = value.toString().trimmed();
-        else {
-            bool ok = false;
-            double number = value.toDouble(&ok);
-            if (!ok || !std::isfinite(number) || number != std::floor(number) || std::abs(number) > 2000000)
-                return;
-            int n = int(number);
-            if (key == "x")
-                i.x = n;
-            else if (key == "z")
-                i.z = n;
-            else if (key == "centerX")
-                i.x = n - (i.width - 1) / 2;
-            else if (key == "centerZ")
-                i.z = n - (i.depth - 1) / 2;
-            else if (key == "y")
-                i.y = n;
-            else if (key == "width")
-                i.width = n;
-            else if (key == "depth")
-                i.depth = n;
-            else if (key == "low")
-                i.low = n;
-            else if (key == "high")
-                i.high = n;
-            else if (key == "blend")
-                i.blend = n;
-            else if (key == "opacity")
-                i.opacity = n;
-            else if (key == "feather")
-                i.feather = n;
-            else if (key == "blendSmoothness")
-                i.blendSmoothness = n;
-            else if (key == "blendEdge")
-                i.blendEdge = n;
-            else if (key == "rotationX")
-                i.rotationX = n;
-            else if (key == "rotationY")
-                i.rotationY = n;
-            else if (key == "rotationZ")
-                i.rotationZ = n;
-            else if (key == "scaleX")
-                i.scaleX = n;
-            else if (key == "scaleY")
-                i.scaleY = n;
-            else if (key == "scaleZ")
-                i.scaleZ = n;
-            else
-                return;
+    QString error;
+    if(!changeTerrain(index,QJsonObject::fromVariantMap(values),error))emit failure(error);
+}
+
+bool Editor::changeTerrain(int index,const QJsonObject &values,QString &error) {
+    error="地貌实例参数或标识不合法";
+    if(index<0 || index>=int(m_world.heights.instances.size()) || values.isEmpty() ||
+       (values.contains("centerX") && values.contains("x")) ||
+       (values.contains("centerZ") && values.contains("z")))return false;
+    auto next=m_world.heights.instances;
+    auto &i=next[index];
+    static const QHash<QString,int wb::TerrainInstance::*> numbers{
+        {"x",&wb::TerrainInstance::x},
+        {"z",&wb::TerrainInstance::z},
+        {"y",&wb::TerrainInstance::y},
+        {"width",&wb::TerrainInstance::width},
+        {"depth",&wb::TerrainInstance::depth},
+        {"low",&wb::TerrainInstance::low},
+        {"high",&wb::TerrainInstance::high},
+        {"blend",&wb::TerrainInstance::blend},
+        {"opacity",&wb::TerrainInstance::opacity},
+        {"feather",&wb::TerrainInstance::feather},
+        {"blendSmoothness",&wb::TerrainInstance::blendSmoothness},
+        {"blendEdge",&wb::TerrainInstance::blendEdge},
+        {"rotationX",&wb::TerrainInstance::rotationX},
+        {"rotationY",&wb::TerrainInstance::rotationY},
+        {"rotationZ",&wb::TerrainInstance::rotationZ},
+        {"scaleX",&wb::TerrainInstance::scaleX},
+        {"scaleY",&wb::TerrainInstance::scaleY},
+        {"scaleZ",&wb::TerrainInstance::scaleZ},
+        {"previewEdge",&wb::TerrainInstance::previewEdge},
+        {"buildEdge",&wb::TerrainInstance::buildEdge},
+        {"sampleX",&wb::TerrainInstance::sampleX},
+        {"sampleZ",&wb::TerrainInstance::sampleZ},
+    };
+    for(auto it=values.constBegin();it!=values.constEnd();++it) {
+        const auto key=it.key();
+        const auto v=it.value();
+        if(key=="enabled" || key=="inverted") {
+            if(!v.isBool())return false;
+            (key=="enabled"?i.enabled:i.inverted)=v.toBool();
+        } else if(key=="name") {
+            if(!v.isString())return false;
+            i.name=v.toString().trimmed();
+        } else {
+            const int n=v.toInt(INT_MIN);
+            if(!v.isDouble() || n < -2000000 || n>2000000 || (key=="buildEdge" && n<2))return false;
+            if(key=="centerX" || key=="centerZ")continue;
+            const auto field=numbers.value(key,nullptr);
+            if(!field)return false;
+            i.*field=n;
         }
     }
+    if(values.contains("centerX"))i.x=values["centerX"].toInt()-(i.width-1)/2;
+    if(values.contains("centerZ"))i.z=values["centerZ"].toInt()-(i.depth-1)/2;
+    if(!wb::validateTerrain(next,error))return false;
     if (!m_terrainStart || values.contains("name") || values.contains("enabled")) {
+        const auto revision=m_revision;
+        if(next==m_world.heights.instances)return true;
         commitTerrain(std::move(next), "已调整地貌实例");
-        return;
+        return revision!=m_revision;
     }
     if (next == m_world.heights.instances)
-        return;
-    QString error;
-    if (!wb::validateTerrain(next, error)) {
-        emit failure(error);
-        return;
-    }
+        return true;
     const auto bounds = m_world.heights.instances[index].bounds();
     m_world.heights.instances.swap(next);
     if (hasProjectedVoxels(m_world)) {
         try { m_world.refreshTerrainCells(); }
-        catch (const std::exception &e) { m_world.heights.instances.swap(next); emit failure(QString::fromUtf8(e.what())); return; }
+        catch (const std::exception &e) { m_world.heights.instances.swap(next); error=QString::fromUtf8(e.what()); return false; }
     }
     refreshTerrainSolo();
     ++m_revision;
     if (m_world.heights.instances[index].libraryOnly) {
         emit changed();
-        return;
+        emit placementChanged();
+        return true;
     }
     invalidateTerrainBounds(bounds);
     invalidateTerrainBounds(m_world.heights.instances[index].bounds());
     m_farDirty = true;
     queueEditMesh();
     emit placementChanged();
+    return true;
 }
 void Editor::beginTerrainEdit() {
     if (!canDragTerrain())
@@ -655,7 +668,7 @@ QVariantMap Editor::terrainGraph(const QString &id) const {
     return {};
 }
 bool Editor::terrainPending(const QString &id) const {
-    for(auto &i:m_world.heights.instances)if(i.id==id)return !i.draft.isEmpty();
+    for(auto &i:m_world.heights.instances)if(i.id==id)return !i.draft.isEmpty() || i.scalePending(m_world.seaLevel);
     return false;
 }
 QVariantMap Editor::graphBuildStates(const QString &id, bool terrain) const {
@@ -664,7 +677,7 @@ QVariantMap Editor::graphBuildStates(const QString &id, bool terrain) const {
             if (instance.id != id) continue;
             const bool failed = m_terrainJob["kind"] == "terrain" && m_terrainJob["id"] == id &&
                 m_terrainJob["state"] == "failed" && m_terrainJob["source_revision"].toDouble() == double(m_revision);
-            return wb::graphbuild::terrainStates(instance, failed);
+            return wb::graphbuild::terrainStates(instance, failed,m_world.seaLevel);
         }
     } else if (const auto *graph = wb::libraryGraph(m_world.creation, id)) {
         return wb::graphbuild::pcgStates(*graph);
@@ -792,8 +805,9 @@ void Editor::generateTerrain(const QString &id,const QVariantMap &graph,int styl
     emit terrainBuildProgress(0,"检查地形图与输入");
     using Result=std::pair<wb::TerrainInstance,QString>;
     auto *job=new QFutureWatcher<Result>(this);
-    connect(job,&QFutureWatcher<Result>::finished,this,[this,job,source,id,revision,stop]{
+    connect(job,&QFutureWatcher<Result>::finished,this,[this,job,source,id,revision,stop,scene=activeSceneId()]{
         job->deleteLater();
+        if(m_generationStop!=stop)return;
         auto finish=[&](bool ok,QString message) {
             m_generationStop.reset();
             emit generationChanged();
@@ -802,7 +816,7 @@ void Editor::generateTerrain(const QString &id,const QVariantMap &graph,int styl
         if(stop->load()){finish(false,"已取消，保留上次构建");return;}
         auto result=job->result();
         if (!result.second.isEmpty()) {finish(false,result.second);return;}
-        if (m_revision!=revision || commandBusy()) {finish(false,"工程已改变，已丢弃过期结果");return;}
+        if (m_revision!=revision || scene!=activeSceneId() || commandBusy()) {finish(false,"工程已改变，已丢弃过期结果");return;}
         emit terrainBuildProgress(97,"验证资产并更新地形");
         auto next=m_world.heights.instances;
         if (id.isEmpty()) next.push_back(result.first);
@@ -812,7 +826,10 @@ void Editor::generateTerrain(const QString &id,const QVariantMap &graph,int styl
             *found=result.first;
             if(source.libraryOnly)for(auto &copy:next)if(copy.librarySourceId==source.id &&
                 copy.image && source.image && (copy.image==source.image || *copy.image==*source.image) &&
-                copy.draft.isEmpty() && copy.recipe==source.recipe) {
+                copy.draft.isEmpty() && copy.recipe==source.recipe &&
+                copy.sampling(m_world.seaLevel)==source.sampling(m_world.seaLevel)) {
+                copy.buildEdge=result.first.buildEdge;
+                copy.builtScale=result.first.builtScale;
                 copy.image=result.first.image;
                 copy.original=result.first.original;
                 copy.recipe=result.first.recipe;
@@ -825,7 +842,7 @@ void Editor::generateTerrain(const QString &id,const QVariantMap &graph,int styl
         }
         commitTerrain(std::move(next),"地形生成完成",id.isEmpty()?source.id:QString{});
         for (auto &t:m_world.heights.instances) if (t.id==source.id && t.recipe==result.first.recipe &&
-            t.draft.isEmpty() && t.image && *t.image==*result.first.image) {
+            t.draft.isEmpty() && t.builtScale==result.first.builtScale && t.image && *t.image==*result.first.image) {
             finish(true,QString("构建完成 · %1 × %2").arg(t.image->width).arg(t.image->depth));
             if (id.isEmpty()) {setSelectedNode(source.id); emit terrainCreated(source.id);}
             return;
@@ -847,6 +864,10 @@ void Editor::generateTerrain(const QString &id,const QVariantMap &graph,int styl
 }
 bool Editor::exportTerrainImage(const QString &id,const QUrl &url) {
     for (auto &t:m_world.heights.instances) if (t.id==id && t.image && url.isLocalFile()) {
+        if(t.scalePending(m_world.seaLevel)) {
+            emit failure("地形尺度待构建，请先在地形编辑器中构建再导出");
+            return false;
+        }
         auto &data=*t.image;
         QImage image(data.width,data.depth,QImage::Format_Grayscale16);
         if (image.isNull()) break;

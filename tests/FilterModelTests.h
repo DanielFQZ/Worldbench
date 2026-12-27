@@ -35,6 +35,8 @@ inline void filterModelChecks() {
     for(int z=0;z<h;++z)for(int x=0;x<w;++x)source[z*w+x]=float(z*2)/64;
     run("slope",{{"min",.499},{"max",.501},{"feather",0}});
     require(flat(1),"45 degree slope includes both one-sided edges");
+    run("slope",{{"rawGradient",1}});
+    require(flat(17./16),"raw gradient uses samples per span independently on Z");
     run("roughness",{{"radius",4}});
     require(flat(0),"inclined plane is smooth");
     run("curvature",{{"radius",4}});

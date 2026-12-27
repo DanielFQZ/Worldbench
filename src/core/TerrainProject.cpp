@@ -44,6 +44,9 @@ QJsonObject saveTerrain(const std::vector<TerrainInstance> &instances, bool inli
                                        : QJsonValue(QJsonValue::Undefined)},
                                    {"draft", i.draft},
                                    {"recipe", i.recipe},
+                                   {"previewEdge", i.previewEdge}, {"buildEdge", i.buildEdge},
+                                   {"sampleX", i.sampleX}, {"sampleZ", i.sampleZ},
+                                   {"builtScale", i.builtScale},
                                    {"x", i.x},
                                    {"z", i.z},
                                    {"y", i.y},
@@ -203,6 +206,23 @@ bool loadTerrain(const QJsonObject &o, std::vector<TerrainInstance> &out, QStrin
         i.scaleX = a["scaleX"].toInt(100);
         i.scaleY = a["scaleY"].toInt(100);
         i.scaleZ = a["scaleZ"].toInt(100);
+        for (auto key : {"previewEdge","buildEdge","sampleX","sampleZ"})
+            if (a.contains(key) && !integer(a[key],-2000000,2000000)) return fail();
+        i.previewEdge=a["previewEdge"].toInt(192);
+        i.buildEdge=a["buildEdge"].toInt();
+        i.sampleX=a["sampleX"].toInt();
+        i.sampleZ=a["sampleZ"].toInt();
+        if(a.contains("builtScale") && !a["builtScale"].isObject()) return fail();
+        i.builtScale=a["builtScale"].toObject();
+        if(!i.builtScale.isEmpty()) {
+            if(i.width<1 || i.width>16384 || i.depth<1 || i.depth>16384 ||
+               i.low < -63 || i.high>318 || i.low>i.high)return fail();
+            const auto geometry=i.sampling(0);
+            if(i.builtScale.size()!=geometry.size()) return fail();
+            for(auto it=geometry.begin();it!=geometry.end();++it)
+                if(!integer(i.builtScale[it.key()],-30000000,30000000))return fail();
+            if (!i.image || i.builtScale["nx"]!=i.image->width || i.builtScale["nz"]!=i.image->depth) return fail();
+        }
         upgradeTerrainGraph(i);
         next.push_back(std::move(i));
     }

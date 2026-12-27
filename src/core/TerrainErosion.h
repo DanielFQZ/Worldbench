@@ -26,18 +26,19 @@ struct GridMetric {
         return (w>1 && (!x || x==w-1)?.5:1.)*(h>1 && (!z || z==h-1)?.5:1.);
     }
     double weight(int k) const {return weight(k%w,k/w);}
-    template<class F> void adjacent(int x,int z,F f) const {
+    template<class F> void adjacent(int x,int z,int step,F f) const {
         const int k=z*w+x;
-        if(x && z && x<w-1 && z<h-1) {
-            for(int j=0;j<8;++j)f(k+offsets[j],distance[j]);
+        if(x>=step && z>=step && x<w-step && z<h-step) {
+            for(int j=0;j<8;++j)f(k+step*offsets[j],step*distance[j]);
         } else {
             int j=0;
             for(int b=-1;b<=1;++b) for(int a=-1;a<=1;++a) if(a || b) {
-                if(x+a>=0 && x+a<w && z+b>=0 && z+b<h)f(k+offsets[j],distance[j]);
+                if(x+a*step>=0 && x+a*step<w && z+b*step>=0 && z+b*step<h)f(k+step*offsets[j],step*distance[j]);
                 ++j;
             }
         }
     }
+    template<class F> void adjacent(int x,int z,F f) const {adjacent(x,z,1,f);}
 };
 
 // The mobile stock is cut out of the surface. Its thickness may change
@@ -66,74 +67,72 @@ inline void weather(const Op &o,const GridMetric &metric,const Grid *hard) {
         mobile[i]*=float(unit((*stock)[i]));
     }
     o.out=*o.src;
+    // Keep the number of updates fixed. Wider stencils shed debris from
+    // long slopes first. The last updates settle local, single-cell talus.
+    int levels=1;
+    const double reach=std::min((o.w-1)*dx,(o.h-1)*dz)/16.;
+    while(levels<duration && (1<<levels)*std::max(dx,dz)<=reach)++levels;
+    bool barriers=false;
+    if(o.mask && levels>1)for(size_t k=0;k<size;++k) {
+        if((k&16383)==0 && o.stop.load())return;
+        if((*o.mask)[k]<=0) {barriers=true;break;}
+    }
+    const double normalization=2./dx+2./dz+4./std::hypot(dx,dz);
     for(int pass=0;pass<duration && strength>0;++pass) {
         if(o.stop.load())return;
-        // Each stripe writes only its own deltas, recomputing the one-cell
-        // halo against the same previous surface as the neighbouring stripe.
-        bands(o.w,o.h,[&](int begin,int end){
-            const int lo=begin*o.w,hi=end*o.w;
-            std::fill(delta.begin()+lo,delta.begin()+hi,0.f);
-            for(int z=std::max(0,begin-1);z<std::min(o.h,end+1);++z) {
-                if(o.stop.load())return;
-                for(int x=0;x<o.w;++x) {
-                    const int k=z*o.w+x;
-                    const double amount=strength*unit(readAt(o.mask,k,1));
-                    if(amount==0)continue;
-                    double pressure=0,exposure=0,potential=0,flux[8];
-                    int receivers[8],count=0;
-                    metric.adjacent(x,z,[&](int b,double dist){
-                        const double drop=o.out[k]-o.out[b];
-                        if(drop<=0)return;
-                        const double excess=std::max(0.,drop-repose*dist);
-                        const double slip=excess+creep*std::min(drop,double(mobile[k]));
-                        const double drive=slip*unit(readAt(o.mask,b,1))/dist;
-                        if(drive<=0)return;
-                        potential=std::max(potential,slip);
-                        flux[count]=drive;
-                        receivers[count++]=b;
-                        pressure+=drive;
-                        exposure=std::max(exposure,excess);
-                    });
-                    if(!count)continue;
-                    const double fracture=std::max(0.,exposure-mobile[k])*production*
-                                          (1.-unit(readAt(hard,k)))*amount*.25;
-                    const double available=mobile[k]+fracture;
-                    const double transfer=std::min(available,potential*amount*.375);
-                    if(k>=lo && k<hi) {
-                        // The parent surface is revised after the barrier.
-                        // Do not write mobile here: neighbouring stripes may
-                        // still be reading it for their own halo.
-                        delta[k]-=float(transfer);
-                    }
-                    for(int i=0;i<count;++i) {
-                        const int b=receivers[i];
-                        if(b>=lo && b<hi) {
-                            const double received=transfer*flux[i]/pressure*retention*
-                                unit(readAt(deposit,b,1))*metric.weight(x,z)/metric.weight(b);
-                            delta[b]+=float(received);
-                        }
-                    }
-                }
+        const int step=1<<std::max(0,levels-1-pass*(levels+1)/duration);
+        auto visible=[&](int from,int to) {
+            if(!o.mask)return true;
+            if(!barriers || step==1)return (*o.mask)[to]>0;
+            const int stride=(to-from)/step;
+            for(int i=from+stride;i!=to;i+=stride)if((*o.mask)[i]<=0)return false;
+            return (*o.mask)[to]>0;
+        };
+        // Produce debris against a single, immutable height field.
+        if(production>0)bands(o.w,o.h,[&](int begin,int end){
+            for(int z=begin;z<end && !o.stop.load();++z)for(int x=0;x<o.w;++x) {
+                const int k=z*o.w+x;
+                const double rate=production*strength*unit(readAt(o.mask,k,1))*
+                                  (1.-unit(readAt(hard,k)));
+                if(rate<=0)continue;
+                double exposure=0;
+                metric.adjacent(x,z,step,[&](int b,double dist){
+                    const double excess=o.out[k]-o.out[b]-repose*dist;
+                    if(excess>exposure && visible(k,b))exposure=excess;
+                });
+                mobile[k]+=float(std::max(0.,exposure-mobile[k])*rate);
             }
         });
-        // Convert exposed bedrock into debris before changing any height.
+        if(o.stop.load())return;
+        // Both endpoints evaluate the same face. Convex directional
+        // weights bound the height even where all eight neighbours feed
+        // the same pit. Exchange uses the smaller of the two cell areas.
         bands(o.w,o.h,[&](int begin,int end){
             for(int z=begin;z<end && !o.stop.load();++z)for(int x=0;x<o.w;++x) {
                 const int k=z*o.w+x;
-                double exposure=0;
-                metric.adjacent(x,z,[&](int b,double dist){
-                    if(readAt(o.mask,b,1)>0)
-                        exposure=std::max(exposure,o.out[k]-o.out[b]-repose*dist);
+                const double area=metric.weight(x,z);
+                double change=0;
+                metric.adjacent(x,z,step,[&](int b,double dist){
+                    const bool outgoing=o.out[k]>o.out[b];
+                    const int from=outgoing?k:b,to=outgoing?b:k;
+                    if(mobile[from]<=0)return;
+                    const double drop=o.out[from]-o.out[to];
+                    const double unstable=std::max(0.,drop-repose*dist);
+                    const double slip=unstable+(step==1?creep*(drop-unstable):0.);
+                    if(slip<=0 || !visible(from,to))return;
+                    const double amount=std::min(double(mobile[from]),strength*slip)*
+                        unit(readAt(o.mask,from,1))*unit(readAt(o.mask,to,1));
+                    const double flux=amount*step/(normalization*dist)*std::min(area,metric.weight(b));
+                    change+=outgoing?-flux:flux*retention*unit(readAt(deposit,k,1));
                 });
-                const double fracture=std::max(0.,exposure-mobile[k])*production*
-                    (1.-unit(readAt(hard,k)))*strength*unit(readAt(o.mask,k,1))*.25;
-                mobile[k]=float(std::max(0.,mobile[k]+fracture+delta[k]));
+                delta[k]=float(change/area);
             }
         });
         if(o.stop.load())return;
         for(size_t k=0;k<size;++k) {
             if((k&16383)==0 && o.stop.load())return;
             o.out[k]+=delta[k];
+            mobile[k]=std::max(0.f,mobile[k]+delta[k]);
         }
     }
     if(field==1)o.out.swap(mobile);
@@ -151,7 +150,14 @@ inline void parcels(const Op &o,const GridMetric &m,Grid &soil,Grid &process,
     const double strength=unit(o.num("particleShare",.35))*unit(o.num("strength",.45));
     const double reach=std::max(0.,o.num("pathLength",24));
     if(strength<=0 || reach<=0 || o.w<3 || o.h<3)return;
-    const int scales=std::clamp(int(o.num("scales",3)),1,5);
+    // The requested count is a ceiling. A footprint has to fit both the
+    // raster and the physical trip before it can share the rainfall.
+    int scales=std::clamp(int(o.num("scales",3)),1,5);
+    while(scales>1) {
+        const int radius=1<<(scales-1);
+        if(radius<std::min(o.w,o.h) && radius*std::max(m.scale.dx,m.scale.dz)<=reach)break;
+        --scales;
+    }
     const int field=int(o.num("field"));
     const double settle=unit(o.num("depositRate",.25)),transport=unit(o.num("transport",1));
     const double resistant=1.-unit(o.num("bedStrength",.75));
@@ -159,7 +165,6 @@ inline void parcels(const Op &o,const GridMetric &m,Grid &soil,Grid &process,
     const double dx=m.scale.dx,dz=m.scale.dz;
     for(int level=scales-1;level>=0;--level) {
         const int r=1<<level,spacing=4*r;
-        if(r>=std::min(o.w,o.h))continue;
         const double pitch=r*std::min(dx,dz);
         const int steps=std::min(48,int(std::ceil(std::min(48.,reach/pitch))));
         const unsigned salt=seed+unsigned(level)*0xc2b2ae35u;
@@ -248,8 +253,19 @@ inline void hydraulic(const Op &o,const GridMetric &metric,const Grid *hard) {
     const double strength=unit(o.num("strength",.45));
     const double transport=unit(o.num("transport",1));
     const double settling=unit(o.num("depositRate",.25));
+    const double travel=std::max(0.,o.num("pathLength",24));
     const double rise=metric.scale.rise;
     const double area=metric.scale.dx*metric.scale.dz;
+    const double pitch=std::sqrt(area);
+    const double carryLength=std::max(1.,travel/pitch);
+    // Settling is a fraction per trip. Compose the survival fraction
+    // along each physical segment, including diagonals on stretched maps.
+    const auto segment=[&](double length) {
+        return length<travel?1.-std::pow(1.-settling,length/travel):settling;
+    };
+    const double diagonal=std::hypot(metric.scale.dx,metric.scale.dz);
+    const double dropX=segment(metric.scale.dx),dropZ=segment(metric.scale.dz);
+    const double dropDiagonal=segment(diagonal);
     const bool diagnostic=field!=0 && field!=4;
     const double rockRate=1.-unit(o.num("bedStrength",.75));
     // Heap and routed flow have disjoint lifetimes. The flood uses 5 grids
@@ -275,34 +291,57 @@ inline void hydraulic(const Op &o,const GridMetric &metric,const Grid *hard) {
             const double local=metric.weight(k);
             const double discharge=basin.flow[k];
             const double q=discharge*area;
-            double gradient=0,fall=0;
+            double gradient=0,fall=0,deposit=settling;
             if(b>=0) {
-                const double length=std::hypot((k%o.w-b%o.w)*metric.scale.dx,
-                                               (k/o.w-b/o.w)*metric.scale.dz);
+                const int offset=std::abs(b-k);
+                const double length=offset==1?metric.scale.dx:offset==o.w?metric.scale.dz:diagonal;
+                deposit=offset==1?dropX:offset==o.w?dropZ:dropDiagonal;
                 fall=std::max(0.,double(o.out[k])-o.out[b]);
                 gradient=fall*rise/length;
             }
             const double mask=unit(readAt(o.mask,k,1));
             const double speed=gradient/std::sqrt(1.+gradient*gradient);
-            const double capacity=strength*std::sqrt(q)*speed/rise;
+            const double capacity=strength*std::sqrt(q)*speed/rise*carryLength;
             const double load=suspended[k]/local;
             const double demand=std::max(0.,capacity-load)*mask;
-            const double limit=std::min(demand,fall*.25);
+            const double limit=std::min(demand,fall*strength);
             const double loose=std::min(limit,double(soil[k]));
             const double scour=loose+(limit-loose)*(1.-unit(readAt(hard,k)))*rockRate;
             const double available=load+scour;
             const double still=std::max(0.,available-capacity);
             // Sediment surviving an outlet is exported. A closed pit catches
             // sediment according to settling, with excess able to overflow.
-            const double placed=mask*settling*(still+(available-still)*(1.-transport));
+            const double requested=mask*deposit*(still+(available-still)*(1.-transport));
+            // Refill the cut plus at most one pitch of new relief.
+            // Reuse the flood buffers for free storage and routed load.
+            const double room=scour+mask*pitch/rise;
+            const double placed=std::min(requested,room);
+            basin.filled[k]=float((room-placed)*local);
             const double carried=std::max(0.,available-placed);
             soil[k]=float(soil[k]-loose+placed);
             o.out[k]+=float(placed-scour);
             if(b>=0)suspended[b]+=float(carried*local);
+            basin.flow[k]=float((b>=0?carried:requested-placed)*local);
             if(field==1)process[k]=float(unit(std::log1p(q/area)/std::log1p(double(size))));
             if(field==2)process[k]+=float(scour);
             if(field==3)process[k]+=float(placed);
             if(field==5)process[k]+=float(scour-loose);
+        }
+        // When an outlet cannot hold the retained sediment, assign its
+        // excess to tributaries in proportion to what they delivered.
+        // Each cell can always take back its own cut. The parent fraction
+        // replaces the incoming load once all children have routed.
+        for(size_t pos=0;pos<size;++pos) {
+            if((pos&8191)==0 && o.stop.load())return;
+            const int k=basin.order[pos],b=down[k];
+            const double incoming=suspended[k];
+            const double excess=basin.flow[k]*(b>=0?suspended[b]:1.f);
+            const double stored=std::min(excess,double(basin.filled[k]));
+            suspended[k]=incoming>0?float(unit((excess-stored)/incoming)):0.f;
+            const float depth=float(stored/metric.weight(k));
+            soil[k]+=depth;
+            o.out[k]+=depth;
+            if(field==3)process[k]+=depth;
         }
     }
     if(field==4)o.out.swap(soil);

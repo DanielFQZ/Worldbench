@@ -276,6 +276,9 @@ bool Editor::resolveSceneLinks(SceneBook &book, wb::World &w, QString &error) {
         for (const auto &source:payload.heights.instances) {
             for (auto &instance:w.heights.instances) {
                 if (source.id!=key || instance.librarySourceId!=key || !instance.draft.isEmpty()) continue;
+                if(instance.sampling(w.seaLevel)!=source.sampling(w.seaLevel) ||
+                   source.scalePending(w.seaLevel))continue;
+                instance.builtScale=source.builtScale;
                 instance.image=source.image;
                 instance.original=source.original;
                 instance.recipe=source.recipe;

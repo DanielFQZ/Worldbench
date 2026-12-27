@@ -102,6 +102,8 @@ void terrainDesignChecks() {
             QJsonObject params{{"field",2},{"scale",54},{"seed",984},{"jitter",.92},{"octaves",3},{"persistence",.5}};
             Op op{383,127,stop,params,{},nullptr,nullptr,cpu,1ull<<30,error,0,128,12};
             op.dx=strip.stepX;op.dz=strip.stepZ;
+            op.sampleX=.5*(op.w-1)*op.dx;
+            op.sampleZ=.5*(op.h-1)*op.dz;
             check(landforms("voronoi",op),"CPU Voronoi reference");
             float maxError=0;
             for(size_t k=0;k<cpu.size();++k)maxError=std::max(maxError,std::abs(cpu[k]-gpu[k]));

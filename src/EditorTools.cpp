@@ -585,6 +585,8 @@ QJsonObject Editor::worldInfo() const {
                                    {"edited_columns", i.edits ? int(i.edits->heights.size()) : 0},
                                    {"edited_cells", i.edits ? int(i.edits->cells.size()) : 0},
                                    {"source", i.sourceName},
+                                   {"scale",terrainScaleInfo(i)},
+                                   {"pending",terrainPending(i.id)},
                                    {"mask", i.maskName}});
     QJsonArray sculptLayers;
     for (const auto &l : m_world.heights.layers)
@@ -741,11 +743,13 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
                 if(graph.isEmpty())throw std::runtime_error("找不到已载入的地形");
                 result["graph"]=QJsonObject::fromVariantMap(graph);
                 result["pending"]=terrainPending(id);
+                for(const auto &i:m_world.heights.instances)if(i.id==id)result["scale"]=terrainScaleInfo(i);
+                result["states"]=QJsonObject::fromVariantMap(graphBuildStates(id,true));
             } else {
                 QJsonArray loaded;
                 for(const auto &t:m_world.heights.instances)
                     loaded.append(QJsonObject{{"id",t.id},{"name",t.name},{"library",t.libraryOnly},
-                        {"pending",!t.draft.isEmpty()},{"width",t.image?t.image->width:0},{"depth",t.image?t.image->depth:0}});
+                        {"pending",terrainPending(t.id)},{"scale",terrainScaleInfo(t)},{"width",t.image?t.image->width:0},{"depth",t.image?t.image->depth:0}});
                 result["assets"]=loaded;
                 result["node_types"]=wb::terrainCatalog();
             }
@@ -924,7 +928,7 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
                 throw std::runtime_error(error.isEmpty()?"地形草稿未提交，请核对标识和连线":error.toUtf8().constData());
             return {{"revision",double(m_revision)},{"id",id},{"pending",terrainPending(id)}};
         }
-        const int edge=args.contains("edge")?integer(args["edge"],32,wb::MaxHeightmapEdge):0;
+        const int edge=args.contains("edge")?integer(args["edge"],2,wb::MaxHeightmapEdge):0;
         if(action=="create" && !args.contains("id") && !args.contains("graph"))
             generateTerrain({}, {},integer(args["preset"],1,10),edge);
         else if(action=="build" && !id.isEmpty() && !args.contains("graph") && !args.contains("preset"))
@@ -1091,72 +1095,11 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
         return worldInfo();
     }
     if (name == "terrain_instance") {
-        auto next = m_world.heights.instances;
-        auto it = std::find_if(next.begin(), next.end(),
-                               [&](const auto &i) { return i.id == args["id"].toString() && !i.libraryOnly; });
-        if (it == next.end() || !args["changes"].isObject() || args["changes"].toObject().isEmpty())
-            throw std::runtime_error("请选择有效实例，并提供非空 changes 对象");
-        const auto changes = args["changes"].toObject();
-        for (auto p = changes.begin(); p != changes.end(); ++p) {
-            const auto key = p.key();
-            if (key == "name") {
-                if (!p.value().isString())
-                    throw std::runtime_error("name 必须为字符串");
-                it->name = p.value().toString().trimmed();
-            } else if (key == "enabled") {
-                if (!p.value().isBool())
-                    throw std::runtime_error("enabled 必须为布尔值");
-                it->enabled = p.value().toBool();
-            } else if (key == "inverted") {
-                if (!p.value().isBool())
-                    throw std::runtime_error("inverted 必须为布尔值");
-                it->inverted = p.value().toBool();
-            } else {
-                const int n = integer(p.value(), -2000000, 2000000);
-                if (key == "x")
-                    it->x = n;
-                else if (key == "z")
-                    it->z = n;
-                else if (key == "y")
-                    it->y = n;
-                else if (key == "rotationX")
-                    it->rotationX = n;
-                else if (key == "rotationY")
-                    it->rotationY = n;
-                else if (key == "rotationZ")
-                    it->rotationZ = n;
-                else if (key == "scaleX")
-                    it->scaleX = n;
-                else if (key == "scaleY")
-                    it->scaleY = n;
-                else if (key == "scaleZ")
-                    it->scaleZ = n;
-                else if (key == "width")
-                    it->width = n;
-                else if (key == "depth")
-                    it->depth = n;
-                else if (key == "low")
-                    it->low = n;
-                else if (key == "high")
-                    it->high = n;
-                else if (key == "blend")
-                    it->blend = n;
-                else if (key == "opacity")
-                    it->opacity = n;
-                else if (key == "feather")
-                    it->feather = n;
-                else if (key == "blendSmoothness")
-                    it->blendSmoothness = n;
-                else if (key == "blendEdge")
-                    it->blendEdge = n;
-                else
-                    throw std::runtime_error("未知地貌属性");
-            }
-        }
+        const auto &all=m_world.heights.instances;
+        const auto it=std::find_if(all.begin(),all.end(),[&](const auto &i){return i.id==args["id"].toString();});
         QString error;
-        if (!wb::validateTerrain(next, error))
+        if(!changeTerrain(int(it-all.begin()),args["changes"].toObject(),error))
             throw std::runtime_error(error.toStdString());
-        commitTerrain(std::move(next), "MCP 调整地貌实例");
         return worldInfo();
     }
     if (name == "redo") {

@@ -593,6 +593,8 @@ class Editor : public QObject {
     bool prepareLibraryNames(wb::CreationState &creation, std::vector<wb::TerrainInstance> &terrains,
                              bool migrate, QString &error) const;
     int selectedTerrainIndex() const;
+    bool changeTerrain(int index,const QJsonObject &patch,QString &error);
+    QJsonObject terrainScaleInfo(const wb::TerrainInstance &instance) const;
     void commitTerrain(std::vector<wb::TerrainInstance> next, const QString &label, const QString &createdId={});
     void commitLayers(std::vector<wb::SculptLayer> next, const QString &label);
     std::unique_ptr<StructureEditor> m_structureEditor;
