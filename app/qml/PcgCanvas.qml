@@ -27,7 +27,7 @@ Rectangle {
     readonly property int maxPullX: 30
     FontMetrics { id: labelMetrics }
     FontMetrics { id: titleMetrics; font.bold: true }
-    readonly property var inputNames: ({supply:qsTr("降雪供给"),domain:qsTr("模拟范围"),sun:qsTr("日照"),a:"A",b:"B",t:qsTr("权重"),mask:qsTr("遮罩"),guide:qsTr("引导图"),dx:qsTr("X 位移"),dz:qsTr("Z 位移"),sample:qsTr("采样图"),angle:qsTr("角度"),amount:qsTr("强度"),noise:qsTr("噪声"),hardness:qsTr("硬度"),deposit:qsTr("堆积"),rain:qsTr("降雨"),preserve:qsTr("保留区"),water:qsTr("水域"),sources:qsTr("源头"),distance:qsTr("岸距"),c:"C",d:"D",value:host.terrainMode?qsTr("高度"):qsTr("数值")})
+    readonly property var inputNames: ({roughness:qsTr("粗糙度"),width:qsTr("宽度"),density:qsTr("密度"),bias:qsTr("偏置"),gain:qsTr("增益"),offset:qsTr("偏移"),period:qsTr("周期"),supply:qsTr("降雪供给"),domain:qsTr("模拟范围"),sun:qsTr("日照"),a:"A",b:"B",t:qsTr("权重"),mask:qsTr("遮罩"),guide:qsTr("引导图"),dx:qsTr("X 位移"),dz:qsTr("Z 位移"),sample:qsTr("采样图"),angle:qsTr("角度"),amount:qsTr("强度"),noise:qsTr("噪声"),hardness:qsTr("硬度"),deposit:qsTr("堆积"),rain:qsTr("降雨"),preserve:qsTr("保留区"),water:qsTr("水域"),sources:qsTr("源头"),distance:qsTr("岸距"),c:"C",d:"D",value:host.terrainMode?qsTr("高度"):qsTr("数值")})
     // Measure the same single-line labels for live nodes and menu placement.
     function cardLayout(n) {
         const spec = host.nodeSpec(n), output = !n.type.startsWith("output_")
@@ -47,7 +47,7 @@ Rectangle {
         // Cap even user-defined macro labels inside the original 256-unit column pitch.
         const width = Math.min(232, Math.ceil(Math.max(minCardWidth, titleMetrics.advanceWidth(title)+64, content+2*cardPadding+2)))
         return {width:width, title:title, labels:labels, inputs:spec.inputs, output:output,
-                compactInset:blockPreview.insetForInputs(spec.inputs.length),
+                compactInset:blockPreview.insetForInputs(Math.max(spec.inputs.length,outputs.length)),
                 outLabel:outLabel, outputs:outputs, outputLabels:outputLabels, summary:summary,
                 portHeight:72 + rowStep * Math.max(0, spec.inputs.length - 1, outputs.length - 1)}
     }

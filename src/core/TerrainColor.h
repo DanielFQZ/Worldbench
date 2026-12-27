@@ -14,7 +14,7 @@ inline double channel(QRgb c,int field) {
 }
 inline bool isRgb(const QString &id,const QJsonObject &p) {
     return ((id=="palette"||id=="image_input")&&p.value("component").toInt(id=="palette"?1:0)==1) ||
-        (id=="switch" && p.value("rgb").toInt()==1);
+        ((id=="switch"||id=="combine"||id=="mix"||id=="multiply"||id=="subtract") && p.value("rgb").toInt()==1);
 }
 constexpr int MaxEmbeddedPng=512*1024;
 bool validBitmap(const QString &token);
@@ -23,5 +23,6 @@ uint64_t bitmapCacheGeneration();
 uint64_t bitmapCacheBytes();
 bool clearBitmapCache(bool wait);
 QString bindBitmap(const QString &path,QString &error,bool embed=false);
+bool composite(const QString &type,const Op &o);
 bool colorFields(const QString &type,const Op &o,uint64_t bitmapGeneration);
 }

@@ -101,6 +101,7 @@ void terrainDesignChecks() {
             Grid cpu(gpu.size());
             QJsonObject params{{"field",2},{"scale",54},{"seed",984},{"jitter",.92},{"octaves",3},{"persistence",.5}};
             Op op{383,127,stop,params,{},nullptr,nullptr,cpu,1ull<<30,error,0,128,12};
+            op.dx=strip.stepX;op.dz=strip.stepZ;
             check(landforms("voronoi",op),"CPU Voronoi reference");
             float maxError=0;
             for(size_t k=0;k<cpu.size();++k)maxError=std::max(maxError,std::abs(cpu[k]-gpu[k]));
@@ -198,6 +199,27 @@ void terrainDesignChecks() {
         check(solveSnow(op,{1,2,16,0},&depth,&cover)&&depth[4]==.25f,"thermal and solar melt");
         p["sunMelt"]=2;
         check(solveSnow(op,{1,2,16,0},&depth,&cover)&&depth[4]==0,"bounded melt");
+    }
+    {
+        auto g=graph("snowpack",{{"snowLine",0},{"thickness",.01},{"iterations",0},{"drift",0}});
+        auto current=graph("snow_world_v1",{{"lineY",-36},{"transition",14.4},{"fallDepth",1.44},{"travel",0}});
+        auto x=base,y=base;
+        check(bakeTerrain(x,g.toJson(),error,stop) && bakeTerrain(y,current.toJson(),error,stop) &&
+              *x.image==*y.image,"historic normalized snow controls run through current solver");
+        Grid left{.35f,.25f},right{.15f,0},out(2);
+        QJsonObject p{{"mode",9}};
+        Op op{2,1,stop,p,[&](const char *k)->const Grid *{
+            return QByteArray(k)=="a"?&left:QByteArray(k)=="b"?&right:nullptr;
+        },nullptr,nullptr,out,4096,error,0,100,0};
+        check(composite("combine",op)&&std::abs(out[0]-7./3)<1.e-5&&out[1]==0,"finite divide and zero");
+        p["mode"]=11;
+        check(composite("combine",op),"extract detail");
+        auto reference=left;
+        left=right;right=out;p["mode"]=12;
+        check(composite("combine",op)&&std::abs(out[0]-reference[0])<1.e-6,"reconstruct detail");
+        p["rgb"]=1;left[0]=float(packed(255,0,0));right[0]=float(packed(0,0,255));
+        check(composite("mix",op)&&qRed(rgb(out[0]))==128&&qBlue(rgb(out[0]))==128&&qGreen(rgb(out[0]))==0,
+              "independent color channels in a mix");
     }
     for(auto item:terrainCatalog()) {
         auto spec=item.toObject();

@@ -154,10 +154,18 @@ QByteArray entityChunk(const QString &path, int cx, int cz) {
 #include "TerrainStressTests.h"
 #include "ContinentsTests.h"
 #include "SeamAtlas.h"
+#include "NaturalModelTests.h"
+#include "GeneratorModelTests.h"
+#include "FilterModelTests.h"
+#include "TerrainGallery.h"
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     QTemporaryDir temp;
     try {
+        if(app.arguments().contains("--terrain-gallery")) {
+            gallery::run(app.arguments().value(app.arguments().indexOf("--terrain-gallery")+1));
+            return 0;
+        }
         if(app.arguments().contains("--seam-atlas")) {
             seam::run(app.arguments().value(app.arguments().indexOf("--seam-atlas")+1));
             std::cout<<"PASS "<<checks<<" seam atlas checks"<<std::endl;
@@ -177,6 +185,9 @@ int main(int argc, char **argv) {
                 return 0;
             }
         }
+        naturalModelChecks();
+        generatorModelChecks();
+        filterModelChecks();
         terrainDesignChecks();
         terrainWaterChecks();
         polygonVolumeChecks(temp);

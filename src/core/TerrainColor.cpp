@@ -1,5 +1,6 @@
 #include "TerrainColor.h"
 #include <QFileInfo>
+#include <QColor>
 #include <QDateTime>
 #include <QFile>
 #include <QBuffer>
@@ -134,6 +135,68 @@ QString bindBitmap(const QString &path,QString &error,bool embed) {
     }
     return token;
 }
+bool composite(const QString &type,const Op &o) {
+    if(type!="combine" && type!="mix" && type!="subtract" && type!="multiply")return false;
+    const auto a=o.get("a"),b=o.get("b"),weights=o.get("t");
+    const double av=o.num("a"),bv=o.num("b"),tv=o.num("t",.5);
+    const bool color=o.num("rgb")!=0,invA=o.num("invertA")!=0,invB=o.num("invertB")!=0;
+    const int mode=type=="mix"?7:type=="subtract"?(o.num("absolute")?10:3):
+                   type=="multiply"?4:int(o.num("mode"));
+    if(mode<0||mode>12){o.error="合成模式无效";return true;}
+    const double soft=unit(o.num("softness")),strength=unit(o.num("strength",1));
+    const double bias=std::clamp(o.num("bias",.5),.001,.999);
+    const bool mix=type=="mix";
+    const bool reverse=mix && o.num("reverse")!=0;
+    const int method=mix?int(o.num("method")):0;
+    double correction=0;
+    if(method==1) {
+        double sum=0,weight=0;
+        for(int k=0;k<int(o.out.size());++k) {
+            if(!(k%16384) && o.stop.load())return true;
+            double t=unit(readAt(weights,k,tv));
+            const double w=t*(1-t);
+            sum+=w*(readAt(a,k,av)-readAt(b,k,bv));
+            weight+=w;
+        }
+        if(weight>0)correction=sum/weight;
+    }
+    auto blend=[&](double x,double y,double t){
+        if(invA)x=1-x;
+        if(invB)y=1-y;
+        double z=y;
+        switch(mode) {
+        case 0: case 1: {
+            const double d=std::abs(x-y);
+            const double rounding=soft>0 && d<soft ? sq(soft-d)/(4*soft) : 0.;
+            z=mode==0?std::max(x,y)+rounding:std::min(x,y)-rounding;
+            break;
+        }
+        case 2:z=x+y;break;
+        case 3:z=x-y;break;
+        case 4:z=x*y;break;
+        case 5:z=x+y-x*y;break;
+        case 6:z=x+y-.5;break;
+        case 8:z=(x+y)*.5;break;
+        case 9:z=y==0?0:x/y;break;
+        case 10:z=std::abs(x-y);break;
+        case 11:z=.5+.5*(x-y);break;
+        case 12:z=x+2*(y-.5);break;
+        }
+        if(method==2)return (1-t)*x+z;
+        return std::lerp(x,z,t)+(method==1 && !color?2*t*(1-t)*(1-2*t)*correction:0.);
+    };
+    o.map([&](int k,int,int,double,double,double){
+        const double x=readAt(a,k,av),y=readAt(b,k,bv);
+        double t=mix?unit(readAt(weights,k,tv)):strength*unit(readAt(o.mask,k,1));
+        if(mix && bias!=.5)t=bias*t/((1-bias)*(1-t)+bias*t);
+        if(reverse)t=1-t;
+        if(!color)return blend(x,y,t);
+        auto component=[&](int l,int r){return qRound(255*unit(blend(l/255.,r/255.,t)));};
+        const QRgb l=rgb(x),r=rgb(y);
+        return packed(component(qRed(l),qRed(r)),component(qGreen(l),qGreen(r)),component(qBlue(l),qBlue(r)));
+    },false);
+    return true;
+}
 bool colorFields(const QString &type,const Op &o,uint64_t bitmapGeneration) {
     const int field=int(o.num("component",1));
     if(type=="image_input") {
@@ -141,11 +204,22 @@ bool colorFields(const QString &type,const Op &o,uint64_t bitmapGeneration) {
         if(token.isEmpty()){o.error="请为图像输入节点指定 PNG";return true;}
         const QImage image=bitmapCache().read(token,o.error,bitmapGeneration,&o.stop);
         if(image.isNull()||o.stop.load())return true;
+        const bool discrete=o.num("nearest")!=0;
         o.map([&](int,int,int,double u,double v,double) {
-            const int x=qRound(u*(image.width()-1)),z=qRound(v*(image.height()-1));
-            if(!field && image.format()==QImage::Format_Grayscale16)
-                return reinterpret_cast<const quint16*>(image.constScanLine(z))[x]/65535.;
-            return channel(image.pixel(x,z),field);
+            const double x=u*(image.width()-1),z=v*(image.height()-1);
+            auto read=[&](int i,int j,int component){
+                if(!component && image.format()==QImage::Format_Grayscale16)
+                    return reinterpret_cast<const quint16*>(image.constScanLine(j))[i]/65535.;
+                return channel(image.pixel(i,j),component);
+            };
+            if(discrete)return read(qRound(x),qRound(z),field);
+            const int left=int(x),top=int(z),right=std::min(image.width()-1,left+1),bottom=std::min(image.height()-1,top+1);
+            auto sample=[&](int c){
+                auto row=[&](int j){return std::lerp(read(left,j,c),read(right,j,c),x-left);};
+                return std::lerp(row(top),row(bottom),z-top);
+            };
+            if(field!=1)return sample(field);
+            return packed(qRound(255*sample(2)),qRound(255*sample(3)),qRound(255*sample(4)));
         });
         return true;
     }
@@ -154,14 +228,34 @@ bool colorFields(const QString &type,const Op &o,uint64_t bitmapGeneration) {
     const double tolerance=unit(o.num("tolerance")),soft=std::max(.0001,o.num("feather"));
     const bool select=type=="select_color";
     const int preset=int(o.num("colors"));
+    const double contrast=std::clamp(o.num("contrast"),-.99,.99);
+    const int space=int(o.num("space"));
+    const bool linear=o.num("linearLight")!=0;
+    const double alphaA=unit(o.num("alphaA",1)),alphaB=unit(o.num("alphaB",1));
     o.map([&](int,int,int,double,double,double v) {
         if(select) {
             QRgb color=rgb(v);
-            double d=std::sqrt((sq(qRed(color)-qRed(start))+sq(qGreen(color)-qGreen(start))+
-                              sq(qBlue(color)-qBlue(start)))/3.)/255;
-            return 1-ease((d-tolerance)/soft);
+            const double dr=std::abs(qRed(color)-qRed(start))/255.;
+            const double dg=std::abs(qGreen(color)-qGreen(start))/255.;
+            const double db=std::abs(qBlue(color)-qBlue(start))/255.;
+            double d=std::sqrt((sq(dr)+sq(dg)+sq(db))/3.);
+            if(space) {
+                const QColor x(color),y(start);
+                if(space==1) {
+                    const double delta=std::abs(x.hsvHueF()-y.hsvHueF());
+                    d=x.hsvHueF()<0||y.hsvHueF()<0?double(x.hsvHueF()!=y.hsvHueF()):2*std::min(delta,1.-delta);
+                } else if(space==2)d=std::abs(x.hsvSaturationF()-y.hsvSaturationF());
+                else d=std::abs(x.valueF()-y.valueF());
+            }
+            return 1-unit((d-tolerance)/soft);
         }
         double f=unit(v);
+        if(contrast!=0) {
+            const double edge=std::min(f,1-f);
+            const double mapped=.5*std::pow(2*edge,(1+contrast)/(1-contrast));
+            f=f<.5?mapped:1-mapped;
+        }
+        if(field==5)return std::lerp(alphaA,alphaB,preset==1?0.:f);
         QRgb a=start,b=end;
         if(preset==1)f=0;
         else if(preset==2||preset==3) {
@@ -170,7 +264,12 @@ bool colorFields(const QString &type,const Op &o,uint64_t bitmapGeneration) {
             const int i=std::min(2,int(f*3));
             a=stops[preset-2][i];b=stops[preset-2][i+1];f=f*3-i;
         }
-        auto mix=[&](int l,int h){return qRound(std::lerp(double(l),double(h),f));};
+        auto mix=[&](int l,int h){
+            if(!linear)return qRound(std::lerp(double(l),double(h),f));
+            auto decode=[](double c){c/=255;return c<=.04045?c/12.92:std::pow((c+.055)/1.055,2.4);};
+            const double c=std::lerp(decode(l),decode(h),f);
+            return qRound(255*(c<=.0031308?12.92*c:1.055*std::pow(c,1/2.4)-.055));
+        };
         return channel(qRgb(mix(qRed(a),qRed(b)),mix(qGreen(a),qGreen(b)),mix(qBlue(a),qBlue(b))),field);
     });
     return true;

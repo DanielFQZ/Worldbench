@@ -51,6 +51,7 @@ struct Op {
     uint64_t available;
     QString &error;
     int low,high,sea;
+    double dx=1,dz=1,rise=128,yaw=0;
     double num(const char *key,double def=0.) const { return params.value(key).toDouble(def); }
     bool room(size_t bytes) const {
         if(bytes<=available) return true;

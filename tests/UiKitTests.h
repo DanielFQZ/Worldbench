@@ -97,7 +97,7 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                   spin->property("lastEdit").toInt()==(preview?-24:24), "numeric previews and final input are distinct");
         }
         auto *multi=standalone->findChild<QObject *>("multiPort");
-        check(multi && multi->property("implicitHeight").toInt()==88,"third output has its own socket row");
+        check(multi && multi->property("socketRows").toInt()==3 && multi->property("implicitHeight").toInt()==88,"third output has its own socket row");
         standalone.reset();
         check(warnings.isEmpty(), "standalone UI module has no context or binding warnings");
     }

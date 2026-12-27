@@ -28,11 +28,11 @@ void addTerrainOps(QJsonArray &catalog) {
     add("shelf","大陆架","塑形","接形状的有符号距离。宽度以图幅为单位，水深与陆高按方块数。海平面跟随地形映射，可加偏移。",
         {"value","mask"},{{"seaOffset",0},{"shelfWidth",.075},{"shelfDepth",8},
         {"slopeWidth",.12},{"oceanDepth",40},{"landWidth",.16},{"landRise",72}});
-    add("voronoi","细胞噪声","生成","尺度按 512 格标准图幅。距离差低处为裂缝，单元编号用于分区。",
+    add("voronoi","细胞噪声","生成","尺度按世界格距计算。距离差低处为裂缝，单元编号用于分区。",
         {},{{"scale",68},{"seed",42},{"jitter",1},{"octaves",1},{"metric",0},{"field",2},{"persistence",.5}},
         {{"field",QJsonArray{"最近距离 F1","次近距离 F2","边界 F2 − F1","单元编号"}},
          {"metric",QJsonArray{"欧氏距离","曼哈顿距离","切比雪夫距离"}}});
-    add("crystallize","晶格化","塑形","每格从中心取样。可接独立采样图。间隙与倒角为格宽比例，量化为零时保留原高度。",
+    add("crystallize","晶格化","塑形","按单元统计方式取样。可接独立采样图。间隙与倒角为格宽比例，量化为零时保留原高度。",
         {"value","sample","mask"},{{"cellSize",26},{"grid",0},{"direction",0},{"steps",0},
         {"variation",.055},{"gap",.025},{"bevel",.09},{"cut",.18},{"seed",42},{"field",0}},
         {{"grid",QJsonArray{"正六边形","方格"}},{"field",QJsonArray{"高度","单元编号","边缘蒙版","顶部蒙版"}}});

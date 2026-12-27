@@ -23,8 +23,9 @@ Rectangle {
     property alias tipsEnabled: light.tipsEnabled
     property alias buildLight: light
     property alias label: caption
-    implicitWidth: footprintWidth - 2 * insetForInputs(inputCount)
-    implicitHeight: 36 + 26 * Math.max(0, inputCount - 1, outputCount - 1)
+    readonly property int socketRows: Math.max(1,inputCount,outputCount)
+    implicitWidth: footprintWidth - 2 * insetForInputs(socketRows)
+    implicitHeight: 36 + 26 * (socketRows - 1)
     property string nodeKind: ""
     readonly property real unit: 1 / Math.max(.15, zoom)
     radius: Math.min(height/3, 4 * unit)

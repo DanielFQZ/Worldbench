@@ -15,19 +15,28 @@ inline bool solveSnow(const Op &o, SnowScale scale, Grid *depth, Grid *cover) {
         return false;
     }
     const auto size=o.out.size();
+    if(o.w<1 || o.h<1 || size!=size_t(o.w)*o.h || o.src->size()!=size) {
+        o.error="积雪输入尺寸不符";
+        return false;
+    }
     if(!o.room(size*sizeof(float)*(2+int(depth!=nullptr)+int(cover!=nullptr)))) return false;
     const auto supply=o.get("supply"), domain=o.get("domain"), sun=o.get("sun");
+    for(const auto field:{supply,domain,sun,o.mask})if(field && field->size()!=size) {
+        o.error="积雪输入尺寸不符";
+        return false;
+    }
     const double line=o.num("lineY"), band=o.num("transition"), snowfall=o.num("fallDepth");
     const double tangent=std::tan(o.num("angleLimit")*turn/360.);
     const double adhesion=o.num("adhesion"), travel=o.num("travel");
     const double wind=o.num("drift"), angle=(o.num("windDirection")+yaw)*turn/360.;
     const double thaw=o.num("thaw"), solar=o.num("sunMelt"), full=o.num("fullCover");
     const double pitch=std::min(o.w==1?dz:dx,o.h==1?dx:dz);
-    const int steps=int(std::ceil(travel/pitch));
-    if(steps>256) {
+    const double needed=std::ceil(travel/pitch);
+    if(!std::isfinite(needed) || needed>256 || needed<0 || !(full>0)) {
         o.error="积雪滑移超过 256 个子步，请缩短搬运距离或降低分辨率";
         return false;
     }
+    const int steps=int(needed);
     auto valid=[&](int k){return !domain || (*domain)[k]>.5f;};
     auto area=[&](int x,int z) {
         return ((o.w>1 && (x==0||x==o.w-1))?.5:1.)*((o.h>1 && (z==0||z==o.h-1))?.5:1.);
@@ -68,7 +77,11 @@ inline bool solveSnow(const Op &o, SnowScale scale, Grid *depth, Grid *cover) {
                     const double drop=rise*((*o.src)[k]-(*o.src)[b])+snow[k]-snow[b];
                     const double excess=std::max(0.,drop-tangent*d.distance);
                     const double slip=excess*(1.-adhesion/(1.+excess/d.distance));
-                    demand[j]=(slip+d.drift*snow[k])*duration/d.distance;
+                    // Advect on exposed surfaces. A step facing into the wind
+                    // shields the receiving cell and intercepts drifting snow.
+                    const double uphill=std::max(0.,-drop/d.distance);
+                    const double exposed=d.drift*snow[k]/(1.+uphill*uphill);
+                    demand[j]=(slip+exposed)*duration/d.distance;
                     sum+=demand[j];
                 }
                 if(sum==0)continue;
@@ -86,8 +99,9 @@ inline bool solveSnow(const Op &o, SnowScale scale, Grid *depth, Grid *cover) {
     if(cover)cover->resize(size);
     for(size_t k=0;k<size;++k) {
         if(!(k%16384) && o.stop.load())return false;
-        const double visible=std::max(0.,snow[k]-thaw-solar*unit(readAt(sun,int(k),1)))*
-                             unit(readAt(o.mask,int(k),1));
+        const double thermal=std::min(double(snow[k]),thaw);
+        const double radiation=std::min(snow[k]-thermal,solar*unit(readAt(sun,int(k),1)));
+        const double visible=(snow[k]-thermal-radiation)*unit(readAt(o.mask,int(k),1));
         if(depth && visible>65535./1024.) {
             o.error="雪厚超过保存范围，请减少降雪或搬运距离";
             return false;

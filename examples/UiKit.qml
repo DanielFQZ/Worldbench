@@ -137,7 +137,8 @@ WB.WorkbenchWindow {
                         required property int index
                         width: 84
                         captionWidth: width
-                        outputCount: index===1 ? 3 : 1
+                        inputCount: [2,5,1][index]
+                        outputCount: [1,3,0][index]
                         nodeKind: ["perlin", "snow_world_v1", "output_height"][index]
                         title: [qsTr("噪声"), qsTr("积雪与滑移 · 世界尺度"), qsTr("高度输出")][index]
                         buildState: modelData

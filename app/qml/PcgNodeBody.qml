@@ -310,7 +310,7 @@ ColumnLayout {
        readonly property var fieldValue:field.value
        readonly property bool blendMode:!!field.blendMode
        readonly property var choices:field.choices
-       readonly property bool option:["extend","linear","rawGradient","bipolar","relative","rift","rgb"].includes(modelData)
+       readonly property bool option:["extend","linear","rawGradient","bipolar","relative","rift","rgb","closed","invert","rawArea","positive","stretch","inverse","order","cycle","linearLight","reverse","invertA","invertB","absolute"].includes(modelData)
        readonly property bool material:modelData==="block"||modelData==="under"
        readonly property bool weighted:modelData==="assets"||modelData==="alternatives"
        readonly property var sensitivity:macros.sensitivity(current,modelData)

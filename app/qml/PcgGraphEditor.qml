@@ -161,7 +161,7 @@ Rectangle {
      return entries
  }
  readonly property var groups:terrainMode?["生成","塑形","侵蚀","选区","合成","输出","宏"]:["输入","空间","地形","噪声","选区","运算","输出","宏"]
- readonly property var combineModes:[qsTr("平滑取高"),qsTr("平滑取低"),qsTr("相加"),qsTr("相减"),qsTr("相乘"),qsTr("滤色"),qsTr("叠加细节"),qsTr("替换")]
+ readonly property var combineModes:[qsTr("平滑取高"),qsTr("平滑取低"),qsTr("相加"),qsTr("相减"),qsTr("相乘"),qsTr("滤色"),qsTr("叠加细节"),qsTr("替换"),qsTr("平均"),qsTr("相除"),qsTr("绝对差"),qsTr("提取细节"),qsTr("重建细节")]
  function categoryOf(t) {return t==="macro"?"宏":spec(t).category||""}
  function stepFor(key,type) {
      if(["seed","octaves","steps","iterations","depth","spacing","minScale","maxScale","embed"].includes(key))
@@ -205,7 +205,7 @@ Rectangle {
      const fallback={
          vectorMode:[qsTr("兼容引导图"),qsTr("角度与强度"),qsTr("X / Z 双轴")],
          boundary:[qsTr("钳制"),qsTr("镜像"),qsTr("循环")],
-         blurMode:[qsTr("十字平滑"),qsTr("方向性"),qsTr("保边")],
+         blurMode:[qsTr("二维高斯"),qsTr("方向性"),qsTr("保边")],
          field:kind==="erode"?[qsTr("冲刷后高度"),qsTr("流量"),qsTr("侵蚀量"),qsTr("沉积量")]:null
      }
      for (const key of Object.keys(Object.assign({},spec.parameters,n.parameters))) {
@@ -216,7 +216,7 @@ Rectangle {
          const inlineValue=!choices && !blendMode &&
              !["colorA","colorB","biome","assetId","block","under","assets","alternatives"].includes(key) &&
              (typeof value==="number" || typeof value==="boolean")
-         const label=singleLine(macro?.fields.find(f=>f.key===key)?.label || (kind==="snowpack" && key==="iterations" ? qsTr("迭代次数 0–16") : paramName(key)))
+         const label=singleLine(macro?.fields.find(f=>f.key===key)?.label || (kind==="snowpack" && key==="iterations" ? qsTr("搬运步长 0–256") : paramName(key)))
          fields[key]={label:label,value:value,choices:choices,blendMode:blendMode,inlineValue:inlineValue}
      }
      return fields
@@ -231,6 +231,13 @@ Rectangle {
     repeat:qsTr("重复次数"),profile:qsTr("渐变剖面"),ring:qsTr("环心比"),mouth:qsTr("火山口占比"),rim:qsTr("边沿高度"),skew:qsTr("峰值位置"),rift:qsTr("双侧裂谷"),
     bias:qsTr("偏置"),gain:qsTr("增益"),interpolation:qsTr("插值方式"),axis:qsTr("翻转方式"),period:qsTr("周期"),translateX:qsTr("平移 X"),translateZ:qsTr("平移 Z"),
     zoomX:qsTr("缩放 X"),zoomZ:qsTr("缩放 Z"),elevation:qsTr("法线仰角（度）"),tolerance:qsTr("容差"),relative:qsTr("相对海面"),tilt:qsTr("地层倾斜"),
+    sharpness:qsTr("山脊锐度"),continuity:qsTr("山脊连续度"),closed:qsTr("闭合"),endWidth:qsTr("末端宽度"),endHeight:qsTr("末端高度"),
+    statistic:qsTr("单元统计"),percentile:qsTr("分位点"),background:qsTr("背景高度"),invert:qsTr("反选"),softClip:qsTr("软裁剪"),innerPower:qsTr("内侧指数"),
+    convergence:qsTr("汇流集中度"),rawArea:qsTr("原始汇水面积"),debris:qsTr("初始松土（格）"),production:qsTr("岩石破碎比例"),breach:qsTr("切脊上限（格）"),
+    operation:qsTr("操作"),units:qsTr("距离单位"),layers:qsTr("层数"),beachWidth:qsTr("沙滩宽度"),noiseMode:qsTr("噪声类型"),positive:qsTr("仅正值"),
+    fadeDirection:qsTr("羽化位置"),stretch:qsTr("拉伸"),inverse:qsTr("反向曲线"),order:qsTr("计算顺序"),cycle:qsTr("循环选择"),
+    nearest:qsTr("采样方式"),contrast:qsTr("渐变对比度"),linearLight:qsTr("线性光"),alphaA:qsTr("起始透明度"),alphaB:qsTr("结束透明度"),space:qsTr("比较分量"),
+    method:qsTr("混合方法"),reverse:qsTr("交换权重"),invertA:qsTr("反相 A"),invertB:qsTr("反相 B"),absolute:qsTr("绝对差"),
     lineY:qsTr("雪线 Y（格）"),transition:qsTr("过渡宽度（格）"),fallDepth:qsTr("降雪深度（格）"),angleLimit:qsTr("临界角（度）"),
     adhesion:qsTr("附着力 0–1"),travel:qsTr("搬运距离（格）"),thaw:qsTr("热融（格）"),sunMelt:qsTr("日融（格）"),fullCover:qsTr("完全覆盖厚度（格）"),
     snowLine:qsTr("雪线"),thickness:qsTr("厚度"),drift:qsTr("风力"),depositRate:qsTr("沉积比例"),transport:qsTr("搬运比例"),area:qsTr("汇水面积比"),blurMode:qsTr("平滑模式"),

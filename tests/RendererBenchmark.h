@@ -81,7 +81,13 @@ static void rendererBenchmark(Editor &e, Viewport *v, QQuickWindow &window, cons
     e.setSelectedNode({});
     const auto &w = e.world();
     const auto &s = w.creation;
-    check(w.generated && !s.volumes.empty() && !s.waterNodes.empty(), "benchmark scene intact");
+    const bool samples = args.contains("--terrain-gallery");
+    if (samples) {
+        check(!atlas && w.generated && s.volumes.size()==73 && w.heights.instances.size()==73 &&
+              w.width==2080 && w.depth==1664, "complete terrain gallery");
+    } else {
+        check(w.generated && !s.volumes.empty() && !s.waterNodes.empty(), "benchmark scene intact");
+    }
     QJsonObject report{{"mode",mode},{"renderer_mode",v->rendererMode()},{"width",w.width},{"depth",w.depth},
         {"pcg",int(s.volumes.size())},
         {"water_nodes",int(s.waterNodes.size())},{"roads",int(s.roadNodes.size())},
@@ -245,6 +251,14 @@ static void rendererBenchmark(Editor &e, Viewport *v, QQuickWindow &window, cons
             check(metrics->sharedWicked.load()==(mode==2) && metrics->sharedActive.load() &&
                   metrics->sharedToken.load()==metrics->sharedOutputToken.load(), "correct backend and current frame");
     };
+    if (samples) {
+        capture("plots",0,1850,150,0,-85);
+        capture("landforms",-300,348,-217,0,-48);
+        capture("weather",624,304,147,0,-42);
+        capture("masks",-266,300,490,0,-50);
+        check(!fallbackCount,"terrain gallery must settle");
+        return;
+    }
     if (atlas) {
         check(w.width==12288 && w.depth==8192 && w.heights.partitions &&
               w.heights.partitions->regions.size()==7, "expected SeamAtlas-12K");
