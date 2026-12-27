@@ -1,6 +1,6 @@
 # Worldbench 开发文档
 
-> **1.3.0-pre.1 开发中，见 §12.102–12.103。** 当前唯一测试单为 [ES](TESTING.md)。正式版基线见 §12.101。旧章节中的“当前”和“下一步”仅指记录当时。
+> **[1.3.0-pre.1 已发布](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.1)，见 §12.102–12.103。** 当前唯一测试单为 [ES](TESTING.md)。正式版基线见 §12.101。旧章节中的“当前”和“下一步”仅指记录当时。
 
 > 项目 Content 与共享素材库使用相同文件夹管理方式；共享素材复制到项目后独立保存。旧工程及旧库兼容保留。pre.15 UT 已按收到新反馈归档，不追认整轮通过。
 
@@ -2498,6 +2498,93 @@ cf9a26d 首轮 50/51。地形编辑密集草稿的晶格化新增双轴端口后
 - 用 6fc8027 合成旧项目，cf9a26d 读取重建及另存。10 个节点、9 条连线和原图保留，33153 个点中高度改变 16431 个，直通湿度不变。两次冷重算、取消保护与重开通过。见 old-migration/migrate.json。
 - 四大陆 4096² 每块 63 节点，连同独立积雪共执行 262 次，保存重开通过。8192² 单图含水文 5808 ms。321 项检查通过，见 continents.log。监测脚本最初以 32 位计数溢出，改读同一进程的系统峰值，观测峰值工作集 4243 MiB。12K 副本四机位通过，主文件摘要不变。
 - 同一输入核心浮点对拍见 compare-nature/numbers.json。8 km、每格 10 m、垂直 3000 m。W03 129² 同为均匀降雨，WM 与 WB 山脊湿度均值 0.4800 与 0.7378，平均绝对误差 0.2585。S02 平地无风雪厚均值均为 3.4390 m，陡坡 40° 的误差 15.6813 m。湿度参数与搬运距离未严格对齐，绝不能据此认为等效。
+
+#### 公开预览版交付
+
+- 发布标签 v1.3.0-pre.1 和程序源码 113cb15025d75daabbf4d09c9ed5a185f050ab89，主分支清单 4b490a9。正式版仍为 1.2.0。安装器 SHA-256 为 `28961795a4d00092c2d5cd9d71d61b9415d719ff38056a315f8c6355f307c194`，便携 ZIP 为 `deb0f0ad572c91f8bfe25b941d2a9f1e5016a898a908fe81e49ce5df9f6268a5`，[图鉴 ZIP](https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.1/Worldbench-1.3.0-pre.1-Terrain-Gallery.zip) 为 `3640a1d548eab3cf71259bfc84ef49a53a2051c0dc1fa16298d5e0d84c57a8cd`。五个发布文件均已公开下载并复核。图鉴含 73 块可编辑地形、离线说明、节点统计和四张编辑器截图。
+- 最终 Release 51/51，650.99 s，Wicked、DXR、双视口切换通过。独立包通过真实 MCP stdio 1957 项检查。192 次 320 预览 P50/P95/最大 5.28/6.85/10.62 ms，4096 构建 584 ms，正式版对照 388 ms。本次构建耗时增加，尚未拆解各节点与机器负载的贡献。80 次取消最长 3 ms，清缓存后私有内存 113.41 MiB。见 full5.log、final5-details.log、package-mcp.json。
+- 独立 1.2.0 副本通过升级脚本，1392 个文件逐项一致，三个用户数据哨兵保留。另从正式版 ZIP 启动 1.2.0 GUI，帮助菜单实际发现 v1.3.0-pre.1，选择立即更新，下载 ZIP 后自动安装、重启。新窗口再次检查显示当前已是最新版本，程序摘要和源码提交吻合。该路径使用可写目录，未验证受保护目录中的提权安装。ES 仍待用户验收。
+- 原目录 49 项 WM 相关算法改造或增强、10 项 WB 自有地形和选区、3 项基础运算与 8 项原输出。另增世界尺度积雪与两个输出。地表和散布接入雪场，未重写通用散布引擎或场景级河网工具。未逐参数验证全部组合。
+
+#### 1.3.0-pre.1 节点逐项对照
+
+与 6fc8027 的 70 个地形节点按注册 ID 比对。编号对应示例工程。WM 列记录数学或功能参照，WB 专用节点独立计数。改造包含部分增强，逐像素核对范围见上方实测。
+
+|编号|节点和 ID|归类|WM 参照|本轮改动与保留项|
+|---|---|---|---|---|
+|01|原始灰度图 `grayscale`|沿用基础|File Input（相关）|保留原始灰度的直接读取|
+|02|山脊噪声 `ridge`|WM 相关改造|Advanced Perlin Noise（脊状效果）|世界格距、锐度和山脊连续度|
+|03|柏林噪波 `perlin`|WM 相关改造|Advanced Perlin Noise|按采样率限制高频，支持粗糙度图和引导图|
+|04|分形噪声 `fractal`|WM 相关改造|Perlin Noise（相关）|多频叠加、频率倍率、持续性和带限|
+|05|常量 `constant`|沿用基础|Constant|固定值输出，未分出多种单位|
+|06|圆形衰减 `radial`|WM 相关改造|Radial Gradient|球面、高斯、锥形、菱形和方形剖面|
+|07|样条范围 `spline`|WM 相关改造|Layout Generator（路径）|自适应路径细分、闭合和末端宽高控制|
+|08|图像输入 `image_input`|WM 相关改造|File Input|双线性与最近邻，按灰度或颜色读入|
+|09|调色板与常量色 `palette`|WM 相关改造|Colorize（相关）|反差、线性光和透明度控制，输出仍为 RGB|
+|10|形状 `shapes`|WM 相关改造|Layout Generator / Shapes|背景高度、孔洞、轮廓与柔化裁剪|
+|11|细胞噪声 `voronoi`|WM 相关改造|Voronoi Noise|邻近距离 F1–F4、距离比与单元编号|
+|12|线性渐变 `linear_gradient`|WM 相关改造|Gradient|局部宽度图与引导曲线|
+|13|椭圆与环带 `ring`|WM 相关改造|Radial Gradient（相关）|环带重复和内外侧独立剖面|
+|14|火山锥 `volcano`|WB 专用|—|火山口凹地与口沿叠加|
+|15|陨石坑群 `craters`|WB 专用|—|细胞距离控制坑体与边沿|
+|16|定向沙丘 `dunes`|WB 专用|—|方向与偏斜控制迎风坡|
+|17|断层与裂谷 `fault`|WB 专用|—|地形尺度下的单侧断层或裂谷|
+|18|分支山脉 `ranges`|WB 专用|—|主脊剖面与分支起伏|
+|19|岛链 `islands`|WB 专用|—|沿曲线生成随机尺度岛群|
+|20|阶地 `terrace`|WM 相关改造|Terrace|多层台地与局部密度|
+|21|位移扭曲 `displace`|WM 相关改造|Simple Displacement|世界格距、双轴或角度和强度反向采样|
+|22|平滑 `blur`|WM 相关改造|Blur|二维高斯、方向及保边平滑，大半径近似|
+|23|高度映射 `levels`|WM 相关改造|高度区间重映射|中点和软裁剪|
+|24|幂曲线 `curve`|WM 相关改造|幂函数高度映射|反向幂曲线|
+|25|反相 `invert`|沿用基础|高度反相|沿用标量 1−x，未独立实现颜色空间反相|
+|26|大陆架 `shelf`|WB 专用|—|世界高度映射海面及陆架剖面|
+|27|晶格化 `crystallize`|WM 相关改造|Crystallize|单元统计、分位点与可选双轴偏移|
+|28|添加噪声 `addnoise`|WM 相关改造|Add Noise|柏林与白噪声、仅正值模式|
+|29|偏置与增益 `biasgain`|WM 相关改造|Bias/Gain|先后次序及偏置、增益输入图|
+|30|钳制 `limit_height`|WM 相关改造|Clamp|柔化边界与可选拉伸|
+|31|多点曲线 `point_curve`|WM 相关改造|Curves|重新实现分段插值，未增加可编辑控制柄|
+|32|均衡化 `equalize`|WM 相关改造|Equalizer|按蒙版统计带符号直方图，未冻结参考分布|
+|33|扩张与收缩 `morph`|WM 相关改造|Expander|按单位扩张、收缩及开闭运算|
+|34|翻转 `flip`|WM 相关改造|Flipper|镜像与方形转置直接索引，矩形换轴插值|
+|35|高度折返 `ramp`|WM 相关改造|Ramp|重复折返及局部偏移、周期|
+|36|简单变换 `transform`|WM 相关改造|坐标变换（相关）|考虑宽深比例的逆变换，未合并连续变换|
+|37|热力风化 `weather`|WM 相关改造|Thermal Weathering|岩石和碎石分层、破碎与坡面搬运|
+|38|流水侵蚀 `erode`|WM 相关改造|Erosion|沿汇流路径输沙，累计冲淤，未实现完整多尺度粒子模型|
+|39|地层 `strata`|WM 相关改造|Strata|多层倾斜与硬度权重|
+|40|积雪与滑移 · 世界尺度 `snow_world_v1`|新增|Snow|雪面、雪厚和覆盖三出口共享一次求解|
+|41|积雪与滑移 `snowpack`|WM 相关改造|Snow（归一化参数入口）|旧参数换算后调用 40 号求解器|
+|42|海岸侵蚀 `coast`|WM 相关改造|Coastal Erosion|边界连通、近似岸距、海滩与内陆带|
+|43|排水重构 `drainage`|WM 相关改造|Flow Restructure|填洼和限深切脊，保留内流区|
+|44|创建水系 `waterways`|WM 相关改造|Create Water|汇水与水体、岸距等字段，未还原完整河宽几何|
+|45|汇流分析 `flow`|WM 相关改造|Create Water（汇水分析）|单向及多流向、降雨权重和汇水面积|
+|46|高度选区 `altitude`|WM 相关改造|Height Selector|羽化位置与反选|
+|47|坡度选区 `slope`|WM 相关改造|Slope Selector|按格距、垂直尺度求坡角|
+|48|局部保留 `isolate`|WB 专用|—|按宽深比计算椭圆衰减|
+|49|边缘过渡 `footprint`|WB 专用|—|按宽深比计算边缘过渡|
+|50|区域分界 `divide`|WB 专用|—|沿物理距离扰动分界|
+|51|颜色选择 `select_color`|WM 相关改造|Select Color|RGB、色相、饱和度与明度选取|
+|52|环境光遮蔽 `occlusion`|WM 相关改造|地形遮蔽（局部近似）|按世界距离和地平线估计遮蔽|
+|53|概率蒙版 `chance`|WM 相关改造|Probability|按格距和种子采样概率|
+|54|坡向 `aspect`|WM 相关改造|Angle Selector|坡向匹配、有效坡面、下坡分量|
+|55|曲率 `curvature`|WM 相关改造|Convexity Selector|平均、顺坡、等高线及高斯曲率|
+|56|粗糙度 `roughness`|WM 相关改造|Select Roughness|去坡残差与法线离散|
+|57|世界高度 `worldheight`|WM 相关改造|Height Selector（世界坐标）|按世界高度或相对海平面筛选、反选|
+|58|湿度 `moisture`|WM 相关改造|Select Wetness|汇水、局部坡降和岸距，山脊湿度偏高|
+|59|合成器 `combine`|WM 相关改造|Combiner|平滑极值、平均、除法、绝对差及细节分解重建|
+|60|混合 `mix`|WM 相关改造|Chooser|权重反向、匹配高度与预乘模式|
+|61|相乘 `multiply`|WM 相关改造|Combiner（乘法）|标量相乘保留，增加 RGB 分通道|
+|62|相减 `subtract`|WM 相关改造|Combiner（减法）|保留有符号差，增加绝对差与 RGB 模式|
+|63|多路选择 `switch`|WM 相关改造|多路选择（相关）|多路分段羽化与循环选择|
+|64|高度输出 `output_height`|保留输出|—|保留 16 位高度输出|
+|65|实例蒙版输出 `output_coverage`|保留输出|—|保留实例可见覆盖|
+|66|区域权重输出 `output_region`|保留输出|—|保留区域权重|
+|67|湿度输出 `output_wetness`|保留输出|—|保留旧槽位，可接新湿度场|
+|68|侵蚀量输出 `output_erosion`|保留输出|—|保留旧槽位，可接累计冲刷|
+|69|沉积量输出 `output_sediment`|保留输出|—|保留旧槽位，可接累计沉积|
+|70|裸岩输出 `output_rockiness`|保留输出|—|保留旧槽位，可接分层风化的露岩结果|
+|71|河岸权重输出 `output_riverbank`|保留输出|—|保留旧槽位，可接河岸场|
+|72|雪厚输出 `output_snow_depth`|新增|Snow|按格存储，精度 1/1024 格|
+|73|积雪覆盖输出 `output_snow_cover`|新增|Snow|独立 16 位权重|
 
 ## 13. 地形生成器、滤镜与自然水系
 

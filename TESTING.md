@@ -1,6 +1,8 @@
 # Worldbench 1.3.0-pre.1 · ES 测试单
 
-开发中，基线 6fc8027 和清单 6225cf1。发布后从 1.2.0「帮助 → 检查更新」安装，在「关于」核对版本和发布标签 v1.3.0-pre.1。先备份整个工程目录，仅操作副本。用户尚未验收。
+[预览版已发布](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.1)，源码 113cb15，更新清单 4b490a9。基线 6fc8027。请从 1.2.0「帮助 → 检查更新」安装，在「关于」核对版本和发布标签 v1.3.0-pre.1。先备份整个工程目录，仅操作副本。用户尚未验收。
+
+[示例工程与导览](https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.1/Worldbench-1.3.0-pre.1-Terrain-Gallery.zip) 需单独解压。用浏览器打开 Gallery.html 可按编号查询节点。发布回归 51/51 通过，已从独立 1.2.0 通过软件内更新到本版并核对重启。
 
 |编号|操作|预期|
 |---|---|---|
