@@ -2,7 +2,11 @@
 
 [预览版 v1.3.0-pre.2 已发布](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.2)，源码 3f6815e，更新清单 e150c7a。51 组自动检查通过。已从 1.2.0 和 pre.1 的独立副本通过软件内更新下载安装并重启。上轮 ES 已原样归档，用户尚未验收。
 
-从「帮助 → 检查更新」安装预览版。下载[同版 Terrain Gallery](https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.2/Worldbench-1.3.0-pre.2-Terrain-Gallery.zip) 并解压，打开 Gallery.html 看实景和编号，再打开同目录的 Worldbench-Terrain-Gallery.wbench。建议只在副本里改旧工程。每行十块，最后一行六块，旧版编号不变。建议先看 85、91、99 号近景。反馈时发编号和一张效果图即可。
+从「帮助 → 检查更新」安装预览版。已装 pre.2 可直接下载[山体前后对照包](https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.2/Worldbench-1.3.0-pre.2-Mountain-Pairs.zip) 并解压。双击 Gallery.html 就能离线看全部 106 组。左边是同一座柏林噪波山体，经过塑形和流水侵蚀，右边是处理结果。试试「滑动对比」和左右方向键。沙盘按工程数据绘制，光照和树冠与软件里略有差别。
+
+建议先看 **020 阶地、038 流水侵蚀、040 积雪、091 河流**。高差图里橙色抬高、蓝色降低。没有整格高差时按钮变灰，选区、颜色和法线可切到「原始值图」。001、008、064 的高度应当相同。树木随位置和坡度散布。
+
+要改节点时打开同目录的 Worldbench-Mountain-Pairs.wbench。每行五组，左 A、右 B，图册里有坐标。建议只在副本里改旧工程。反馈时发编号和一张效果图即可。
 
 |编号|操作|观察位置|
 |---|---|---|
