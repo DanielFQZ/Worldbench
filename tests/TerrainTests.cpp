@@ -72,6 +72,12 @@ int main(int argc, char **argv) {
             check(bakeTerrain(t,recipe,error,stop) && !t.scalePending(12) && *height!=*t.image,"stored bake edge and origin");
             for(int z=0;z<129;++z)
                 check(height->values[z*257+256]==t.image->values[z*257],"adjacent anchored windows share one edge");
+            auto relative=graph;
+            relative.nodes[2].type="worldheight";
+            relative.nodes[2].parameters={{"min",0},{"max",22}};
+            check(bakeTerrain(t,relative.toJson(),error,stop) && t.scalePending(32) &&
+                  terrainStates(t,false,32)["height"]=="built" && terrainStates(t,false,32)["wet"]=="pending",
+                  "implicit sea-relative world height only expires its own output");
             t.width=1;
             check(t.gridSize()==QSize(1,257) && bakeTerrain(t,recipe,error,stop) && t.image->width==1,
                   "one sample on a collapsed axis");

@@ -71,13 +71,20 @@ static void checkNavigation(Viewport *scene, Viewport *view) {
             const auto camera = view->camera();
             const auto before = view->viewProjection();
             const auto yaw = view->cameraState()["yaw"].toDouble();
-            QTest::mousePress(window,Qt::MiddleButton,mods,start);
+            // Send the complete gesture through the same window synchronously.
+            // QTest::mousePress drains unrelated queued native cursor moves
+            // before we can inspect the press pivot or send the measured delta.
+            QMouseEvent press(QEvent::MouseButtonPress,start,window->mapToGlobal(start),
+                              Qt::MiddleButton,Qt::MiddleButton,mods);
+            QCoreApplication::sendEvent(window,&press);
             const auto pivot = view->orbitPivot();
             check(view->camera()==camera && (!view->hit().valid || pivot==view->hit().position),
                   "middle press keeps camera still and anchors the hit");
             QMouseEvent move(QEvent::MouseMove,end,window->mapToGlobal(end),Qt::NoButton,Qt::MiddleButton,mods);
             QCoreApplication::sendEvent(window,&move);
-            QTest::mouseRelease(window,Qt::MiddleButton,mods,end);
+            QMouseEvent release(QEvent::MouseButtonRelease,end,window->mapToGlobal(end),
+                                Qt::MiddleButton,Qt::NoButton,mods);
+            QCoreApplication::sendEvent(window,&release);
             const auto delta = view->camera()-camera;
             const auto rotation = view->cameraState()["yaw"].toDouble()-yaw;
             if (shift == shiftOrbit) {

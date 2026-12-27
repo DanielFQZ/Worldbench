@@ -684,7 +684,7 @@ QJsonObject terrainDependencies(const QString &type,const QJsonObject &p,const Q
     add("rise");
     if(type=="worldheight" || type=="shelf" || type=="coast" || type.startsWith("snow")) {
         add("base");
-        if(type=="shelf" || type=="coast" || (type=="worldheight" && p.value("relative").toDouble()!=0))add("sea");
+        if(type=="shelf" || type=="coast" || (type=="worldheight" && p.value("relative").toDouble(1)!=0))add("sea");
     }
     if(type=="coordinate" || type=="drainage" || type=="waterways" || type=="moisture" || type=="aspect" || type=="coast" || type.startsWith("snow") ||
        type.contains("normal") || type.contains("light") || type.contains("vector") || type.contains("shadow"))

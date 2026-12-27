@@ -219,8 +219,12 @@ static void runStructureEditorChecks(Editor &editor, QQmlApplicationEngine &engi
     check(b->asset()->parts.size() == partCountBeforeBlock, "placing blocks does not add outliner rows");
     b->undo();
     check(b->asset()->blocks.size() == 48, "one undo reverses right click");
+    // Flight integration only runs when the window and viewport own focus.
+    window->requestActivate();
+    check(QTest::qWaitForWindowActive(window), "builder window active for flight");
     QTest::mousePress(window, Qt::RightButton, Qt::NoModifier, blockPoint);
-    check(QTest::qWaitFor([&]{return viewport->cursor().shape()==Qt::BlankCursor;},1500),
+    check(QTest::qWaitFor([&]{return window->isActive() && viewport->hasActiveFocus() &&
+                                  viewport->cursor().shape()==Qt::BlankCursor;},1500),
           "right hold enters navigation before the flight key");
     QTest::keyPress(window, Qt::Key_W);
     const bool flightMoved=QTest::qWaitFor([&]{return viewport->viewProjection()!=cameraBeforeBlock;},1500);
