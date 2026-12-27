@@ -116,6 +116,16 @@ public:
             check(service.parseRelease(preview, true) && service.updateAvailable(), "pre.11 can update to pre.12");
             service.m_currentVersion = "1.2.0-pre.12";
             check(service.parseRelease(preview, true) && !service.updateAvailable(), "the installed preview is current");
+            auto finalRelease = release();
+            finalRelease["prerelease"] = false;
+            const auto stable120 = manifest(finalRelease).replace("0.26.3-pre.2", "1.2.0");
+            check(service.parseRelease(stable120, true) && service.updateAvailable() && service.latestVersion() == "v1.2.0",
+                  "1.2.0 final replaces pre.12");
+            service.m_currentVersion = "1.1.0";
+            check(service.parseRelease(stable120, true) && service.updateAvailable(), "1.1.0 can upgrade directly to 1.2.0");
+            service.m_currentVersion = "1.2.0";
+            check(service.parseRelease(preview, true) && !service.updateAvailable(), "a cached pre.12 cannot downgrade 1.2.0");
+            check(service.parseRelease(stable120, true) && !service.updateAvailable(), "1.2.0 does not offer itself");
         }
         for (const auto response : {Response{404, "not found", {}}, Response{200, "invalid", {}},
                                     Response{200, "{\"schema\":2,\"releases\":[]}", {}}}) {

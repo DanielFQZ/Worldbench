@@ -4,9 +4,9 @@ Worldbench 是一个面向大型 Minecraft 世界的开源 3D 地形与资产编
 
 ## 当前版本
 
-预览版 **[1.2.0-pre.9](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.9)** 支持调整点标记离地高度，用竖线指示地表落点。视口可用 Shift 多选，右键在大纲中定位。大纲菜单优先在左侧展开，分组可整体平移。节点图按 50% 和 20% 切换显示。升级前请先备份整个项目目录。早期预览版可能丢失多边形轮廓，1.1.0 无法读取新分区格式。详见 [开发文档 §12.97](DEVELOPMENT.md)。
+当前正式版为 **[1.2.0](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0)**。一个项目可包含多个共享资产的场景。可以在视口中拼接分区、绘制标记、调整地表材质和 PCG 多边形范围，也可以多选并移动整组实例。大地图保留完整远景，支持 Wicked · DXR 近景光追。
 
-当前正式版本为 **[1.1.0](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0)**。新增地形节点编辑、河湖与岩浆、结构路网、可共享快捷键预设和可选的 Wicked · DXR 近景光追。Minecraft 资源与导出基线为 **1.20.1**。已有用户可通过「帮助 → 检查更新」升级。开发记录见 [DEVELOPMENT.md](DEVELOPMENT.md) §12.88。
+通过「帮助 → 检查更新」升级。请先保存并备份完整项目目录。1.1.0 无法读取新版分区，早期预览版可能丢失多边形轮廓。Minecraft 资源与导出基线为 **1.20.1**。详见 [开发文档 §12.101](DEVELOPMENT.md)。
 
 分区与标记面板统一使用 [Worldbench.UI](app/qml/Worldbench/UI)，附 [QML 示例](examples/UiKit.qml)。
 
@@ -65,9 +65,9 @@ Worldbench is an open-source 3D terrain and asset editor for large Minecraft wor
 
 ## Current version
 
-**[1.2.0-pre.9](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0-pre.9)** lets you raise a note above the terrain with a line to its ground position. Shift-click instances in the viewport, move groups together and right-click to reveal an instance in the outliner. Outliner menus open to the left when space allows. Graph detail changes at 50% and 20% zoom. Back up your project before upgrading. Early previews can lose polygon outlines. Version 1.1.0 cannot read the new partition format.
+The current stable release is **[1.2.0](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.2.0)**. Share assets across scenes in one project, join partitions in the viewport, place markers, edit polygon boundaries for surface materials and PCG, and move groups of instances together. Large maps keep their full distant view with optional near-field ray tracing through Wicked · DXR.
 
-The current stable release is **[1.1.0](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.1.0)**. It adds node-based terrain editing, rivers, lakes and lava, structure-based road networks, shareable keymaps and optional near-field ray tracing with Wicked · DXR. Minecraft resources and export target **1.20.1**. Use Help → Check for Updates to upgrade. See [DEVELOPMENT.md](DEVELOPMENT.md) §12.88 for release details.
+Use Help → Check for Updates. Save and back up the entire project folder first. Version 1.1.0 cannot read the new partitions, and early previews may discard polygon outlines. Minecraft resources and export target **1.20.1**. See [DEVELOPMENT.md](DEVELOPMENT.md) §12.101 for release details.
 
 The partition and marker panels share [Worldbench.UI](app/qml/Worldbench/UI). See the [standalone QML example](examples/UiKit.qml).
 
