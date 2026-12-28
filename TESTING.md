@@ -1,6 +1,6 @@
 # Worldbench 1.3.0-pre.9 · FA 体验单
 
-候选源码见同次提交，发布及自动检查见 DEVELOPMENT.md §12.111。尚未收到用户逐项验收。
+[预览发布](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.9) 源码 c385a12，更新清单 ce6e9dc。51 组自动回归、打包版 2577 项 MCP 检查、升级和 11 个示例压缩包复开均已通过，详见 DEVELOPMENT.md §12.111。尚未收到用户逐项验收。
 
 请在软件中开启预览版更新，检查更新并安装，重启后核对版本号。使用示例副本，原工程先另存。图片和工程在 E:/AppProject/Worldbench-test-archive/1.3.0-pre.9-quality 下。
 
