@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.3.0-pre.5",
+      "tag_name": "v1.3.0-pre.6",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.5",
-      "body": "地形编辑器顶部新增尺度横栏。改占地、采样位置、高程或构建尺寸后，可直接查看采样间距和待构建状态。调整预览长边即可用新的分辨率重算，正式构建前保留上次成功结果。\n\n固定层噪声与自动细节分开处理。移动场景中的山体可以保持山形，改变采样偏移可以探索附近的地貌。旧工程首次打开时，缺少尺度记录的程序地形需要重新构建，建议先另存副本。生成、侵蚀和热力风化的效果会变化。\n\nWindows x64 预览版。可从帮助菜单检查更新，也可下载下方安装包或 ZIP。体验步骤见仓库 TESTING.md。",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.6",
+      "body": "本次预览增加可编辑的快速地表材质。选中彩色节点能在原山体上看颜色，可单独调整草地、碎石和岩石，再把对应权重交给方块和散布规则。\n\n- 柏林噪波增加风格、首层与多尺度控制，更新流水侵蚀、热力风化和积雪。\n- 冲刷、沉积、碎石覆盖独立输出。底色预览与实际方块分开，导出保留游戏方块。\n- 建议先复制旧工程再构建。旧图会使用更新后的算法，结果可能改变。峰位、沉积和雪深仍有差异。\n\nWindows x64 用户可从软件内检查预览更新，或选择安装器、便携 ZIP。稳定版仍为 1.2.0。",
       "assets": [
         {
-          "name": "Worldbench-1.3.0-pre.5-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.5/Worldbench-1.3.0-pre.5-setup.exe",
-          "size": 51927432,
-          "digest": "sha256:0bcd6d9cd9bd3b8e9d64efdb9d4377c26e2ef110a29282ba159607f577077628"
+          "name": "Worldbench-1.3.0-pre.6-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.6/Worldbench-1.3.0-pre.6-setup.exe",
+          "size": 51947648,
+          "digest": "sha256:2089d609ac95703edf40e65aee0ace5c434a59b89906f73c0324efa1c1f13ea4"
         },
         {
-          "name": "Worldbench-1.3.0-pre.5-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.5/Worldbench-1.3.0-pre.5-win-x64.zip",
-          "size": 67414638,
-          "digest": "sha256:a0887ea778e62923ac865bf96961402340e493c84102fa545dfd31d8a12ce886"
+          "name": "Worldbench-1.3.0-pre.6-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.6/Worldbench-1.3.0-pre.6-win-x64.zip",
+          "size": 67436591,
+          "digest": "sha256:2532c41b5bc0d9cf1a8cb833091246782193f2cc89c163dbc12bf22742ee26cb"
         }
       ]
     }
