@@ -43,6 +43,8 @@ struct Graph {
 
 inline bool extraPlot(const QString &type) {
     return type.startsWith("vdm_")||QStringList{
+        "quick_texture","output_albedo","output_grass_weight","output_scree_weight","output_rock_weight",
+        "output_wear_mask","output_deposit_mask","output_talus_mask",
         "river","river_params","coordinate","distortion","uv_remap","curve_generator","mimic","weightmap",
         "bake_light","normal_map","normal_combine","split_height","select_id","select_compare","id_convert",
         "layers","split_color","pack_color","adjust_color","tint","gamma"}.contains(type);
@@ -53,6 +55,27 @@ inline bool extraPlot(const QString &type) {
 // to triangulation. Colour operations feed a scalar channel before painting.
 inline void extraRecipe(Graph &r,const QString &type,const QString &source,const QString &guide,
                         QString &height,QString &highlight,int variant=0) {
+    if(type=="quick_texture" || type.startsWith("output_")) {
+        const auto erosion=r.op("erode",source,{{"iterations",2},{"strength",.6}});
+        const auto scree=r.op("weather",erosion,{{"iterations",4},{"repose",25},{"production",.6}});
+        height=scree;
+        const auto paint=r.node("quick_texture",{{"moisture",variant?.5:.2}},{{"value",scree},{"wear",erosion},{"talus",scree}});
+        r.g.connections[r.g.connections.size()-2].fromPort="field6";
+        r.g.connections.back().fromPort="field3";
+        r.op("output_albedo",paint);
+        auto out=[&](QString id,QString input,int index) {
+            r.op(id,input);
+            r.g.connections.back().fromPort=QString("field%1").arg(index);
+        };
+        out("output_grass_weight",paint,1);
+        out("output_scree_weight",paint,2);
+        out("output_rock_weight",paint,3);
+        out("output_wear_mask",erosion,6);
+        out("output_deposit_mask",erosion,7);
+        out("output_talus_mask",scree,3);
+        highlight=r.op("split_color",paint,{{"field",variant?1:2}});
+        return;
+    }
     const int seed=71+variant*53;
     auto uv=[&](const QString &coords) {
         const auto id=r.node("uv_remap",{{"boundary",1}},{{"value",source},{"u",coords},{"v",coords}});
@@ -163,7 +186,7 @@ inline void supplementalChecks(const QJsonArray &catalog,const std::shared_ptr<H
                     if(!std::isfinite(v[k]))throw std::runtime_error("nonfinite "+type.toStdString());
                     changed+=before&&v[k]!=(*before)[k];
                 }
-                if(*hi>*lo && (!before||changed))reached=true;
+                if(*hi>*lo && (!before || changed || kind.startsWith("output_")))reached=true;
                 records.append(Params{{"tile",4+variant},{"id",id},{"type",kind},{"min",*lo},{"max",*hi},
                     {"changed",changed},{"ms",ms},{"ok",std::isfinite(*lo)&&std::isfinite(*hi)}});
             };
