@@ -73,8 +73,9 @@ inline void generatorModelChecks() {
         auto fine=bake("perlin",p,65,33,1,1);
         require(partial!=coarse && partial!=fine,"fractional detail is not rounded to an integer");
         for(size_t i=0;i<partial.size();++i) {
-            const double coarseSum=(coarse[i]-.5)*1.75,fineSum=(fine[i]-.5)*1.875;
-            require(close((partial[i]-.5)*1.75,.5*(coarseSum+fineSum)),"partial last layer contributes half its signal");
+            const double r=.5*2.05/2.,sum=1+r+r*r;
+            const double coarseSum=(coarse[i]-.5)*sum,fineSum=(fine[i]-.5)*(sum+r*r*r);
+            require(close((partial[i]-.5)*sum,.5*(coarseSum+fineSum)),"partial last layer contributes half its signal");
         }
         p["octaves"]=0;
         p["noiseStyle"]=6;p["firstStyle"]=1;p["detailPower"]=.25;
@@ -83,6 +84,22 @@ inline void generatorModelChecks() {
         require(generateWorld("perlin",right),"neighboring window builds");
         const auto left=bake("perlin",p,65,33,1,1);
         for(int z=0;z<33;++z)require(left[z*65+64]==neighbor[z*65],"matching sample offsets give a seamless boundary");
+        // Raster positions grow south. A northward shift of the noise
+        // origin must match the same shift of the window to the south.
+        p["anchorX"]=143.625;
+        p["anchorZ"]=-207.125;
+        const auto anchored=bake("perlin",p,65,33,1,1);
+        require(anchored!=left,"moving the generator origin had no effect");
+        p["anchorX"]=0.;
+        p["anchorZ"]=0.;
+        right.sampleX=-143.625;
+        right.sampleZ=207.125;
+        require(generateWorld("perlin",right) && neighbor==anchored,"world and generator offsets disagree");
+        right.sampleX=55.;
+        right.sampleZ=91.;
+        p["anchorX"]=55.;
+        p["anchorZ"]=91.;
+        require(generateWorld("perlin",right) && neighbor==left,"translating both frames must preserve the field");
         const auto single=bake("perlin",p,1,1,1,1);
         require(single.size()==1,"automatic layers accept a singleton grid");
     }

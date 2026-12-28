@@ -61,13 +61,13 @@ const wb::PcgVolume *Viewport::editableVolume() const {
         m_editor->selectedNodes().size()!=1 || width()<2 || height()<2)
         return nullptr;
     for (const auto &v : m_editor->renderCreation().volumes)
-        if (v.visible && v.id == m_editor->selectedNode()) return &v;
+        if (v.visible && v.scope=="polygon" && v.id == m_editor->selectedNode()) return &v;
     return nullptr;
 }
 
 QVariantMap Viewport::volumePolygonOverlay() const {
     const auto *selected = editableVolume();
-    if (!selected) return {};
+    if (!selected || selected->scope!="polygon") return {};
     const auto &v = volumeForDisplay(*selected);
     const auto ring = v.polygonPoints();
     const auto pose = v.orientation();

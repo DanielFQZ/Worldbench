@@ -9,6 +9,7 @@
 #include <QString>
 #include <QVector3D>
 #include <cstdint>
+#include <cmath>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -67,6 +68,19 @@ struct PcgVolume {
     // The same contour applies at min.y and max.y and follows the instance transform.
     static constexpr size_t MaxPolygonPoints = 256;
     std::vector<QPointF> polygon;
+    // Keep the authored contour intact when switching to a dynamic footprint.
+    QString scope="polygon";
+    double strength=1, falloff=1;
+    int priority=0;
+    bool excludeVegetation=false, foundation=false;
+    bool validScope() const {
+        return (scope=="polygon" || (scope=="scene" && sourceId.isEmpty()) ||
+                (scope=="terrain" && !sourceId.isEmpty())) && strength>=0 && strength<=1 &&
+               falloff>=.1 && falloff<=10 && priority>=-10000 && priority<=10000;
+    }
+    double opacityAt(double coverage) const {
+        return strength*(falloff==1 ? coverage : std::pow(std::clamp(coverage,0.,1.),falloff));
+    }
     std::vector<QPointF> polygonPoints() const; // Unrotated world coordinates, including box corners.
     bool setPolygon(const std::vector<QPointF> &points, QString &error);
     bool validPolygon(QString &error) const;
@@ -421,6 +435,10 @@ struct PcgSample {
     // Borrowed only for the immediate evaluation, never put in the sample cache.
     const std::vector<TerrainInstance> *terrain = nullptr;
     const QString *sourceId = nullptr;
+    double curvature=0, roughness=0, drainage=0;
+    double road=0, shoulder=0, bridge=0, tunnel=0, foundation=0, edited=0;
+    double bed=0, water=0, shoreDistance=64, finalWeight=0, excluded=0;
+    double albedo=-1, contribution=0;
 };
 struct PcgPlan;
 struct PcgInstruction {
@@ -434,11 +452,18 @@ struct PcgInstruction {
         WorldHeight, BaseHeight, Community, Wetness, Erosion, Sediment, Rockiness, Riverbank, SnowDepth, SnowCover, HasSnowDepth, HasSnowCover,
         GrassWeight, ScreeWeight, RockWeight, WearMask, DepositMask, TalusMask, NamedMask,
         Region, Invert, Subtract, Snowline, Cliff, Meadow, Slope, NormalY, Mask, Seed, Noise, Perlin,
-        PaintMask, Add, Multiply, Min, Max, Mix, Compare, Range, Remap, Curve, Clamp, Output };
+        SceneColor, HasColor, Coverage, SceneFeature, SceneQuick, Gradient, BlendColor, SelectColor,
+        CombineColor, SplitColor, ColorBlocks, PaintMask, Add, Multiply, Min, Max, Mix, Compare, Range, Remap, Curve, Clamp, Output };
     Op op = Op::Output;
     double aDefault = 0, bDefault = 0, valueDefault = 1;
     std::array<double, 8> args{};
     QString parameterName;
+    std::array<unsigned,3> tones{};
+    std::vector<unsigned> ramp;
+    bool isColor() const {
+        return op==Op::SceneColor || op==Op::SceneQuick || op==Op::Gradient ||
+               op==Op::BlendColor || op==Op::CombineColor || op==Op::ColorBlocks;
+    }
     std::vector<std::array<double, 2>> points;
     void decode();
 };

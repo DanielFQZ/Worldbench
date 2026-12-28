@@ -55,6 +55,7 @@
 <file alias="EnvironmentPanel.qml">qml/EnvironmentPanel.qml</file>
 <file alias="TerrainPanel.qml">qml/TerrainPanel.qml</file>
 <file alias="WorldPanel.qml">qml/WorldPanel.qml</file>
+<file alias="SurfaceLayerBar.qml">qml/Worldbench/UI/SurfaceLayerBar.qml</file>
 <file alias="AssetLinkBar.qml">qml/Worldbench/UI/AssetLinkBar.qml</file>
 <file alias="OutlinerRow.qml">qml/Worldbench/UI/OutlinerRow.qml</file>
 <file alias="SceneOutliner.qml">qml/SceneOutliner.qml</file>

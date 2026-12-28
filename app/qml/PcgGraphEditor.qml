@@ -187,13 +187,18 @@ Rectangle {
      return t==="macro" ? "宏" : group==="颜色" ? "合成" : group||""
  }
  function parameterBounds(type,key) {
+     if(!terrainMode && type==="color_blocks") {
+         if(key==="blend")return [0,1]
+         if(key==="patchSize")return [0,65536]
+     }
      const range=terrainMode && terrainBounds[type]?.[key]
      return range||[-100000,100000]
  }
  readonly property var terrainBounds: ({
     layers:{strength:[0,1],feather:[0,1],bias:[0,1]},
-    quick_texture:{pigmentVariation:[0,1],reliefDetail:[0,2],moisture:[0,1],slopeInfluence:[0,1],emphasis:[0,1],talusMix:[0,1]},
-    perlin:{octaves:[0,10],firstAmplitude:[0,4],steepness:[0,1],elevation:[0,1],
+    moisture:{moisture:[0,1],convergence:[0,32]},
+    quick_texture:{stainStrength:[0,1],detailRadius:[0,4096],pigmentVariation:[0,1],reliefDetail:[0,2],moisture:[0,1],slopeInfluence:[0,1],emphasis:[0,1],talusMix:[0,1]},
+    perlin:{anchorX:[-30000000,30000000],anchorZ:[-30000000,30000000],octaves:[0,10],firstAmplitude:[0,4],steepness:[0,1],elevation:[0,1],
             detailPower:[0,1],detailGain:[0,1],detailOffset:[0,1],leadIn:[0,10]},
     erode:{featureScale:[0,4096],soilScour:[-1,1],maskStrength:[0,16]},
     weather:{iterations:[0,64],massBalance:[-1,1],talusScour:[0,256],talusSize:[0,256]},
@@ -253,11 +258,14 @@ Rectangle {
      }
      for (const key of Object.keys(Object.assign({},spec.parameters,n.parameters))) {
          if (["uiX","uiY","graph","points","shapes","bitmap","definition"].includes(key)) continue
+         if (kind==="scene_quick" && ["low","middle","high"].includes(key)) continue
+         if (kind==="color_ramp" && key==="stops") continue
          if (kind==="quick_texture" && ["colorA","colorB","colorC"].includes(key)) continue
          if (kind==="palette" && (key==="stops" ||
              (n.parameters.colors===4 && (key==="colorA" || key==="colorB")))) continue
          const value=n.parameters?.[key]??spec.parameters[key]
-         const choices=spec.choices?.[key]||fallback[key]
+         const choices=kind==="color_layers" && key==="mode"?[qsTr("正常"),qsTr("正片叠底"),qsTr("滤色")]:
+             kind==="rgb_split" && key==="channel"?["R","G","B"]:spec.choices?.[key]||fallback[key]
          const blendMode=kind==="combine" && key==="mode"
          const inlineValue=!choices && !blendMode &&
              !["colorA","colorB","biome","assetId","block","under","assets","alternatives"].includes(key) &&
@@ -270,6 +278,9 @@ Rectangle {
  function paramName(k){return parameterNames[k] || k}
  readonly property var parameterNames: ({
     maskName:qsTr("蒙版名称"),pigmentVariation:qsTr("色调变化"),reliefDetail:qsTr("起伏细节"),
+    anchorX:qsTr("噪声锚点 X（格）"),anchorZ:qsTr("噪声锚点 Z（格）"),
+    wetModel:qsTr("湿度模型"),detailRadius:qsTr("起伏半径（格）"),stainStrength:qsTr("冲刷叠色强度"),
+    naturalOnly:qsTr("仅自然方块"),stops:qsTr("颜色序列"),channel:qsTr("颜色通道"),
     moisture:qsTr("湿润度"),slopeInfluence:qsTr("坡度影响"),emphasis:qsTr("特征强调"),talusMix:qsTr("碎石混合"),
     noiseStyle:qsTr("噪声风格"),firstStyle:qsTr("首层风格"),firstAmplitude:qsTr("首层振幅"),steepness:qsTr("陡峭度"),
     detailPower:qsTr("细节强度"),detailGain:qsTr("细节增益"),detailOffset:qsTr("细节偏移"),leadIn:qsTr("细节起始层"),

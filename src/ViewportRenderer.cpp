@@ -843,7 +843,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         };
         // Visibility is independent of icon picking, tool previews and map overlays.
         if (viewport.showInstanceBounds()) for (const auto &stored : creation.volumes) {
-            if (!stored.visible) continue;
+            if (!stored.visible || stored.scope!="polygon") continue;
             const auto &v = viewport.volumeForDisplay(stored);
             const auto pose = v.orientation();
             const bool selected = m_selectedIds.contains(v.id);

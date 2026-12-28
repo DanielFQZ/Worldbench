@@ -1,4 +1,5 @@
 #include "TerrainColor.h"
+#include "SurfaceColorOps.h"
 #include <QFileInfo>
 #include <QColor>
 #include <QDateTime>
@@ -197,6 +198,209 @@ bool composite(const QString &type,const Op &o) {
     },false);
     return true;
 }
+namespace {
+double gradeAt(const Op &o,int x,int z) {
+    const int across=x>0 && x+1<o.w?2:1,along=z>0 && z+1<o.h?2:1;
+    const double gx=(o.at(x+1,z)-o.at(x-1,z))/(across*o.dx);
+    const double gz=(o.at(x,z+1)-o.at(x,z-1))/(along*o.dz);
+    return std::hypot(gx,gz)*std::abs(o.rise);
+}
+
+// Count higher neighbours before routing water down every descending edge.
+// A cell enters the queue exactly once, after receiving all its contributions.
+// Flat cells retain local rainfall. No arbitrary ordering breaks ties.
+bool soilWater(const Op &o,const Grid *rain,const Grid *water) {
+    const size_t count=o.out.size();
+    if(!o.room(count*(sizeof(int)+sizeof(uint8_t))))return false;
+    const double focus=unit(o.num("convergence"));
+    const double moisture=unit(o.num("moisture",.22));
+    const double pitch=std::sqrt(o.dx*o.dz);
+    const double diagonal=std::hypot(o.dx,o.dz);
+    // Unitless rainfall per contour width. The area/width conversion uses
+    // cell centres, while the terrain gradient spans the two world endpoints.
+    const double width=pitch*std::sqrt((1.-1./std::max(2,o.w))*(1.-1./std::max(2,o.h)));
+    const double rainRate=.001125+.071*std::expm1(moisture*8*std::log(2.));
+    const double wetScale=rainRate*width/std::max(1.,std::abs(o.rise));
+    const auto &heights=*o.src;
+    std::vector<uint8_t> upstream(count);
+    std::vector<int> queue;
+    queue.reserve(count);
+    auto neighbors=[&](int k,auto fn) {
+        const int x=k%o.w,z=k/o.w;
+        for(int j=std::max(0,z-1);j<=std::min(o.h-1,z+1);++j)
+            for(int i=std::max(0,x-1);i<=std::min(o.w-1,x+1);++i)
+                fn(j*o.w+i,i==x?o.dz:j==z?o.dx:diagonal);
+    };
+    for(int k=0;k<int(count);++k) {
+        if(!(k%4096) && o.stop.load())return false;
+        neighbors(k,[&](int i,double) {upstream[k]+=heights[i]>heights[k];});
+        if(!upstream[k])queue.push_back(k);
+        o.out[k]=float(wbcolor::precipitation(.03+.97*unit(readAt(rain,k,1.))));
+    }
+    for(size_t next=0;next<queue.size();++next) {
+        if(!(next%4096) && o.stop.load())return false;
+        const int k=queue[next];
+        int receivers[8],n=0;
+        double shares[8],total=0;
+        neighbors(k,[&](int i,double spacing) {
+            if(heights[i]>=heights[k])return;
+            const double d=(double(heights[k])-heights[i])*pitch/spacing;
+            receivers[n]=i;
+            shares[n]=d*((1-focus)+focus*sq(d*o.rise/pitch));
+            total+=shares[n++];
+        });
+        if(n) {
+            const double factor=o.out[k]/std::max(1.e-40,total);
+            for(int j=0;j<n;++j) {
+                const int i=receivers[j];
+                o.out[i]+=float(factor*shares[j]);
+                if(!--upstream[i])queue.push_back(i);
+            }
+        }
+    }
+    o.map([&](int k,int x,int z,double,double,double) {
+        if(readAt(water,k)>0)return 1.;
+        return wbcolor::saturation(wetScale*o.out[k],gradeAt(o,x,z));
+    },false);
+    return !o.stop.load();
+}
+
+bool processRank(const Op &o,Grid &ranks,int plane,double blend) {
+    const auto *wear=o.get("wear"),*talus=o.get("talus");
+    if(!o.mask&&!wear&&!talus)return true;
+    const bool raw=plane==4;
+    constexpr int bins=65536;
+    if(!raw && !o.room(bins*sizeof(unsigned)+sizeof(float)*o.out.size()))return false;
+    if(!raw)ranks.resize(o.out.size());
+    Grid &signal=raw?o.out:ranks;
+    std::vector<unsigned> counts(raw?0:bins);
+    const auto bin=[](double v){return int(std::sqrt(unit(v))*(bins-1)+.5);};
+    for(int k=0;k<int(signal.size());++k) {
+        if(!(k%16384)&&o.stop.load())return false;
+        const double loose=unit(readAt(talus,k)),cut=unit(readAt(wear,k));
+        const double value=o.mask?unit((*o.mask)[k]):!wear?blend*loose:cut>0?std::pow(cut,1-blend*loose):0.;
+        signal[k]=float(value);
+        if(!raw)++counts[bin(signal[k])];
+    }
+    if(raw)return true;
+    // A connected constant has one inclusive percentile. Separate a sparse
+    // zero background so a few bright flecks cannot paint the whole world.
+    if(counts[0]<signal.size() && counts[0]>signal.size()/2)counts[0]=0;
+    for(int i=1;i<bins;++i)counts[i]+=counts[i-1];
+    const double inv=1./counts.back();
+    for(int k=0;k<int(signal.size());++k) {
+        if(!(k%16384)&&o.stop.load())return false;
+        signal[k]=float(counts[bin(signal[k])]*inv);
+    }
+    return true;
+}
+
+// Three separable sliding-box passes approximate a Gaussian at constant
+// cost per sample, independent of the world radius. Fractional outer taps
+// avoid sudden jumps when the preview resolution crosses a whole cell.
+bool soften(const Op &o,Grid &values,Grid &scratch,double sigma) {
+    auto sweep=[&](const Grid &src,Grid &dst,int n,int stride,int lines,int jump,double pitch) {
+        if(o.stop.load())return;
+        const double variance=sq(sigma/pitch)/3.;
+        const int r=std::min(n-1,int(std::sqrt(.25+3*variance)-.5));
+        const double edge=std::clamp((variance-r*(r+1.)/3.)*(2*r+1)/(2*std::max(1.e-9,sq(r+1.)-variance)),0.,1.);
+        const double inv=1./(2*r+1+2*edge);
+        bands(n,lines,[&](int first,int last) {
+            for(int j=first;j<last && !o.stop.load();++j) {
+                auto at=[&](int i){return src[j*jump+stride*std::clamp(i,0,n-1)];};
+                double sum=0;
+                for(int t=-r;t<=r;++t)sum+=at(t);
+                for(int i=0;i<n;++i) {
+                    dst[j*jump+stride*i]=float((sum+edge*(at(i-r-1)+at(i+r+1)))*inv);
+                    sum+=double(at(i+r+1))-at(i-r);
+                }
+            }
+        });
+    };
+    for(int i=0;i<3;++i) {
+        sweep(values,scratch,o.w,1,o.h,o.w,o.dx);
+        sweep(scratch,values,o.h,o.w,o.w,1,o.dz);
+    }
+    return !o.stop.load();
+}
+
+bool relief(const Op &o,Grid &bend,size_t occupied) {
+    const size_t bytes=sizeof(float)*o.out.size();
+    if(!o.room(occupied+3*bytes))return false;
+    bend.resize(o.out.size());
+    const double range=std::abs(o.rise);
+    const double radius=o.num("detailRadius");
+    const double footprint=radius>0?radius:std::max(.01,range/40.);
+    const double fx=sq(6*footprint/o.dx),fz=sq(6*footprint/o.dz);
+    bands(o.w,o.h,[&](int first,int last) {
+        for(int z=first;z<last && !o.stop.load();++z)
+            for(int x=0;x<o.w;++x) {
+                const double m=o.at(x,z);
+                const double ax=x>0 && x+1<o.w?2*m-o.at(x-1,z)-o.at(x+1,z):0;
+                const double az=z>0 && z+1<o.h?2*m-o.at(x,z-1)-o.at(x,z+1):0;
+                bend[z*o.w+x]=float(std::clamp(2*(fx*ax+fz*az),-1.,1.));
+            }
+    });
+    if(o.stop.load())return false;
+    Grid scratch(bend.size());
+    if(!soften(o,bend,scratch,footprint*.1))return false;
+    Grid wide=bend;
+    if(!soften(o,wide,scratch,footprint*1.6))return false;
+    for(size_t i=0;i<bend.size();++i) {
+        if(!(i%16384)&&o.stop.load())return false;
+        bend[i]=.5f*(bend[i]+wide[i]);
+    }
+    return true;
+}
+
+void surfaceTexture(const Op &o,int plane) {
+    if(o.stop.load())return;
+    if(!o.src) {o.error="地表材质分析需要连接高度";return;}
+    if(!(o.dx>0 && o.dz>0)) {o.error="地表采样间距无效";return;}
+    const auto *rain=o.get("rain"),*wet=o.get("wetness");
+    const double influence=o.num("slopeInfluence",.38),detail=o.num("emphasis",.24)*o.num("reliefDetail",1.);
+    const double stain=o.num("stainStrength",.68),variation=o.num("pigmentVariation",1.);
+    if(plane!=4 && plane!=6 && plane!=8) {
+        if(wet) {
+            o.map([&](int k,int,int,double,double,double){return unit((*wet)[k]);},false);
+        } else if(!soilWater(o,rain,o.get("water")))return;
+        if(plane==5)return;
+    }
+    Grid ranks,bend;
+    const auto *sharedRank=o.get("$rank"),*sharedRelief=o.get("$relief");
+    if(!sharedRank && plane!=7 && plane!=8 && !processRank(o,ranks,plane,o.num("talusMix",.4)))return;
+    if(plane==4 || plane==6) {
+        if(!ranks.empty())o.out.swap(ranks);
+        else if(!o.get("wear") && !o.get("talus") && !o.mask)std::fill(o.out.begin(),o.out.end(),0.f);
+        return;
+    }
+    if(!sharedRelief && (plane==8 || (plane==0 && detail>0)) && !relief(o,bend,ranks.size()*sizeof(float)))return;
+    const auto *grass=o.get("grassColor"),*scree=o.get("screeColor"),*rock=o.get("rockColor");
+    const auto *gradient=o.get("gradientColor"),*erosion=o.get("erosionColor");
+    const auto a=QRgb(o.num("colorA",0x626d43)),b=QRgb(o.num("colorB",0xc4ae6c)),c=QRgb(o.num("colorC",0xb3c0b8));
+    o.map([&](int k,int x,int z,double,double,double) {
+        if(plane==8)return .5+.5*bend[k];
+        const double slope=std::atan(gradeAt(o,x,z))*4/turn;
+        const double damp=o.out[k],rank=sharedRank?(*sharedRank)[k]:ranks.empty()?0:ranks[k];
+        if(plane>0 && plane<4) {
+            const auto w=wbcolor::weights(damp,slope,rank);
+            return plane==1?w.grass:plane==2?w.scree:w.rock;
+        }
+        const double precipitation=.03+.97*unit(readAt(rain,k,1));
+        if(plane==7)return unit(wbcolor::coordinate(damp,slope,influence,precipitation));
+        const auto ramp=wbcolor::normalized(rgb(readAt(gradient,k)));
+        const auto dye=wbcolor::normalized(rgb(readAt(erosion,k)));
+        const double convex=sharedRelief?2*(*sharedRelief)[k]-1:bend.empty()?0:bend[k];
+        auto color=wbcolor::shade(damp,slope,rank,convex,
+            grass?rgb((*grass)[k]):a,scree?rgb((*scree)[k]):b,rock?rgb((*rock)[k]):c,
+            influence,precipitation,stain,detail,variation,gradient?&ramp:nullptr,erosion?&dye:nullptr);
+        if(!gradient && (!variation || wbcolor::pure(a,b,c)))
+            return packed(qRound(255*color.r),qRound(255*color.g),qRound(255*color.b));
+        return channel(wbcolor::encode(color),1);
+    },false);
+}
+}
+
 bool colorFields(const QString &type,const Op &o,uint64_t bitmapGeneration) {
     const int field=int(o.num("component",1));
     if(type=="image_input") {
@@ -223,73 +427,8 @@ bool colorFields(const QString &type,const Op &o,uint64_t bitmapGeneration) {
         });
         return true;
     }
-    if(type=="quick_texture") {
-        if(!o.src) {o.error="快速地表材质需要连接高度";return true;}
-        const auto *wear=o.get("wear"),*talus=o.get("talus");
-        const auto *grassMap=o.get("grassColor"),*screeMap=o.get("screeColor"),*rockMap=o.get("rockColor");
-        const int plane=int(o.num("field"));
-        const auto grass=QRgb(o.num("colorA")),scree=QRgb(o.num("colorB")),rock=QRgb(o.num("colorC"));
-        const double wet=o.num("moisture",.22)-.22,slope=.38-o.num("slopeInfluence",.38);
-        const double root=o.num("talusMix",.4),emphasis=o.num("emphasis",.24)-.24;
-        const double detail=o.num("reliefDetail",1),variation=o.num("pigmentVariation",1);
-        const double broadRock=.66*std::pow(unit(slope/.38),1.75);
-        // A sub-block sample resolves finer streaks. Compress their response
-        // gradually, without changing the raw mask or extrapolating beyond
-        // the half-block to one-and-a-half-block transition.
-        const double footprint=std::clamp(std::sqrt(o.dx*o.dz),.5,1.5);
-        const double exposureGain=5.28*std::pow(footprint/1.5,1./6.);
-        o.map([&](int k,int x,int z,double,double,double height) {
-            const double loose=unit(readAt(talus,k)),cut=unit(readAt(wear,k));
-            const double signal=wear?(cut>0?std::pow(cut,1-root*loose):0.):root*loose;
-            if(plane==4)return signal;
-            // Three continuous surfaces: level ground, thinning soil and cliff.
-            const double dx=(o.at(x+1,z)-o.at(x-1,z))/((x>0 && x+1<o.w?2:1)*o.dx);
-            const double dz=(o.at(x,z+1)-o.at(x,z-1))/((z>0 && z+1<o.h?2:1)*o.dz);
-            const double incline=std::atan(std::hypot(dx,dz)*std::abs(o.rise))*360/turn;
-            const double steep=.4*ease((incline-14+18*slope)/32)+.6*ease((incline-33+4*slope)/13);
-            const double cliff=steep+(1-steep)*broadRock*ease(incline/20);
-            const double soil=(1-cliff)*ease((incline-3+15*std::min(0.,slope))/15);
-            const double plain=1-soil-cliff;
-            const double exposed=1-sq(1-unit(signal*exposureGain));
-            const double stone=cliff*(.85-.08*exposed-.34*wet)+soil*.07;
-            const double gravel=std::min(1-stone,(.78-.055*wet)*exposed*(plain+.89*soil+.22*cliff));
-            const double highland=.04*ease((height-.5)/.45);
-            const double turf=(1-stone-gravel)*(1-highland);
-            const double outcrop=1-turf-gravel;
-            if(plane==1)return turf;
-            if(plane==2)return gravel;
-            if(plane==3)return outcrop;
-
-            // Signed curvature over three footprints. Skip incomplete pairs at
-            // the edge so a constant slope is never mistaken for a ridge.
-            auto convexity=[&](int r) {
-                const double xBend=x>=r && x+r<o.w?(2*height-o.at(x-r,z)-o.at(x+r,z))/o.dx:0.;
-                const double zBend=z>=r && z+r<o.h?(2*height-o.at(x,z-r)-o.at(x,z+r))/o.dz:0.;
-                return (xBend+zBend)*o.rise/(4*r);
-            };
-            // Feature emphasis acts on ridges and hollows, never on the
-            // classification weights used by block selection and scattering.
-            const double relief=detail==0?0:detail*(1+3.75*emphasis)*std::tanh(
-                (.58*convexity(1)+.3*convexity(2)+.12*convexity(4))/(.072+.065*cliff));
-
-            // Pigment response in sRGB units (dry and scoured soil). Four
-            // spatial holdouts set the range of these low-order corrections.
-            // Limit variation to the midtones of each editable swatch: a
-            // primary RGB palette remains a direct weight visualization.
-            const auto a=grassMap?rgb((*grassMap)[k]):grass;
-            const auto b=screeMap?rgb((*screeMap)[k]):scree;
-            const auto c=rockMap?rgb((*rockMap)[k]):rock;
-            auto mix=[&](int u,int v,int w,double dry,double worn,double damp,double grain) {
-                const auto range=[](double x) {return 4*(x/255)*(1-x/255);};
-                const double gain=range(u)*turf+range(v)*gravel+range(w)*outcrop;
-                const double offset=variation*(std::lerp(dry,worn,exposed)+wet*damp)+grain*relief-8*detail*emphasis;
-                return qRound(std::clamp(u*turf+v*gravel+w*outcrop+gain*offset,0.,255.));
-            };
-            return packed(
-                mix(qRed(a),qRed(b),qRed(c),-4*plain-2*soil-25*cliff,4*plain-3*soil+19*cliff,-4*(soil+cliff),17),
-                mix(qGreen(a),qGreen(b),qGreen(c),-3*plain-19*soil-22*cliff,20*plain-3*soil+13*cliff,11*soil-18*cliff,17),
-                mix(qBlue(a),qBlue(b),qBlue(c),-2*plain+4*soil-9*cliff,20*plain+4*soil+8*cliff,-17*soil-47*cliff,21));
-        },false);
+    if(type=="quick_texture" || (type=="moisture" && o.num("wetModel")==1)) {
+        surfaceTexture(o,type=="moisture"?5:int(o.num("field")));
         return true;
     }
     if(type!="palette" && type!="select_color")return false;

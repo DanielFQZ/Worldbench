@@ -55,6 +55,27 @@ ColumnLayout {
  }
  ColumnLayout {
   id:reference
+  SurfaceLayerBar {
+   visible:reference.range
+   objectName:"sceneSurfaceLayer"
+   Layout.fillWidth:true
+   layerData:root.detailsData
+   allowTerrain:!!layerData.sourceId
+   allowScene:!layerData.sourceId
+   onApply:function(preset,scope){editor.creationEdit("surfacePreset",{id:root.objectId,preset:preset})}
+   onEdit:function(key,next,preview){root.patch(key,next,preview)}
+   showPreview:reference.range && !!layerData.surfaceMaterial
+   onLayerDataChanged:previewSource=""
+   onPreviewRequested:function(mode){
+      const g=editor.graphData(layerData.graphId)
+      const map=(g.nodes||[]).find(n=>n.type==="color_blocks")
+      const input=(g.nodes||[]).find(n=>n.type==="scene_color" || n.type==="scene_quick")
+      const key=mode===3?"@actual":mode===2?"@blocks":map?.id||input?.id
+      previewSource=mode && key?editor.pcgPreview(layerData.graphId,key,root.objectId):""
+   }
+   onScrubStarted:root.beginParameter()
+   onScrubFinished:function(cancelled){root.finishParameter(cancelled)}
+  }
   objectName:"creationAssetReference"
   readonly property bool range:root.objectKind==="volumes"
   visible:range||root.objectKind==="presets"
@@ -135,7 +156,11 @@ ColumnLayout {
     kind:"terrain";options:visible&&root.detailsData.valid?editor.sceneNodesSnapshot().filter(n=>n.kind==="heightmap"):[]
     selected:root.detailsData.sourceId||""
     label:selected?"":qsTr("独立范围");allowClear:true
-    onChosen:id=>root.patch("sourceId",id)
+    onChosen:function(id){
+     if((!id && root.detailsData.scope==="terrain") || (id && root.detailsData.scope==="scene"))
+      editor.creationEdit("patch",{kind:"volumes",id:root.objectId,changes:{sourceId:id,scope:"polygon"}})
+     else root.patch("sourceId",id)
+    }
    }
   }
   WorkbenchCheckBox {text:qsTr("仅实际贡献区域");checked:root.detailsData.contributionOnly!==false;onToggled:root.patch("contributionOnly",checked)}

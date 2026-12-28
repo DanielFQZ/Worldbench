@@ -20,6 +20,13 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                 width: 256; height: 400
                 property int forgotten: 0
                 property int trashed: 0
+                WB.SurfaceLayerBar {
+                    objectName:"standaloneSurface"
+                    width:218
+                    layerData: ({scope:"terrain",strength:.65,priority:7})
+                    property string lastAction
+                    onApply: function(preset,scope) {lastAction=preset+"/"+scope}
+                }
                 WB.AssetLinkBar {
                     objectName:"linkControls";width:240
                     status:"conflict";sourceName:"Mountains"
@@ -179,6 +186,16 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
         check(trash->isEnabled() && QMetaObject::invokeMethod(trash, "click") &&
               standalone->property("forgotten").toInt()==1 && standalone->property("trashed").toInt()==1,
               "available files have a separate delete request");
+        auto *surfaceBar=standalone->findChild<QQuickItem *>("standaloneSurface");
+        auto *applyLayer=standalone->findChild<QQuickItem *>("surfaceApply");
+        auto *layerScope=standalone->findChild<QQuickItem *>("layerScope");
+        check(surfaceBar && applyLayer && layerScope && layerScope->property("currentIndex").toInt()==2 &&
+            QMetaObject::invokeMethod(applyLayer,"click") && surfaceBar->property("lastAction")=="mixed/terrain",
+            "surface preset emits a typed action without an editor");
+        surfaceBar->setScale(1.25);
+        QCoreApplication::processEvents();
+        check(applyLayer->mapToItem(surfaceBar,{applyLayer->width(),0}).x()<=surfaceBar->width()+1 &&
+              layerScope->width()>64,"compact scaled layer controls fit");
         auto *ramp=standalone->findChild<QQuickItem *>("standaloneRamp");
         auto *insert=standalone->findChild<QQuickItem *>("rampAdd");
         auto *erase=standalone->findChild<QQuickItem *>("rampRemove");

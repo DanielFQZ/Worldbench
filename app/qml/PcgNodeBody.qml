@@ -305,14 +305,19 @@ ColumnLayout {
       onToggled:body.host.extendedOutput=checked?body.nodeId:""
      }
      Loader {
-      active:body.host.terrainMode && body.current?.type==="quick_texture"
+      active:["quick_texture","scene_quick"].includes(body.current?.type)
       visible:active
       Layout.fillWidth:true;Layout.leftMargin:body.padding;Layout.rightMargin:body.padding
       sourceComponent:TerrainPalette {
        objectName:"quickTexturePalette"
        targetId:JSON.stringify([body.host.graphId,body.nodeId])
-       colors:Object.assign({},body.host.spec("quick_texture").parameters,body.current?.parameters||{})
-       onEditRequested:(key,rgb)=>body.patchParam(key,rgb)
+       property bool scene:body.current?.type==="scene_quick"
+       property var params:Object.assign({},body.host.spec(body.current?.type||"").parameters,body.current?.parameters||{})
+       colors:scene?({colorA:parseInt(params.low.slice(1),16),colorB:parseInt(params.middle.slice(1),16),colorC:parseInt(params.high.slice(1),16)}):params
+       onEditRequested:function(key,rgb){
+        if(scene)body.patchParam(({colorA:"low",colorB:"middle",colorC:"high"})[key],hex(rgb))
+        else body.patchParam(key,rgb)
+       }
       }
      }
      Loader {
@@ -332,13 +337,13 @@ ColumnLayout {
       }
      }
      Loader {
-      active:body.host.terrainMode && body.current?.type==="palette" && body.current.parameters.colors===4
+      active:body.current?.type==="color_ramp" || (body.host.terrainMode && body.current?.type==="palette" && body.current.parameters.colors===4)
       visible:active
       Layout.fillWidth:true;Layout.leftMargin:body.padding;Layout.rightMargin:body.padding
       sourceComponent:TerrainRamp {
        objectName:"terrainRamp"
        targetId:JSON.stringify([body.host.graphId,body.nodeId])
-       stops:body.current?.parameters.stops||[]
+       stops:body.current?.parameters.stops||body.host.spec(body.current?.type||"").parameters?.stops||[]
        onEditRequested:a=>body.patchParam("stops",a)
       }
      }
@@ -436,7 +441,7 @@ ColumnLayout {
         id:numberField
         WorkbenchSpinBox {
          readonly property var bounds:body.host.parameterBounds(row.kind,row.modelData)
-         readonly property real multiplier:1000
+         readonly property real multiplier:["anchorX","anchorZ"].includes(row.modelData)?50:1000
          from:Math.round(bounds[0]*multiplier);to:Math.round(bounds[1]*multiplier)
          value:Math.round(Number(row.fieldValue??0)*multiplier)
          textFromValue:function(v){return String(v/multiplier)}

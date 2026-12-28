@@ -248,5 +248,26 @@ static void polygonWorkflow(Editor &ed,QQuickWindow *window) {
         check(ed.save(QUrl::fromLocalFile(path)) && ed.open(QUrl::fromLocalFile(path)),"save and reopen edited shape");
         settle();
         check(ed.world().creation.volumes.size()==1 && volume()==lifted,"preserve polygon and height");
+        if(material) {
+            ed.setSelectedNode(lifted.id);
+            settle();
+            auto *bar=window->findChild<QQuickItem *>("sceneSurfaceLayer");
+            check(bar && bar->isVisible(),"material layer controls in editor");
+            auto *preset=bar->findChild<QQuickItem *>("surfacePreset");
+            auto *apply=bar->findChild<QQuickItem *>("surfaceApply");
+            check(preset && apply && preset->isVisible() && apply->isEnabled(),"active polygon preset controls");
+            preset->setProperty("currentIndex",3);
+            apply->forceActiveFocus();
+            QTest::keyClick(window,Qt::Key_Space);
+            settle();
+            const auto brick=volume();
+            check(brick.id==lifted.id && brick.polygon==lifted.polygon && brick.excludeVegetation &&
+                  brick.graphId!=lifted.graphId,"keyboard applies brick preset without changing shape");
+            check(ed.pcgPreview(brick.graphId,"@blocks",brick.id).startsWith("data:image/png") &&
+                  ed.pcgPreview(brick.graphId,"@actual",brick.id).startsWith("data:image/png"),
+                  "actual surface and block mapping previews");
+            ed.undo();settle();
+            check(volume()==lifted,"restore graph and outline with one undo");
+        }
     }
 }

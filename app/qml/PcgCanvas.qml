@@ -216,9 +216,15 @@ Rectangle {
     }
     function compatible(s) {
         if (!sourcePin || !s || sourcePin.output === s.output || blocked.has(s.id)) return false
-        if (!host.terrainMode) return true
         const from = sourcePin.output ? sourcePin : s, to = sourcePin.output ? s : sourcePin
         const src = nodes.find(n => n.id === from.id), dst = nodes.find(n => n.id === to.id)
+        if (!host.terrainMode) {
+            if (src?.type==="macro" || dst?.type==="macro") return true
+            if (src?.type==="color_blocks") return dst?.type==="output_surface" && to.port==="t"
+            const expects=(dst?.type==="color_layers" && ["a","b"].includes(to.port)) ||
+                    (to.port==="value" && ["select_color","rgb_split","color_blocks"].includes(dst?.type))
+            return expects===(host.spec(src?.type).valueType==="color")
+        }
         if (dst?.type==="quick_texture" && src?.type!=="macro")
             return to.port.endsWith("Color")===colorPort(src,from.port)
         if (dst?.type==="output_named_mask" && src?.type!=="macro" && colorPort(src,from.port)) return false
@@ -521,7 +527,7 @@ Rectangle {
                     port="grassColor"
                 if (origin.output && other==="quick_texture" && !textureLink(origin.port,spec.type,port)) return
                 if (!origin.output && spec.type === "quick_texture") {
-                    const weights = {output_grass_weight:"field1",output_scree_weight:"field2",output_rock_weight:"field3"}
+                    const weights = {output_wetness:"field5",output_grass_weight:"field1",output_scree_weight:"field2",output_rock_weight:"field3"}
                     port = weights[other] || (other==="output_named_mask" ? "field4" : "value")
                     if (!textureLink(port,other,origin.port)) return
                 }

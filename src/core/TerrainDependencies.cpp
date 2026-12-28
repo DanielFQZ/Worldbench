@@ -103,7 +103,7 @@ bool creationAffectedByTerrain(const World &world, const Command &command) {
                                                                 std::abs(asset.pivot.z()),
                                                                 std::abs(asset.depth - asset.pivot.z())}))) +
                                  2);
-        if (volume.footprint()
+        if (volume.scope!="polygon" || volume.footprint()
                 .adjusted(-scatterHalo, -scatterHalo, scatterHalo, scatterHalo)
                 .intersects(area))
             return true;

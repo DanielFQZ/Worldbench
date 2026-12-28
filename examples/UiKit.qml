@@ -34,6 +34,15 @@ WB.WorkbenchWindow {
         anchors.margins: WB.Theme.panelInset
         anchors.topMargin: heading.height + WB.Theme.panelGap
         spacing: WB.Theme.rowGap
+        WB.SurfaceLayerBar {
+            Layout.fillWidth: true
+            layerData: ({scope:"polygon",strength:.7})
+            onEdit: function(key,next,preview) {
+                let updated=Object.assign({},layerData)
+                updated[key]=next
+                layerData=updated
+            }
+        }
         WB.AssetLinkBar {
             Layout.fillWidth: true
             status: "local"

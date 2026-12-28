@@ -298,6 +298,28 @@ void terrainDesignChecks() {
         }
         check(bakeTerrain(t,g.toJson(),error,stop) && t.hasAlbedo() && *t.image==*image,
               "albedo and named weights leave elevation intact");
+        {
+            auto extended=g;
+            extended.nodes.push_back({"wet","output_wetness",{}});
+            extended.connections.push_back({"b","field5","wet","value"});
+            for(int i=6;i<=8;++i) {
+                const auto name=QString("surface%1").arg(i);
+                extended.nodes.push_back({name,"output_named_mask",{{"maskName",name}}});
+                extended.connections.push_back({"b",QString("field%1").arg(i),name,"value"});
+            }
+            auto extra=t;
+            check(bakeTerrain(extra,extended.toJson(),error,stop) && extra.namedMasks.size()==3 &&
+                  *extra.image==*t.image && *extra.material[6]==*t.material[6],"wetness and process outputs preserve RGB and height");
+            extended.nodes.push_back({"custom","palette",{{"component",1}}});
+            extended.nodes.push_back({"finish","quick_texture",{}});
+            extended.connections.push_back({"b","field7","custom","value"});
+            extended.connections.push_back({"a","value","finish","value"});
+            extended.connections.push_back({"b","field5","finish","wetness"});
+            extended.connections.push_back({"custom","value","finish","gradientColor"});
+            check(validateDraft(extended.toJson(),error),"custom ramp can read independently typed quick outputs");
+            extended.connections.back().toPort="rain";
+            check(!validateDraft(extended.toJson(),error),"reject a color texture as precipitation");
+        }
         auto bmp=terrainBitmap(t,g.toJson(),"albedo",12,stop,error);
         check(!bmp.isNull() && bmp.format()==QImage::Format_RGB32,"albedo exported as sRGB");
         for(int k=0;k<127*63;++k) {

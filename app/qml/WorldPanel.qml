@@ -19,7 +19,36 @@ Pane {
    SplitView.preferredHeight:250;SplitView.minimumHeight:120;spacing:2
    RowLayout{Layout.fillWidth:true;Layout.margins:8
     Label{text:qsTr("场景大纲");font.bold:true;color:Theme.text;Layout.fillWidth:true}
+    WorkbenchIconButton {
+     objectName:"sceneMaterial"
+     glyph:"material";hint:qsTr("场景地表材质")
+     focusPolicy:Qt.StrongFocus
+     checkable:true;checked:sceneLayers.visible
+     onClicked:sceneLayers.visible=!sceneLayers.visible
+    }
     WorkbenchButton {text:qsTr("+ 全局雕刻层");onClicked:editor.addSculptLayer();enabled:!editor.assetBusy}
+   }
+   ColumnLayout {
+    id:sceneLayers
+    visible:false
+    Layout.fillWidth:true;Layout.leftMargin:Theme.panelInset;Layout.rightMargin:Theme.panelInset
+    spacing:Theme.rowGap
+    enabled:!editor.assetBusy
+    SurfaceLayerBar {
+     objectName:"sceneMaterialBar"
+     Layout.fillWidth:true;creating:true;quickOnly:true
+     layerData:({scope:"scene"})
+     onApply:function(preset,scope){editor.creationEdit("surfacePreset",{preset:preset,scope:scope})}
+    }
+    WorkbenchComboBox {
+     objectName:"surfaceOrder"
+     Layout.fillWidth:true;Layout.minimumWidth:0
+     readonly property var layers:visible ? editor.pcgVolumes.slice().sort((a,b)=>(b.priority||0)-(a.priority||0)) : []
+     model:layers.map(v=>(v.enabled?"":"○ ")+(v.priority||0)+"  "+v.name)
+     currentIndex:layers.findIndex(v=>v.id===editor.selectedNode)
+     displayText:currentIndex<0?qsTr("选择图层 · 优先级从高到低"):currentText
+     onActivated:function(i){editor.selectedNode=layers[i].id}
+    }
    }
    SceneOutliner { id:sceneList; Layout.fillWidth:true; Layout.fillHeight:true }
   }

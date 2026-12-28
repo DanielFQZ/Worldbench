@@ -1,3 +1,4 @@
+#include "core/SceneSurface.h"
 #include "Editor.h"
 #include "Viewport.h"
 #include <QBuffer>
@@ -300,7 +301,7 @@ QVariantList Editor::pcgVolumes() const {
     QVariantList rows;
     for (const auto &volume : m_world.creation.volumes) {
         auto row = volume.toJson().toVariantMap();
-        const auto r = volume.footprint();
+        const auto r = wb::layerBounds(m_world,volume);
         row["footprint"] = QVariantList{r.x(), r.y(), r.width(), r.height()};
         rows.append(row);
     }
@@ -577,6 +578,7 @@ bool Editor::storePcgAsset(const QString &id) {
     asset.name = volume->name;
     asset.volume = *volume;
     asset.volume.sourceId.clear();
+    if(asset.volume.scope=="terrain")asset.volume.scope="polygon";
     asset.volume.enabled = asset.volume.visible = true;
     const int centerX = int((volume->min.x() + volume->max.x()) * .5f),
               centerZ = int((volume->min.z() + volume->max.z()) * .5f);
@@ -833,6 +835,86 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
     auto next = m_previewingParameter ? *m_parameterPending : m_world.creation;
     auto d = QJsonObject::fromVariantMap(data);
     QString error;
+    if(action=="surfacePreset") {
+        const auto mode=d["preset"].toString(), target=d["id"].toString();
+        const QStringList choices{"direct","recolor","mixed","brick","gravel","pine","foundation"};
+        if(!choices.contains(mode)) {emit failure("请选择有效的地表预设");return false;}
+        auto it=std::find_if(next.volumes.begin(),next.volumes.end(),[&](auto &v){return v.id==target;});
+        const bool replacing=it!=next.volumes.end();
+        wb::PcgVolume layer;
+        if(replacing)layer=*it;
+        else {
+            if(!target.isEmpty()){emit failure("范围已移除");return false;}
+            layer.id=fresh("pcg-volume");
+            layer.scope=d.value("scope").toString("scene");
+            layer.sourceId=d["sourceId"].toString();
+            layer.contributionOnly=false;
+            layer.min={-32,-64,-32};layer.max={32,320,32};
+            layer.transition=0;
+            layer.priority=layer.scope=="polygon"?50:layer.scope=="terrain"?10:0;
+        }
+        if(!layer.validScope() || (!layer.sourceId.isEmpty() &&
+            std::none_of(m_world.heights.instances.begin(),m_world.heights.instances.end(),[&](auto &t){
+                return !t.libraryOnly && t.id==layer.sourceId;}))) {
+            emit failure("请先选择场景中的地形实例");return false;
+        }
+        wb::PcgGraph graph;
+        graph.id=fresh("pcg");graph.version=2;
+        graph.surfaceMaterial=mode!="pine";
+        const QStringList titles{"实例底色","场景重着色","融合着色","铺石砖","撒碎石","种松树","建筑地基"};
+        graph.name=instanceName(titles.at(choices.indexOf(mode)),next);
+        auto add=[&](QString id,QString type,int x,int y,QJsonObject params={}) {
+            params["uiX"]=x;params["uiY"]=y;
+            graph.nodes.push_back({id,type,params});
+        };
+        auto wire=[&](QString a,QString b,QString socket="value"){graph.connections.push_back({a,"value",b,socket});};
+        layer.excludeVegetation=mode=="brick" || mode=="foundation";
+        layer.foundation=mode=="foundation";
+        if(mode=="pine") {
+            auto tree=std::find_if(next.assets.begin(),next.assets.end(),[](const auto &a){return a.sourcePath=="builtin:surface-pine";});
+            if(tree==next.assets.end()) {
+                wb::StructureAsset pine;
+                pine.id=fresh("pine");pine.name="山松 · 地表";pine.sourcePath="builtin:surface-pine";
+                pine.width=pine.depth=5;pine.height=8;pine.pivot={2,0,2};pine.category="open";
+                for(int y=0;y<7;++y)pine.blocks.push_back({2,y,2,"minecraft:oak_planks"});
+                for(int y=2;y<8;++y)for(int dz=-2;dz<=2;++dz)for(int dx=-2;dx<=2;++dx)
+                    if((dx || dz || y==7) && std::abs(dx)+std::abs(dz)<=(y==7?0:y>=5 || y==3?1:2))
+                        pine.blocks.push_back({2+dx,y,2+dz,"minecraft:grass_block"});
+                next.assets.push_back(std::move(pine));
+                tree=std::prev(next.assets.end());
+            }
+            add("density","constant",0,0,{{"value",1}});
+            add("trees","output_scatter",300,0,{{"assetId",tree->id},{"spacing",8},{"density",.75}});
+            wire("density","trees");
+        } else if(mode=="brick" || mode=="foundation" || mode=="gravel") {
+            add("base","constant",0,0);
+            add("ground","output_surface",320,0,{{"block",mode=="gravel"?"minecraft:gravel":"minecraft:stone_bricks"},
+                {"under","minecraft:stone"},{"depth",mode=="gravel"?1:3}});
+            wire("base","ground");
+        } else {
+            if(mode!="recolor")add("input","scene_color",0,0);
+            if(mode!="direct")add("relief","scene_quick",0,230);
+            if(mode=="mixed") {
+                add("composite","color_layers",300,0,{{"t",.45}});
+                wire("input","composite","a");wire("relief","composite","b");
+            }
+            add("match","color_blocks",600,0);
+            wire(mode=="mixed"?"composite":mode=="direct"?"input":"relief","match");
+            QJsonArray alternatives;
+            for(auto block:{"grass_block","dirt","gravel","sand","sandstone","snow_block","terracotta","red_sand","red_terracotta"})
+                alternatives.append(QJsonObject{{"block","minecraft:"+QString(block)},{"weight",1}});
+            add("ground","output_surface",900,0,{{"block","minecraft:stone"},{"under","minecraft:dirt"},{"baseWeight",1},
+                {"depth",3},{"alternatives",alternatives}});
+            wire("match","ground","t");
+        }
+        layer.graphId=graph.id;
+        if(!replacing)layer.name=graph.name;
+        next.graphs.push_back(std::move(graph));
+        if(replacing)*it=layer;else next.volumes.push_back(layer);
+        if(!commitCreation(std::move(next),"应用地表预设"))return false;
+        setSelectedNode(layer.id);
+        return true;
+    }
     if (action=="connectRoad") return connectRoadNodes(d["from"].toString(),d["to"].toString());
     if (action=="splitRoad") {
         const auto id=d["id"].toString();
@@ -2371,10 +2453,27 @@ static QVariantMap renderFields(const wb::World &m_world, const QString &graphId
     std::vector<Field> fields;
     for (int i = 0; i < int(plan.instructions.size()); ++i) {
         if (!nodeIds.contains(plan.instructions[i].id)) continue;
-        auto &field = fields.emplace_back(Field{i, QImage(128, 128, QImage::Format_Grayscale8)});
+        auto &field = fields.emplace_back(Field{i, QImage(128, 128, plan.instructions[i].isColor()?QImage::Format_RGB32:QImage::Format_Grayscale8)});
         field.image.fill(0);
     }
+    if (nodeIds.contains("@blocks"))fields.push_back({-1,QImage(128,128,QImage::Format_RGB32)});
+    if (nodeIds.contains("@actual"))fields.push_back({-2,QImage(128,128,QImage::Format_RGB32)});
     if (fields.empty()) return {};
+    for(auto &field:fields)if(field.index<0)field.image.fill(qRgb(28,28,28));
+    QHash<int,QRgb> swatches;
+    auto swatch=[&](int b,int x,int z){
+        if(b<0 || b>=int(m_world.palette.size()))return qRgb(28,28,28);
+        if(!swatches.contains(b))swatches[b]=wb::surfaceTone(m_world,m_world.palette[b].name);
+        if(b==wb::Water)return qRgb(49,107,159);
+        if(m_world.palette[b].name=="minecraft:lava")return qRgb(240,101,21);
+        if(m_world.palette[b].name=="minecraft:oak_planks")return qRgb(160,127,78);
+        if(b==wb::Grass) {
+            auto c=swatches[b];
+            auto tint=m_world.grassColor({float(qRed(c)),float(qGreen(c)),float(qBlue(c)),1},x,z);
+            return qRgb(qBound(0,qRound(tint.x()),255),qBound(0,qRound(tint.y()),255),qBound(0,qRound(tint.z()),255));
+        }
+        return swatches[b];
+    };
     wb::PcgVolume volume;
     volume.min = {-32, 0, -32};
     volume.max = {32, 320, 32};
@@ -2398,7 +2497,7 @@ static QVariantMap renderFields(const wb::World &m_world, const QString &graphId
         z = std::clamp(z, m_world.originZ, m_world.originZ + m_world.depth - 1);
         return int(m_world.heights[m_world.column(x, z)]);
     };
-    const auto footprint = volume.footprint();
+    const auto footprint = wb::layerBounds(m_world,volume);
     const auto inverse = volume.orientation().inverted();
     const wb::PcgVolumeMask volumeMask(volume);
     std::vector<double> values;
@@ -2411,23 +2510,43 @@ static QVariantMap renderFields(const wb::World &m_world, const QString &graphId
                 continue;
             int h = m_world.height(wx, wz), column = m_world.column(wx, wz);
             auto local = inverse.map(QVector3D(wx + .5f, h, wz + .5f));
-            double mask = volumeMask.sample(local);
+            double mask = wb::layerMask(m_world,volume,volumeMask,local,wx,wz);
             if (mask <= 0.)
                 continue;
-            if (bound && volume.contributionOnly)
+            if (bound && volume.contributionOnly && volume.scope!="terrain")
                 mask *=
                     std::clamp(double(std::abs(int(m_world.heights[column]) - int(without[column]))), 0., 1.);
             const double dx=(terrainHeight(wx+1,wz)-terrainHeight(wx-1,wz))*.5;
             const double dz=(terrainHeight(wx,wz+1)-terrainHeight(wx,wz-1))*.5;
             const double slope=std::atan(std::hypot(dx,dz))*180/3.141592653589793;
-            plan.evaluateValues({double(wx), double(wz), double(h), double(m_world.heights.base(column)),
+            wb::PcgSample preview{double(wx), double(wz), double(h), double(m_world.heights.base(column)),
                                      slope, local.x() - .5 - volume.min.x(), local.z() - .5 - volume.min.z(),
                                      mask, volume.seed, 1, &volume.overrides,
                                      wb::regionAt(m_world.heights.instances,wx,wz,volume.sourceId),
                                      wb::terrainChannelsAt(m_world.heights.instances,wx,wz,volume.sourceId),dx,dz,
-                                     &m_world.heights.instances,&volume.sourceId}, values);
-            for (auto &field : fields)
-                field.image.scanLine(z)[x] = uchar(std::clamp(values[field.index], 0., 1.) * 255);
+                                     &m_world.heights.instances,&volume.sourceId};
+            wb::sampleAlbedo(m_world,preview,volume.sourceId);
+            wb::sceneRelief(preview,terrainHeight(wx-1,wz),terrainHeight(wx+1,wz),
+                            terrainHeight(wx,wz-1),terrainHeight(wx,wz+1));
+            plan.evaluateValues(preview, values);
+            for(auto &field:fields) {
+                if(field.index<0) {
+                    int y=h;
+                    if(field.index==-2) {
+                        y=std::min(wb::World::MaxY,std::max(h+32,m_world.seaLevel));
+                        while(y>h && m_world.isAir(m_world.block(wx,y,wz)))--y;
+                    }
+                    auto block=m_world.block(wx,y,wz);
+                    if(field.index==-1 && m_world.generated) {
+                        if(auto paint=m_world.generated->paintAt(wx-m_world.originX,h,wz-m_world.originZ))
+                            block=*paint;
+                    }
+                    field.image.setPixel(x,z,swatch(block,wx,wz));
+                } else if(plan.instructions[field.index].isColor()) {
+                    double c=values[field.index];
+                    field.image.setPixel(x,z,c<0?qRgb(28,28,28):QRgb(c));
+                } else field.image.scanLine(z)[x]=uchar(std::clamp(values[field.index],0.,1.)*255);
+            }
         }
     QVariantMap result;
     for (const auto &field : fields) {
@@ -2435,7 +2554,7 @@ static QVariantMap renderFields(const wb::World &m_world, const QString &graphId
         QBuffer buffer;
         buffer.open(QIODevice::WriteOnly);
         field.image.save(&buffer, "PNG");
-        result.insert(plan.instructions[field.index].id, "data:image/png;base64," + QString::fromLatin1(buffer.data().toBase64()));
+        result.insert(field.index<0?(field.index==-1?QString("@blocks"):QString("@actual")):plan.instructions[field.index].id, "data:image/png;base64," + QString::fromLatin1(buffer.data().toBase64()));
     }
     return result;
 }

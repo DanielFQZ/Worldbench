@@ -16,6 +16,14 @@ ColumnLayout {
        +(panel.instance.inverted?qsTr("沿黑色映射高度向下延伸。调整竖直偏移 Y 可让坑口与地面对齐。\n"):"")
        +(panel.instance.coverage?qsTr("实例蒙版已连接。黑色保留下层，白色使用当前实例。PNG 和边缘羽化会进一步限制范围。"):qsTr("连接「实例蒙版输出」控制与下层的衔接。上方实例后计算，叠加模式把高度作为增量。"))
  }
+ SurfaceLayerBar {
+  objectName:"assignTerrainMaterial"
+  visible:!!panel.instance.valid && !panel.instance.libraryOnly
+  Layout.fillWidth:true;Layout.leftMargin:Theme.panelInset;Layout.rightMargin:Theme.panelInset
+  creating:true;quickOnly:true
+  layerData:({scope:"terrain"})
+  onApply:function(preset,scope){editor.creationEdit("surfacePreset",{preset:preset,scope:scope,sourceId:panel.instance.id})}
+ }
  AssetLinkBar {
   objectName:"terrainAssetLink"
   Layout.leftMargin:12;Layout.rightMargin:12;Layout.fillWidth:true

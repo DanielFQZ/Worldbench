@@ -295,6 +295,12 @@ QJsonObject PcgVolume::toJson() const {
             {"sourceId", sourceId},
             {"contributionOnly", contributionOnly},
             {"overrides", overrides}};
+    if(scope!="polygon") out["scope"]=scope;
+    if(strength!=1) out["strength"]=strength;
+    if(falloff!=1) out["falloff"]=falloff;
+    if(priority!=0) out["priority"]=priority;
+    if(excludeVegetation) out["excludeVegetation"]=true;
+    if(foundation) out["foundation"]=true;
     if (!polygon.empty()) {
         QJsonArray points;
         for (auto p : polygon) points.append(QJsonArray{p.x(), p.y()});
@@ -342,6 +348,21 @@ bool PcgVolume::fromJson(const QJsonObject &o, PcgVolume &out, QString &error) {
     out.visible = o["visible"].toBool(true);
     out.sourceId = o["sourceId"].toString();
     out.contributionOnly = o["contributionOnly"].toBool(true);
+    out.scope=o.value("scope").toString("polygon");
+    out.strength=o.value("strength").toDouble(1);
+    out.falloff=o.value("falloff").toDouble(1);
+    out.priority=o.value("priority").toInt();
+    out.excludeVegetation=o.value("excludeVegetation").toBool();
+    out.foundation=o.value("foundation").toBool();
+    if(!out.validScope() || (o.contains("scope")&&!o["scope"].isString()) ||
+       (o.contains("strength")&&!o["strength"].isDouble()) ||
+       (o.contains("falloff")&&!o["falloff"].isDouble()) ||
+       (o.contains("priority")&&(!o["priority"].isDouble() || o["priority"].toDouble()!=out.priority)) ||
+       (o.contains("foundation")&&!o["foundation"].isBool()) ||
+       (o.contains("excludeVegetation")&&!o["excludeVegetation"].isBool())) {
+        error="请检查范围类型、绑定地形、强度、过渡曲线和优先级";
+        return false;
+    }
     return true;
 }
 

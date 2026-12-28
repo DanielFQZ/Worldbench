@@ -74,6 +74,7 @@ bool nearbyRange(const wb::PcgVolume &v,const Ground &t,const std::vector<Ground
     // Never claim a neighbouring instance's unbound material or scatter range.
     for(const auto &other:terrains)
         if(!other.libraryOnly && t.id!=other.id && other.boundVolumes.contains(v.id))return false;
+    if(v.scope=="scene")return false;
     if(!v.sourceId.isEmpty())return v.sourceId==t.id;
     if(!t.boundVolumes.isEmpty())return t.boundVolumes.contains(v.id);
     const auto p=(v.min+v.max)*.5f;

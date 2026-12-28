@@ -110,7 +110,11 @@ void addTerrainOps(QJsonArray &catalog) {
         {"value","rain","preserve","hardness","sources"},{{"area",.006},{"cut",.04},{"field",0},{"radius",12}},
         {{"field",QJsonArray{"河网蒙版","下切地形","汇水量","流向","流速","水深","水位","岸距","湿度","冲刷","沉积","湖盆"}}});
     add("moisture","湿度","选区","按汇水、坡度与距水距离估算湿度。可另接水域蒙版。",{"value","rain","water"},
-        {{"area",.006},{"radius",24}});
+        {{"area",.006},{"radius",24},{"wetModel",0},{"moisture",.22},{"convergence",0}},
+        {{"wetModel",QJsonArray{"河岸与汇水","地形材质湿度"}}});
+    auto wet=catalog.last().toObject();
+    wet["labels"]=QJsonObject{{"wetModel","湿度模型"},{"moisture","湿润度"},{"convergence","汇流集中度"}};
+    catalog.replace(catalog.size()-1,wet);
 }
 
 bool validateParams(const QString &type,QJsonObject &p,QString &error) {
@@ -122,7 +126,8 @@ bool validateParams(const QString &type,QJsonObject &p,QString &error) {
         return numeric(value) && value.toDouble()>=lo && value.toDouble()<=hi &&
                (!integer || value.toDouble()==value.toInt());
     };
-    if(type=="perlin" && (!range("noiseStyle",0,8,true) || !range("firstStyle",0,9,true) ||
+    if(type=="perlin" && (!range("anchorX",-30000000,30000000) || !range("anchorZ",-30000000,30000000) ||
+       !range("noiseStyle",0,8,true) || !range("firstStyle",0,9,true) ||
        !range("firstAmplitude",0,4) || !range("steepness",0,1) || !range("elevation",0,1) ||
        !range("detailPower",0,1) || !range("detailGain",0,1) || !range("detailOffset",0,1) ||
        !range("leadIn",0,10,true)))return reject("柏林噪波的风格、首层或细节参数超出范围");
@@ -147,10 +152,14 @@ bool validateParams(const QString &type,QJsonObject &p,QString &error) {
             last=pair[0].toDouble();
         }
     }
-    if(type=="quick_texture" && (!range("reliefDetail",0,2) || !range("pigmentVariation",0,1) ||
+    if(type=="moisture" && (!range("wetModel",0,1,true)||
+       (p.value("wetModel").toInt()==1 && (!range("moisture",0,1)||!range("convergence",0,1)))))
+        return reject("湿度模型、湿度或汇流集中度无效");
+    if(type=="quick_texture" && (!range("stainStrength",0,1) || !range("detailRadius",0,4096) ||
+       !range("reliefDetail",0,2) || !range("pigmentVariation",0,1) ||
        !range("moisture",0,1) || !range("slopeInfluence",0,1) ||
        !range("emphasis",0,1) || !range("talusMix",0,1) || !range("field",0,0,true)))
-        return reject("起伏细节范围为 0 至 2，其余材质控制参数范围为 0 至 1");
+        return reject("起伏半径范围为 0 至 4096，起伏细节为 0 至 2，其余材质参数为 0 至 1");
     if(type=="snow_world_v1") {
         if(!range("removeDepth",0,64) || !range("softCover",0,1,true))return reject("移除雪厚或覆盖方式无效");
         if(!range("lineY",-4096,4096)||!range("transition",0,4096)||!range("fallDepth",0,32)||

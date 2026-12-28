@@ -41,3 +41,4 @@ GraphGroupFrame 1.0 GraphGroupFrame.qml
 WorkbenchTextArea 1.0 WorkbenchTextArea.qml
 OutlinerRow 1.0 OutlinerRow.qml
 AssetLinkBar 1.0 AssetLinkBar.qml
+SurfaceLayerBar 1.0 SurfaceLayerBar.qml

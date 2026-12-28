@@ -141,6 +141,71 @@ inline void studioModelChecks() {
     a=out;
     run("gamma",{{"rgb",0},{"method",1}});
     require(flat(.5),"linear to sRGB");
+    // Surface processes are independent of palette, elevation offsets and illumination.
+    {
+        const auto ports=op.get;
+        const Grid *direct=nullptr,*rain=nullptr,*dye=nullptr,*ramp=nullptr;
+        op.get=[&](const char *port)->const Grid * {
+            if(!qstrcmp(port,"wetness"))return direct;
+            if(!qstrcmp(port,"rain"))return rain;
+            if(!qstrcmp(port,"erosionColor"))return dye;
+            if(!qstrcmp(port,"gradientColor"))return ramp;
+            return nullptr;
+        };
+        auto quick=[&](int port,QJsonObject params={}) {
+            p=params;
+            p["field"]=port;
+            require(colorFields("quick_texture",op,bitmapCacheGeneration())&&error.isEmpty(),"surface texture evaluation");
+            return out;
+        };
+        for(int k=0;k<w*h;++k)a[k]=.8f-float(k%w)/64.f;
+        auto wet=quick(5);
+        require(wet[mid]>wet[mid-w/2] && wet[mid+2]>wet[mid],"wetness gathers downhill");
+        p={{"wetModel",1}};
+        require(colorFields("moisture",op,bitmapCacheGeneration()) && out==wet,"direct and linked soil water match");
+        require(quick(5,{{"moisture",.05}})[mid]<wet[mid],"lower moisture dries the soil");
+        fill(c,.5);rain=&c;
+        require(quick(5)[mid]<wet[mid],"rainfall changes local drainage");
+        rain=nullptr;
+        require(quick(8)[mid]==.5f,"constant slope has neutral bend");
+        a[mid]+=.05f;
+        require(quick(8)[mid]>.5f,"convex crest is positive");
+        a[mid]-=.1f;
+        require(quick(8)[mid]<.5f,"valley is negative");
+        fill(a,.125);
+        auto low=quick(0);
+        fill(a,.75);
+        require(quick(0)==low,"constant heights shade without an absolute altitude band");
+        quick(6);
+        require(flat(0),"absent process mask bypasses stain");
+        op.mask=&mask;
+        for(double value:{0.,.5,1.}) {
+            fill(mask,value);quick(6);
+            require(flat(1),"connected constant receives a single inclusive rank");
+        }
+        fill(mask,0);mask[mid]=.7f;
+        quick(6);require(out[mid]==1 && out[mid-1]==0,"isolated fragments preserve zero background");
+        for(int k=0;k<w*h;++k)mask[k]=float(k%w)/32.f;
+        quick(6);
+        require(out[mid]==out[mid+w] && out[mid]<out[mid+1] && out[w-1]==1,"tied scores share the same cumulative rank");
+        quick(4);require(out==mask,"raw process signal survives equalization");
+        direct=&c;fill(c,.2);quick(5);
+        require(flat(.2),"linked moisture is not equalized");
+        require(quick(7,{{"slopeInfluence",0}})==c,"independent gradient input");
+        fill(b,packed(68,91,165));ramp=&b;
+        fill(d,packed(0,0,0));dye=&d;
+        quick(0);
+        require(rgb(out[mid])==qRgb(68,91,165),"black erosion tint and neutral relief preserve a linked gradient");
+        fill(d,packed(255,0,0));
+        quick(0);
+        const auto red=rgb(out[mid]);
+        require(qRed(red)>68 && qGreen(red)==91 && qBlue(red)==165,"stain acts on independent RGB channels");
+        p={{"field",0}};op.mask=nullptr;op.get=ports;
+        const auto savedBudget=op.available;
+        op.available=1;
+        require(colorFields("quick_texture",op,bitmapCacheGeneration()) && !error.isEmpty(),"drainage respects graph memory limit");
+        op.available=savedBudget;error.clear();
+    }
     p={{"field",8}};
     require(studio("weightmap",op)&&!error.isEmpty(),"out of range field rejected");
     p={};error.clear();stop=true;

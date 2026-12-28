@@ -145,6 +145,9 @@ bool sameStructureInputs(const wb::CreationState &a, const wb::CreationState &b,
     return a.caveMarkers == b.caveMarkers || markers(a) == markers(b);
 }
 bool sameMaterials(const wb::CreationState &a, const wb::CreationState &b, QRect *affected = nullptr) {
+    if(a.presets!=b.presets && std::any_of(b.graphs.begin(),b.graphs.end(),[](auto &g){
+        return std::any_of(g.nodes.begin(),g.nodes.end(),[](auto &n){return n.type=="foundation_mask";});
+    }))return false;
     return a.roadNodes==b.roadNodes && a.roadEdges==b.roadEdges &&
            (a.roadEdges.empty() || sameStructureInputs(a, b, true)) &&
            a.riverProfiles==b.riverProfiles && a.waterNodes==b.waterNodes && a.waterEdges==b.waterEdges && a.bedEdits==b.bedEdits &&

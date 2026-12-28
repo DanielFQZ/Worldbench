@@ -141,13 +141,16 @@ QJsonArray catalog() {
     add("output_riverbank","河岸权重输出","输出",
         "保存河岸权重，供材质和散点图沿河岸铺设泥沙或植被。",
         {"value"});
-    add("quick_texture","快速地表材质","合成","用三种颜色或颜色贴图混合地表。局部高差只影响色调，三路权重可用于选块和植被散布。",
-        {"value","wear","talus","grassColor","screeColor","rockColor"},{{"colorA",0x626d43},{"colorB",0xc4ae6c},{"colorC",0xb3c0b8},
+    add("quick_texture","快速地表材质","合成","湿度和坡度决定色带位置。冲刷与碎石均衡后叠色，局部凸度增强细节。可直接连接自定义色带和湿度。",
+        {"value","wear","talus","grassColor","screeColor","rockColor","wetness","rain","gradientColor","erosionColor","mask"},
+        {{"colorA",0x626d43},{"colorB",0xc4ae6c},{"colorC",0xb3c0b8},{"stainStrength",.68},{"detailRadius",0},
         {"moisture",.22},{"slopeInfluence",.38},{"emphasis",.24},{"talusMix",.4},{"reliefDetail",1},{"pigmentVariation",1}});
     auto texture=result.last().toObject();
-    texture["outputs"]=QJsonArray{"value","field1","field2","field3","field4"};
-    texture["outputTypes"]=QJsonArray{"color","weight","weight","weight","weight"};
-    texture["outputLabels"]=QJsonArray{"地表底色","草地权重","碎石权重","岩石权重","合成蒙版"};
+    texture["labels"]=QJsonObject{{"wetness","湿度覆盖"},{"rain","降水"},{"gradientColor","色带颜色"},{"erosionColor","侵蚀颜色"},
+        {"mask","合成蒙版覆盖"},{"stainStrength","冲刷叠色强度"},{"detailRadius","起伏半径（格，0 自动）"}};
+    texture["outputs"]=QJsonArray{"value","field1","field2","field3","field4","field5","field6","field7","field8"};
+    texture["outputTypes"]=QJsonArray{"color","weight","weight","weight","weight","weight","weight","weight","weight"};
+    texture["outputLabels"]=QJsonArray{"地表底色","草地权重","碎石权重","岩石权重","合成蒙版","湿度","均衡蒙版","色带坐标","局部凸度"};
     result.replace(result.size()-1,texture);
     add("output_named_mask","命名蒙版输出","输出","保存自定义蒙版。在材质或散布图中用同名的命名蒙版读取。",{"value"},{{"maskName","Mask 1"}});
     add("output_albedo","地表底色输出","输出","保存连续 RGB 底色并在地形编辑器预览。场景与导出使用实际方块。",{"value"});
@@ -177,7 +180,7 @@ QJsonArray catalog() {
     QJsonArray styles{"基础","山脊","云团","柔和山脊","柔和云团","锐利山脊","中段平缓","阶梯","窄峰"};
     auto firstStyles=styles;
     firstStyles.prepend("跟随全局");
-    extend({"perlin"},{{"noiseStyle",0},{"firstStyle",0},{"firstAmplitude",1},{"steepness",.5},{"elevation",.5},
+    extend({"perlin"},{{"anchorX",0},{"anchorZ",0},{"noiseStyle",0},{"firstStyle",0},{"firstAmplitude",1},{"steepness",.5},{"elevation",.5},
                        {"detailPower",0},{"detailGain",.5},{"detailOffset",.5},{"leadIn",0}},{},
                       {{"noiseStyle",styles},{"firstStyle",firstStyles}});
     extend({"ridge"},{{"sharpness",2},{"continuity",.75}});
@@ -191,7 +194,7 @@ QJsonArray catalog() {
     extend({"linear_gradient"},{},{"width","guide"});
     extend({"ring"},{{"repeat",1},{"innerPower",1}});
     extend({"flow"},{{"convergence",1.5},{"rawArea",0}},{"rain"});
-    extend({"moisture"},{{"convergence",1.5}});
+    // The two moisture models use different concentration scales. Keep their defaults in the operator catalog.
     extend({"weather"},{{"debris",0},{"production",1},{"field",0}},{},{{"field",QJsonArray{"地形","碎石厚度","露岩","碎石覆盖"}}});
     extend({"drainage"},{{"breach",0}});
     extend({"curvature"},{{"field",0}},{},{{"field",QJsonArray{"平均","顺坡","等高线","高斯"}}});
@@ -410,7 +413,7 @@ struct Raster {
                 params["field"]=field;
             }
             const bool rgb=terrain::isRgb(src,params);
-            const bool paint=p=="grassColor" || p=="screeColor" || p=="rockColor";
+            const bool paint=p=="grassColor" || p=="screeColor" || p=="rockColor" || p=="gradientColor" || p=="erosionColor";
             if((dst=="output_albedo" && !rgb) ||
                (dst=="quick_texture" && rgb!=paint) ||
                (rgb && (dst=="output_named_mask" || (channelNames.indexOf(dst)>=7 && dst!="output_albedo"))) ||
@@ -448,10 +451,53 @@ struct Raster {
             attach("value","dx","dz");
             attach("b","bx","bz");
         }
-        // Resolve after collecting all incoming edges. This also preserves
-        // cycles through a secondary port for the normal cycle check.
+        // Resolve outlets after collecting incoming edges. Wetness, rank
+        // and relief do not need a colour ramp. Cache their scalar fields
+        // independently and reuse the same analysis across weight outputs.
         for(auto it=selections.cbegin();it!=selections.cend();++it)
             for(const auto &id:it.value()) inputs[id]=inputs.value(it.key());
+        // Check cycles on the complete user graph before pruning fields.
+        for(const auto &id:nodes.keys()) if(!visit(id))return false;
+        order.clear();
+        marks.clear();
+        for(const auto &id:original) {
+            if(nodes.value(id)["type"]!="quick_texture")continue;
+            const auto ports=selections.value(id);
+            const auto links=inputs.value(id);
+            auto reduction=[&](const QString &port,QStringList sources,QStringList controls) {
+                QString key=ports.value(port);
+                if(key.isEmpty()) {
+                    key=outlet(id,port);
+                    inputs[key]=links;
+                }
+                auto &in=inputs[key];
+                for(const auto &name:in.keys())if(!sources.contains(name))in.remove(name);
+                auto params=nodes[key]["parameters"].toObject();
+                for(const auto &name:params.keys())
+                    if(name!="field" && !controls.contains(name))params.remove(name);
+                nodes[key]["parameters"]=params;
+                return key;
+            };
+            const auto damp=reduction("field5",{"value","rain","wetness"},{"moisture","convergence"});
+            const auto rank=reduction("field6",{"value","wear","talus","mask"},{"talusMix"});
+            const auto relief=reduction("field8",{"value"},{"detailRadius"});
+            if(ports.contains("field4"))reduction("field4",{"value","wear","talus","mask"},{"talusMix"});
+            auto apply=[&](const QString &key,int plane) {
+                auto &in=inputs[key];
+                in["wetness"]=damp;
+                if(plane!=7)in["$rank"]=rank;
+                const auto values=nodes[key]["parameters"].toObject();
+                if(!plane && values.value("emphasis").toDouble(.24)>0 && values.value("reliefDetail").toDouble(1)>0)
+                    in["$relief"]=relief;
+                for(auto s:{"wear","talus","mask"})in.remove(s);
+            };
+            apply(id,0);
+            for(int i:{1,2,3,7}) {
+                const QString port=QString("field%1").arg(i);
+                if(!ports.contains(port))continue;
+                apply(reduction(port,{"value","rain","wetness"},{"slopeInfluence"}),i);
+            }
+        }
         for (const auto &id:nodes.keys()) if (!visit(id)) return false;
         if (height.isEmpty()) return fail("请保留一个高度输出");
         return true;
@@ -580,7 +626,7 @@ struct Raster {
             QSet<const Field*> live;
             for(const auto &f:std::as_const(fields))live.insert(f.get());
             if(bytes*(live.size()+1)>budget)return fail("地形工作内存不足，请减少并行分支或降低构建分辨率");
-            const bool hydro=isHydro(op);
+            const bool hydro=isHydro(op) && !(op=="moisture" && num("wetModel")==1);
             const auto valueId=inputs.value(id).value("value"),preserveId=inputs.value(id).value("preserve");
             // Drop a speculative reuse before any other operation could run
             // out of scratch space. Retained topology occupies four fields.
@@ -606,7 +652,7 @@ struct Raster {
                 p["travel"]=std::clamp(num("iterations"),0.,256.)*std::max(scale.dx*std::max(1,w-1),scale.dz*std::max(1,h-1))/512.;
                 p["adhesion"]=.25;
                 p["fullCover"]=1.;
-                if(!terrain::solveSnow(operation,scale,nullptr,nullptr))return false;
+                if(!terrain::solveSnow(operation,scale,nullptr,nullptr,num("field")==0))return false;
                 if(num("field")!=0) operation.map([&](int k,int,int,double,double,double y){
                     return std::max(0.,double((*result)[k])-y);
                 },false);

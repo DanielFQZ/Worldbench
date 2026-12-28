@@ -3,6 +3,8 @@
 #include "World.h"
 #include "WorldCreation.h"
 #include "Perlin.h"
+#include "SurfaceColorOps.h"
+#include <QColor>
 #include <QHash>
 #include <QRegularExpression>
 #include <QSet>
@@ -44,6 +46,31 @@ const std::vector<NodeSpec> specs{
     {"deposit_mask","地形 · 沉积蒙版","",{}},
     {"talus_mask","地形 · 碎石覆盖","",{}},
     {"named_mask","地形 · 命名蒙版","",{{"maskName","Mask 1"}}},
+    {"scene_color","实例与场景底色","",{}},
+    {"has_color","有底色","",{}},
+    {"contribution","地形覆盖","",{}},
+    {"scene_quick","快速地表材质","value,a,b,t",{{"low","#789151"},{"middle","#aba077"},{"high","#776e67"}}},
+    {"color_ramp","多色渐变","value",{{"stops",QJsonArray{QJsonArray{0,0x405336},QJsonArray{.5,0x998355},QJsonArray{1,0xddd9c9}}}}},
+    {"color_layers","颜色图层","a,b,t",{{"t",.5},{"mode",0}}},
+    {"select_color","选色","value",{{"target","#779151"},{"tolerance",.2}}},
+    {"rgb_split","拆分颜色","value",{{"channel",0}}},
+    {"rgb_join","合并颜色","a,b,t",{{"a",0},{"b",0},{"t",0}}},
+    {"color_blocks","颜色转方块","value,t",{{"naturalOnly",true},{"blend",.18},{"patchSize",6},{"seed",37}}},
+    {"scene_convexity","场景 · 凸度","",{}},
+    {"scene_roughness","场景 · 粗糙度","",{}},
+    {"scene_drainage","场景 · 邻域汇流","",{}},
+    {"scene_wetness","场景 · 湿度","",{}},
+    {"road_mask","道路","",{}},
+    {"shoulder_mask","路肩","",{}},
+    {"bridge_mask","桥面","",{}},
+    {"tunnel_mask","隧道","",{}},
+    {"foundation_mask","建筑地基","",{}},
+    {"edit_mask","升降与平整","",{}},
+    {"river_bed","河床","",{}},
+    {"water_surface","水面","",{}},
+    {"shore_distance","岸距（格）","",{}},
+    {"final_weight","地表最终权重","",{}},
+    {"excluded","排除植被","",{}},
     {"region", "地形区域权重", "", {}},
     {"invert", "反相", "value", {{"value",0}}},
     {"subtract", "相减", "a,b", {{"a",1},{"b",0}}},
@@ -126,6 +153,17 @@ double noise(double x, double z, uint32_t seed) {
                      std::lerp(hash(ix, iz + 1, seed), hash(ix + 1, iz + 1, seed), u), v);
 }
 } // namespace
+static const QStringList sceneFeatures{"scene_convexity","scene_roughness","scene_drainage","scene_wetness",
+    "road_mask","shoulder_mask","bridge_mask","tunnel_mask","foundation_mask","edit_mask","river_bed","water_surface",
+    "shore_distance","final_weight","excluded"};
+static bool colorOutput(const QString &type) {
+    return type=="scene_color" || type=="scene_quick" || type=="color_ramp" ||
+           type=="color_layers" || type=="rgb_join" || type=="color_blocks";
+}
+static bool colorInput(const QString &type,const QString &socket) {
+    return (type=="color_layers" && (socket=="a" || socket=="b")) ||
+           (socket=="value" && (type=="select_color" || type=="rgb_split" || type=="color_blocks"));
+}
 QJsonArray pcgNodeCatalog() {
     QJsonArray a;
     for (auto &s : specs) {
@@ -134,6 +172,8 @@ QJsonArray pcgNodeCatalog() {
             ports.append(p);
         const QString type=s.type;
         const auto category=[&]() -> QString {
+            if(colorOutput(type) || type=="select_color" || type=="rgb_split") return "颜色";
+            if(sceneFeatures.contains(type)) return "选区";
             if(type.startsWith("output_")) return "输出";
             if(QStringList{"constant","parameter","input","subgraph","seed"}.contains(type)) return "输入";
             if(QStringList{"world_x","world_z","local_x","local_z","world_height","base_height","slope","normal_y"}.contains(type)) return "空间";
@@ -150,7 +190,8 @@ QJsonArray pcgNodeCatalog() {
                              {"name", s.name},
                              {"inputs", ports},
                              {"output", "value"},
-                             {"valueType", "scalar"},
+                             {"valueType", type=="color_blocks"?"blocks":colorOutput(type)?"color":"scalar"},
+                             {"outputTypes",QJsonArray{colorOutput(type)?"color":"scalar"}},
                              {"parameters", s.defaults}});
         if(type=="output_surface" || type=="output_scatter") {
             auto item=a.last().toObject();
@@ -202,6 +243,27 @@ static bool compileGraphDepth(const PcgGraph &g, PcgPlan &plan, QString &error, 
         for (auto v : n.parameters)
             if (v.isDouble() && (!std::isfinite(v.toDouble()) || std::abs(v.toDouble()) > 1e9))
                 return fail("节点参数不是有限数值");
+        if(n.type=="color_ramp" && n.parameters.contains("stops")) {
+            const auto stops=n.parameters["stops"].toArray();
+            if(stops.size()<2 || stops.size()>16)return fail("渐变需要 2 到 16 个颜色点");
+            double prev=-1;
+            for(const auto &entry:stops) {
+                auto pt=entry.toArray();
+                const double x=pt.at(0).toDouble(-1);
+                const int rgb=pt.at(1).toInt(-1);
+                if(pt.size()!=2 || x<=prev || x>1 || x<0 || rgb<0 || rgb>0xffffff)
+                    return fail("渐变颜色或位置无效");
+                prev=x;
+            }
+        }
+        if(n.type=="scene_quick" || n.type=="select_color")
+            for(auto key:{"low","middle","high","target"})
+                if(n.parameters.contains(key) && !QColor::isValidColorName(n.parameters[key].toString()))
+                    return fail("无效颜色");
+        if(n.type=="color_blocks" && ((n.parameters.contains("naturalOnly") && !n.parameters["naturalOnly"].isBool()) ||
+           n.parameters["blend"].toDouble()<0 || n.parameters["blend"].toDouble()>1 ||
+           n.parameters["patchSize"].toDouble()<0 || n.parameters["patchSize"].toDouble()>65536))
+            return fail("方块混色或斑块大小超出范围");
         if(n.type=="output_surface" || n.type=="output_scatter") {
             const auto &p=n.parameters;
             auto within=[&](const char *key,double lo,double hi) {
@@ -230,6 +292,10 @@ static bool compileGraphDepth(const PcgGraph &g, PcgPlan &plan, QString &error, 
             return fail("输入端口无效或已有连线");
         if (g.nodes[ids[c.fromNode]].type.startsWith("output_"))
             return fail("输出节点不能作为上游输入");
+        const auto &src=g.nodes[ids[c.fromNode]].type;
+        if(src=="color_blocks" ? (n.type!="output_surface" || c.toPort!="t")
+                              : colorOutput(src)!=colorInput(n.type,c.toPort))
+            return fail("颜色、标量和方块映射端口不匹配。颜色转方块请连接地表输出的选材端口");
         sockets.insert(c.toNode + ":" + c.toPort);
         incoming[ids[c.toNode]].push_back(i);
     }
@@ -376,12 +442,34 @@ void PcgInstruction::decode() {
         {"curve", Op::Curve},
         {"clamp", Op::Clamp}
     };
-    op = types.value(type, Op::Output);
+    static const QHash<QString,Op> colorTypes{{"scene_color",Op::SceneColor},{"has_color",Op::HasColor},
+        {"contribution",Op::Coverage},{"scene_quick",Op::SceneQuick},{"color_ramp",Op::Gradient},
+        {"color_layers",Op::BlendColor},{"select_color",Op::SelectColor},{"rgb_split",Op::SplitColor},
+        {"rgb_join",Op::CombineColor},{"color_blocks",Op::ColorBlocks}};
+    op = types.value(type,colorTypes.value(type,Op::Output));
+    if(sceneFeatures.contains(type))op=Op::SceneFeature;
     auto p = [&](const char *key, double fallback = 0.) { return parameters.value(key).toDouble(fallback); };
     aDefault = p("a");
     bDefault = p("b");
     valueDefault = p("value", 1);
     switch (op) {
+    case Op::SceneFeature:args[0]=double(sceneFeatures.indexOf(type));break;
+    case Op::SceneQuick:
+        tones={QColor(parameters["low"].toString()).rgb(),QColor(parameters["middle"].toString()).rgb(),QColor(parameters["high"].toString()).rgb()};
+        break;
+    case Op::SelectColor:
+        tones[0]=QColor(parameters["target"].toString()).rgb();
+        args[0]=std::max(.001,p("tolerance",.2));break;
+    case Op::Gradient:
+        for(const auto &entry:parameters["stops"].toArray()) {
+            const auto pt=entry.toArray();
+            ramp.push_back(unsigned(pt.at(1).toInt())|0xff000000u);
+            points.push_back({pt.at(0).toDouble(),0});
+        }
+        break;
+    case Op::BlendColor:
+    case Op::CombineColor:args[0]=p("t");args[1]=p("mode");break;
+    case Op::SplitColor:args[0]=p("channel");break;
     case Op::NamedMask: parameterName=parameters["maskName"].toString(); break;
     case Op::Parameter:
         parameterName = parameters.value("name").toString();
@@ -452,6 +540,50 @@ void PcgPlan::evaluateValues(const PcgSample &s, std::vector<double> &values,
             break;
         }
         case Op::Constant: r = n.valueDefault; break;
+        case Op::SceneColor:r=s.albedo;break;
+        case Op::HasColor:r=s.albedo>=0;break;
+        case Op::Coverage:r=s.contribution;break;
+        case Op::SceneFeature:{
+            const double f[]={s.curvature,s.roughness,s.drainage,wbcolor::wetness(s.slope/90,s.curvature,s.drainage),
+                s.road,s.shoulder,s.bridge,s.tunnel,s.foundation,s.edited,s.bed,s.water,s.shoreDistance,s.finalWeight,s.excluded};
+            r=f[int(p[0])];break;
+        }
+        case Op::SceneQuick:{
+            const double slope=n.a<0?s.slope/90:std::clamp(a,0.,1.);
+            const double wet=n.value<0?wbcolor::wetness(slope,s.curvature,s.drainage):v;
+            const double process=n.b<0?std::max(s.channels[12],s.channels[14]):b;
+            r=wbcolor::quick(wet,slope,process,n.t<0?s.curvature:values[n.t],n.tones[0],n.tones[1],n.tones[2]);
+            break;
+        }
+        case Op::ColorBlocks:r=n.value<0?s.albedo:v;break;
+        case Op::SplitColor:r=v<0?0:(int(p[0])==1?qGreen(QRgb(v)):int(p[0])==2?qBlue(QRgb(v)):qRed(QRgb(v)))/255.;break;
+        case Op::CombineColor:{
+            auto byte=[](double k){return qRound(255*std::clamp(k,0.,1.));};
+            r=qRgb(byte(a),byte(b),byte(n.t<0?p[0]:values[n.t]));break;
+        }
+        case Op::SelectColor:{
+            auto sq=[](int d){return double(d*d);};
+            const QRgb x=QRgb(std::max(v,0.)),y=n.tones[0];
+            r=v<0?0:std::clamp(1-std::sqrt((sq(qRed(x)-qRed(y))+sq(qGreen(x)-qGreen(y))+sq(qBlue(x)-qBlue(y)))/3)/(255*p[0]),0.,1.);
+            break;
+        }
+        case Op::Gradient:
+        case Op::BlendColor:{
+            double left=a,right=b,k=std::clamp(n.t<0?p[0]:values[n.t],0.,1.);
+            if(n.op==Op::Gradient) {
+                size_t j=0;
+                while(j+2<n.ramp.size() && v>n.points[j+1][0])++j;
+                left=n.ramp[j];right=n.ramp[j+1];
+                k=std::clamp((v-n.points[j][0])/(n.points[j+1][0]-n.points[j][0]),0.,1.);
+            }
+            if(left<0 || right<0){r=std::max(left,right);break;}
+            auto channel=[&](int u,int w){
+                double dst=p[1]==1?u*w/255.:p[1]==2?255-(255-u)*(255-w)/255.:double(w);
+                return qRound(std::lerp(double(u),dst,k));
+            };
+            QRgb l=QRgb(left),h=QRgb(right);
+            r=qRgb(channel(qRed(l),qRed(h)),channel(qGreen(l),qGreen(h)),channel(qBlue(l),qBlue(h)));break;
+        }
         case Op::WorldX: r = s.x; break;
         case Op::WorldZ: r = s.z; break;
         case Op::LocalX: r = s.localX; break;
@@ -705,7 +837,7 @@ bool validateCreation(const CreationState &s, QString &error) {
         for (auto val : v.overrides)
             if (!val.isDouble() || !std::isfinite(val.toDouble()) || std::abs(val.toDouble()) > 1e9)
                 return fail("实例参数覆盖必须为有限标量");
-        if (!graphs.contains(v.graphId) || !finite(v.min) || !finite(v.max) || !finite(v.rotation) ||
+        if (!v.validScope() || !graphs.contains(v.graphId) || !finite(v.min) || !finite(v.max) || !finite(v.rotation) ||
             v.min.x() >= v.max.x() || v.min.y() >= v.max.y() || v.min.z() >= v.max.z() ||
             !std::isfinite(v.transition) || v.transition < 0)
             return fail("PCG范围或图引用无效");

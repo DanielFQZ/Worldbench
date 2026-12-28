@@ -423,6 +423,25 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             created = mutate("creation", {"action": "new_graph", "name": "MCP release test", "surface_material": True})
             graph_id = created["creation"]["graphs"][-1]["id"]
             mutate("creation", {"action": "new_volume", "graph_id": graph_id})
+            def surface_edit(operation, data, fail=False):
+                return mutate("creation", {"action":"edit","operation":operation,"data":data},error=fail)
+            before_layers = ready()["creation"]["volumes"]
+            original_layer = before_layers[-1]
+            vid = original_layer["id"]
+            for mode in ["brick","gravel","pine","mixed"]:
+                surface_edit("surfacePreset",{"id":vid,"preset":mode})
+                after = ready()["creation"]["volumes"][-1]
+                check(after["id"] == vid and after["min"] == original_layer["min"] and
+                      after["max"] == original_layer["max"],"retain volume when swapping preset "+mode)
+            surface_edit("patch",{"kind":"volumes","id":vid,"changes":{"strength":.45,"priority":12,"scope":"scene"}})
+            snapshot=ready()
+            check(snapshot["creation"]["volumes"][-1]["scope"]=="scene","saved scene scope")
+            for invalid in [{"strength":2},{"priority":.5},{"scope":"terrain"},{"falloff":0}]:
+                surface_edit("patch",{"kind":"volumes","id":vid,"changes":invalid},True)
+                check(ready()["revision"]==snapshot["revision"],"failed surface patch is atomic")
+            for _ in range(5):
+                mutate("undo")
+            check(ready()["creation"]["volumes"]==before_layers,"layer edits undo together with generated graphs")
             asset = {"id": "mcp-test-asset", "name": "MCP asset", "width": 4, "height": 4, "depth": 4,
                      "pivot": [0, 0, 0], "category": "open", "blocks": [{"x": 0, "y": 0, "z": 0, "state": "minecraft:stone"}]}
             mutate("creation", {"action": "edit", "operation": "add", "data": {"kind": "assets", "changes": asset}})

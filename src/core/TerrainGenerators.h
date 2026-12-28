@@ -4,6 +4,7 @@
 #include "TerrainOps.h"
 #include <QPointF>
 #include <array>
+#include <random>
 
 namespace wb::terrain {
 namespace generator {
@@ -28,28 +29,78 @@ inline double valueNoise(double x,double z,unsigned seed) {
     return std::lerp(row(j),row(j+1),fz);
 }
 
-// Each band has a fixed phase and orientation in the sampling plane. Changing
-// resolution never reseeds an existing octave or introduces a seam at the edge.
+// Ken Perlin's canonical permutation for improved noise. A horizontal
+// slice through its 3-D gradient lattice gives continuous world sampling.
+// Offset the sampling plane by a seed-dependent fractional translation.
+struct GradientPlane {
+    static constexpr unsigned char permutation[256]={
+        151,160,137,91,90,15,131,13,201,95,96,53,194,233,7,225,
+        140,36,103,30,69,142,8,99,37,240,21,10,23,190,6,148,
+        247,120,234,75,0,26,197,62,94,252,219,203,117,35,11,32,
+        57,177,33,88,237,149,56,87,174,20,125,136,171,168,68,175,
+        74,165,71,134,139,48,27,166,77,146,158,231,83,111,229,122,
+        60,211,133,230,220,105,92,41,55,46,245,40,244,102,143,54,
+        65,25,63,161,1,216,80,73,209,76,132,187,208,89,18,169,
+        200,196,135,130,116,188,159,86,164,100,109,198,173,186,3,64,
+        52,217,226,250,124,123,5,202,38,147,118,126,255,82,85,212,
+        207,206,59,227,47,16,58,17,182,189,28,42,223,183,170,213,
+        119,248,152,2,44,154,163,70,221,153,101,155,167,43,172,9,
+        129,22,39,253,19,98,108,110,79,113,224,232,178,185,112,104,
+        218,246,97,228,251,34,242,193,238,210,144,12,191,179,162,241,
+        81,51,145,235,249,14,239,107,49,192,214,31,181,199,106,157,
+        184,84,204,176,115,121,50,45,127,4,150,254,138,236,205,93,
+        222,114,67,29,24,72,243,141,128,195,78,66,215,61,156,180
+    };
+    double xOffset,zOffset;
+
+    explicit GradientPlane(unsigned seed) {
+        // The two draws use the standard 15-bit Windows C rand sequence
+        // without touching global state, even on concurrent graph builds.
+        std::linear_congruential_engine<uint32_t,214013,2531011,0> rng(seed);
+        auto phase=[&](){return ((rng()>>16)&32767)/256.;};
+        xOffset=phase();
+        zOffset=phase();
+    }
+    static double gradient(unsigned x,unsigned z,double dx,double dz) {
+        static constexpr int axisX[]{1,-1,1,-1,1,-1,1,-1,0,0,0,0,1,0,-1,0};
+        static constexpr int axisZ[]{1,1,-1,-1,0,0,0,0,1,-1,1,-1,1,-1,1,-1};
+        const unsigned col=permutation[x&255];
+        const unsigned direction=permutation[permutation[(col+z)&255]]&15;
+        return dx*axisX[direction]+dz*axisZ[direction];
+    }
+    double sample(double x,double z) const {
+        x+=xOffset;
+        z+=zOffset;
+        const double a=std::floor(x),b=std::floor(z);
+        const auto i=unsigned(int64_t(a)),j=unsigned(int64_t(b));
+        const double u=x-a,v=z-b;
+        const auto fade=[](double t){return t*t*t*(10+t*(6*t-15));};
+        const double s=fade(u),t=fade(v);
+        auto row=[&](unsigned r,double q) {
+            return (1.-s)*gradient(i,r,u,q)+s*gradient(i+1,r,u-1,q);
+        };
+        return (1.-t)*row(j,v)+t*row(j+1,v-1.);
+    }
+};
+
 struct PerlinBand {
-    double cx,cz,tx,tz;
-    unsigned seed;
+    double frequency;
     int style;
 
-    double signal(double x,double z) const {
-        const double u=tx+cx*x-cz*z,v=tz+cz*x+cx*z;
-        // Restore contrast after quintic lattice interpolation. This is an
-        // empirical fit to the spread of the generated field.
-        const double n=std::clamp(1.1*(2*perlin2D(u,v,seed)-1),-1.,1.);
+    double signal(const GradientPlane &plane,double x,double z) const {
+        // Scale a typical projected peak of 0.70 to full relief. Folded
+        // profiles start one octave lower to compensate doubling.
+        const double n=(10./7.)*plane.sample(x*frequency,z*frequency);
         const double d=std::abs(n);
         switch(style) {
-        case 1:return 1-2*unit(1.125*d);
-        case 2:return 2*unit(1.125*d)-1;
-        case 3:return 1-2*ease(1.5*d);
-        case 4:return 2*ease(1.5*d)-1;
+        case 1:return 1-2*d;
+        case 2:return 2*d-1;
+        case 3:return std::cos(turn*.6*d);
+        case 4:return -std::cos(turn*.6*d);
         case 5:return 2*sq(1-d)-1;
         case 6:return n*d;
-        case 7:return std::copysign(ease(unit(2*d)),n);
-        case 8:return 2*sq(.5+.5*n)*(.5+.5*n)-1;
+        case 7:return std::copysign(std::sqrt(d),n);
+        case 8:return 2*sq(sq(.5+.5*n))-1;
         default:return n;
         }
     }
@@ -102,30 +153,32 @@ inline void perlinField(const Op &o) {
     const double contrast=2*unit(o.num("detailGain",.5));
     const double threshold=2*unit(o.num("detailOffset",.5))-1;
     std::array<PerlinBand,10> octaves;
-    // Fit the lattice frequency to the observed physical slope distribution.
-    double frequency=1.25/scale;
+    const GradientPlane plane(seed);
+    const double originX=o.num("anchorX"),originZ=o.num("anchorZ");
+    double frequency=1./scale;
     for(int i=0;i<count;++i,frequency*=lac) {
         const int profile=(i==0 && first)?first-1:global;
-        const double radians=turn*randomAt(i,0,seed);
         const double f=(profile>=1 && profile<=5) ? .5*frequency : frequency;
-        octaves[i]={f*std::cos(radians),f*std::sin(radians),randomAt(i,1,seed),randomAt(i,2,seed),seed+i*7919u,profile};
+        octaves[i]={f,profile};
     }
     const double sx=(o.w-1)*o.dx,sz=(o.h-1)*o.dz;
     o.map([&](int k,int col,int row,double,double,double) {
-        double x=o.sampleX+(uMap?unit((*uMap)[k])*sx:col*o.dx)-.5*sx;
-        double z=o.sampleZ+(vMap?unit((*vMap)[k])*sz:row*o.dz)-.5*sz;
+        double x=o.sampleX-originX+(uMap?unit((*uMap)[k])*sx:col*o.dx)-.5*sx;
+        double z=o.sampleZ-originZ+(vMap?unit((*vMap)[k])*sz:row*o.dz)-.5*sz;
         if(warp!=0) {
             const double u=x/scale,v=z/scale;
             const double strength=2*warp*unit(readAt(guide,k,1));
             x+=strength*(perlin2D(u,v,seed+9)-.5);
             z+=strength*(perlin2D(u,v,seed+11)-.5);
         }
-        // Correct the change in wavelength relative to a dyadic hierarchy.
-        const double decay=unit(2*unit(readAt(roughness,k,persistence))/lac);
+        // Normalize to a near-dyadic reference wavelength ratio measured
+        // across the two sample extents. Keep the nominal detail weights
+        // independent of actual signal, guidance and fractional coverage.
+        const double decay=unit(2.05*unit(readAt(roughness,k,persistence))/lac);
         double weight=1,detail=1,total=0,sum=0;
         for(int i=0;i<count;++i) {
             const double fraction=std::min(1.,layers-i);
-            const double signal=octaves[i].signal(x,z)*(i==0?firstAmplitude:1);
+            const double signal=octaves[i].signal(plane,x,-z)*(i==0?firstAmplitude:1);
             sum+=signal*weight*detail*fraction;
             if(fraction==1)total+=weight;
             if(i>=lead && power>0) {

@@ -200,6 +200,21 @@ inline void naturalModelChecks() {
     require(solveSnow(o,scale,&slab,nullptr) && slab[mid+1]==0 && slab[mid+2]==0 &&
             std::abs(volume(slab)-2.)<1.e-5,"slabs stop at a void boundary");
     domain[mid+1]=1;
+    // A shallow gully fills below a blanket of snow. Recomposition
+    // changes the surface but must not double-count hidden relief as snow.
+    {
+        Grid trough(9*9,.5f),surface(9*9),thickness,visibility;
+        trough[40]-=.004f;
+        QJsonObject winter{{"lineY",0},{"fallDepth",1},{"travel",1},{"angleLimit",80},{"fullCover",2}};
+        QString error;
+        Op snowfall{9,9,stop,winter,[](const char*)->const Grid* {return nullptr;},&trough,nullptr,surface,
+                    1ull<<18,error,0,32,0};
+        require(solveSnow(snowfall,{1,1,32,0},&thickness,&visibility) && thickness[40]==1 &&
+                visibility[40]==.5f && surface[40]>trough[40]+1./32.,"snow bridge changed depth or coverage");
+        winter["removeDepth"]=1.;
+        require(solveSnow(snowfall,{1,1,32,0},&thickness,&visibility) && surface==trough,
+                "thaw left a phantom snow bridge");
+    }
     params={{"lineY",0},{"fallDepth",.75},{"travel",0},{"fullCover",1}};
     Grid baseDepth,baseCover,cutDepth,cutCover;
     require(solveSnow(o,scale,&baseDepth,&baseCover),"depth and coverage baseline");

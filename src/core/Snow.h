@@ -8,7 +8,7 @@ struct SnowScale {
 
 // The outer samples represent half cells. Transfer volume, then convert it
 // back to local depth using the receiving cell's control area.
-inline bool solveSnow(const Op &o, SnowScale scale, Grid *depth, Grid *cover) {
+inline bool solveSnow(const Op &o, SnowScale scale, Grid *depth, Grid *cover, bool surface=true) {
     const auto [dx,dz,rise,yaw]=scale;
     if(o.stop.load())return false;
     if(!o.src || !(rise>0) || !(dx>0) || !(dz>0)) {
@@ -20,7 +20,6 @@ inline bool solveSnow(const Op &o, SnowScale scale, Grid *depth, Grid *cover) {
         o.error="积雪输入尺寸不符";
         return false;
     }
-    if(!o.room(size*sizeof(float)*(2+int(depth!=nullptr)+int(cover!=nullptr)))) return false;
     const auto supply=o.get("supply"), domain=o.get("domain"), sun=o.get("sun");
     for(const auto field:{supply,domain,sun,o.mask})if(field && field->size()!=size) {
         o.error="积雪输入尺寸不符";
@@ -38,6 +37,8 @@ inline bool solveSnow(const Op &o, SnowScale scale, Grid *depth, Grid *cover) {
         return false;
     }
     const int steps=int(needed);
+    const bool fill=surface && steps && snowfall>0 && o.w>2 && o.h>2;
+    if(!o.room(size*sizeof(float)*((fill?4:2)+int(depth!=nullptr)+int(cover!=nullptr))))return false;
     auto valid=[&](int k){return !domain || (*domain)[k]>.5f;};
     auto area=[&](int x,int z) {
         return ((o.w>1 && (x==0||x==o.w-1))?.5:1.)*((o.h>1 && (z==0||z==o.h-1))?.5:1.);
@@ -160,7 +161,52 @@ inline bool solveSnow(const Op &o, SnowScale scale, Grid *depth, Grid *cover) {
         }
         if(depth)(*depth)[k]=float(visible);
         if(cover)(*cover)[k]=float(soft?ease(visible/full):unit(visible/full));
+        snow[k]=float(visible/rise);
         o.out[k]=float((*o.src)[k]+visible/rise);
+    }
+    if(!fill || o.stop.load())return !o.stop.load();
+
+    // A settled layer can bridge a narrow depression. Separate the relief
+    // hidden under that layer from the transported depth and its coverage.
+    // An undecimated pyramid preserves the phase of thin gullies. A hole
+    // wider than the physical runout cannot be bridged by this pass.
+    Grid coarse=*o.src, support(size);
+    const int radius=std::min(std::min(o.w,o.h)/2,64);
+    const double reach=std::min(travel*8.,snowfall*48.);
+    const auto open=[&](int k){return valid(k) && readAt(o.mask,k,1)>0;};
+    const bool bound=domain || o.mask;
+    for(int r=1;r<=radius && r*pitch<=reach;r*=2) {
+        const int rx=std::min(o.w-1,int(std::round(r*pitch/dx)));
+        const int rz=std::min(o.h-1,int(std::round(r*pitch/dz)));
+        auto smooth=[&](const Grid &input,Grid &dest,int step,int count,int stride) {
+            bands(o.w,o.h,[&](int first,int end) {
+                for(int z=first;z<end && !o.stop.load();++z)for(int x=0;x<o.w;++x) {
+                    const int k=z*o.w+x,i=stride==1?x:z;
+                    auto tap=[&](int sign) {
+                        if(i+sign*step<0 || i+sign*step>=count)return input[k];
+                        if(bound)for(int j=1;j<=step;++j)
+                            if(!open(k+sign*j*stride))return input[k];
+                        return input[k+sign*step*stride];
+                    };
+                    dest[k]=.5f*input[k]+.25f*(tap(-1)+tap(1));
+                }
+            });
+        };
+        smooth(snow,next,rx,o.w,1);
+        if(o.stop.load())return false;
+        smooth(next,snow,rz,o.h,o.w);
+        if(o.stop.load())return false;
+        smooth(coarse,next,rx,o.w,1);
+        if(o.stop.load())return false;
+        smooth(next,support,rz,o.h,o.w);
+        if(o.stop.load())return false;
+        for(size_t k=0;k<size;++k) {
+            if((k&16383)==0 && o.stop.load())return false;
+            const float gap=support[k]-coarse[k];
+            if(gap>0 && gap<snow[k] && o.out[k]>(*o.src)[k])
+                o.out[k]+=gap*float(unit(readAt(o.mask,int(k),1)));
+        }
+        coarse.swap(support);
     }
     return !o.stop.load();
 }

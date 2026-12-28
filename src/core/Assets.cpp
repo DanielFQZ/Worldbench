@@ -173,7 +173,7 @@ const QMap<QString, CatalogBlock> &supplementalBlocks() {
         QMap<QString, CatalogBlock> entries;
         for (const auto &name : QStringList{"minecraft:snow_block", "minecraft:snow",
              "minecraft:terracotta","minecraft:orange_terracotta","minecraft:red_terracotta",
-             "minecraft:sandstone","minecraft:red_sand"}) {
+             "minecraft:sandstone","minecraft:red_sand","minecraft:stone_bricks","minecraft:gravel"}) {
             auto &entry = entries[name];
             entry.name = entry.defaults.name = name;
             entry.title = bundledBlockTitle(name);
@@ -220,6 +220,7 @@ std::shared_ptr<const BlockModel> fallbackModel(int b, const BlockState &state) 
         else if (state.name == "minecraft:blackstone")face.color={.18f,.15f,.19f,1};
         else if (state.name == "minecraft:obsidian")face.color={.10f,.07f,.16f,1};
         else if (state.name == "minecraft:cobblestone")face.color={.47f,.47f,.47f,1};
+        else if (state.name == "minecraft:stone_bricks")face.color={.47f,.47f,.48f,1};
         else if (state.name == "minecraft:gravel")face.color={.52f,.49f,.48f,1};
         else if (state.name == "minecraft:terracotta")face.color={.62f,.39f,.28f,1};
         else if (state.name == "minecraft:red_terracotta")face.color={.57f,.23f,.18f,1};
