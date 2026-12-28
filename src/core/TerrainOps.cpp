@@ -115,10 +115,26 @@ void addTerrainOps(QJsonArray &catalog) {
 bool validateParams(const QString &type,QJsonObject &p,QString &error) {
     auto reject=[&](QString why){error=why;return false;};
     auto numeric=[](QJsonValue v){return v.isDouble() && std::isfinite(v.toDouble()) && std::abs(v.toDouble())<=1e7;};
+    auto range=[&](const char *key,double lo,double hi,bool integer=false) {
+        if(!p.contains(key))return true;
+        const auto value=p.value(key);
+        return numeric(value) && value.toDouble()>=lo && value.toDouble()<=hi &&
+               (!integer || value.toDouble()==value.toInt());
+    };
+    if(type=="perlin" && (!range("noiseStyle",0,8,true) || !range("firstStyle",0,9,true) ||
+       !range("firstAmplitude",0,4) || !range("steepness",0,1) || !range("elevation",0,1) ||
+       !range("detailPower",0,1) || !range("detailGain",0,1) || !range("detailOffset",0,1) ||
+       !range("leadIn",0,10,true)))return reject("柏林噪波的风格、首层或细节参数超出范围");
+    if(type=="erode" && (!range("featureScale",0,4096) || !range("soilScour",-1,1) ||
+       !range("maskStrength",0,16) || !range("field",0,7,true)))return reject("侵蚀尺度、冲刷或蒙版参数超出范围");
+    if(type=="weather" && (!range("massBalance",-1,1) || !range("talusScour",0,256) ||
+       !range("talusSize",0,256) || !range("applyDisplacement",0,1,true) ||
+       !range("iterations",0,64,true) || !range("field",0,3,true)))return reject("热力风化参数超出范围");
+    if(type=="quick_texture" && (!range("moisture",0,1) || !range("slopeInfluence",0,1) ||
+       !range("emphasis",0,1) || !range("talusMix",0,1) || !range("field",0,0,true)))
+        return reject("快速地表材质的湿度、坡度和蒙版强度须在 0 到 1 之间");
     if(type=="snow_world_v1") {
-        auto range=[&](const char *key,double lo,double hi){
-            return !p.contains(key) || (numeric(p[key]) && p[key].toDouble()>=lo && p[key].toDouble()<=hi);
-        };
+        if(!range("removeDepth",0,64) || !range("softCover",0,1,true))return reject("移除雪厚或覆盖方式无效");
         if(!range("lineY",-4096,4096)||!range("transition",0,4096)||!range("fallDepth",0,32)||
            !range("angleLimit",0,89.9)||!range("adhesion",0,1)||!range("travel",0,256)||
            !range("drift",0,1)||!range("thaw",0,64)||!range("sunMelt",0,64)||!range("fullCover",.001,64))
@@ -156,10 +172,9 @@ bool validateParams(const QString &type,QJsonObject &p,QString &error) {
         if(!validBitmap(id))
             return reject("图像引用无效，请重新选择 PNG");
     }
-    if(p.contains("colorA")||p.contains("colorB")) {
-        for(auto key:{"colorA","colorB"})if(p.contains(key) && (p.value(key).toInt(-1)<0||p.value(key).toInt()>16777215))
-            return reject("颜色值无效");
-        p.remove("colorA");p.remove("colorB");
+    for(auto key:{"colorA","colorB","colorC"})if(p.contains(key)) {
+        if(p.value(key).toInt(-1)<0 || p.value(key).toInt()>16777215)return reject("颜色值无效");
+        p.remove(key);
     }
     for(auto q:p) if(!numeric(q)) return reject("地形参数超出范围");
     return true;

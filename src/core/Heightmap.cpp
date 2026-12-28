@@ -126,6 +126,7 @@ bool TerrainInstance::operator==(const TerrainInstance &o) const {
            blendSmoothness == o.blendSmoothness && blendEdge == o.blendEdge && enabled == o.enabled && inverted == o.inverted &&
            recipe == o.recipe && same(original, o.original) && same(region, o.region) && same(coverage, o.coverage) &&
            same(snowDepth,o.snowDepth) && same(snowCover,o.snowCover) &&
+           std::equal(material.begin(),material.end(),o.material.begin(),same) &&
            same(image, o.image) && same(mask, o.mask) && same(edits, o.edits) && y == o.y && rotationX == o.rotationX &&
            rotationY == o.rotationY && rotationZ == o.rotationZ && scaleX == o.scaleX && scaleY == o.scaleY &&
            scaleZ == o.scaleZ;

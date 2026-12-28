@@ -32,6 +32,14 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                     onEditRequested: function(key, nextValue) { lastEdit = key + "=" + nextValue }
                     onBuildRequested: buildCount++
                 }
+                WB.TerrainPalette {
+                    objectName: "standalonePalette"
+                    width: 204
+                    targetId: "first"
+                    colors: ({colorA: 0x001122, colorB: 0, colorC: 0xabcdef})
+                    property string lastEdit: ""
+                    onEditRequested: function(key, rgb) { lastEdit = key + "=" + rgb }
+                }
                 WB.RecentFileActions {
                     id: actions
                     objectName: "recentActions"
@@ -143,6 +151,27 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
         check(trash->isEnabled() && QMetaObject::invokeMethod(trash, "click") &&
               standalone->property("forgotten").toInt()==1 && standalone->property("trashed").toInt()==1,
               "available files have a separate delete request");
+        auto *palette=standalone->findChild<QQuickItem *>("standalonePalette");
+        auto *grass=standalone->findChild<QQuickItem *>("terrainHex_colorA");
+        auto *rock=standalone->findChild<QQuickItem *>("terrainHex_colorC");
+        auto *scree=standalone->findChild<QQuickItem *>("terrainSwatch_colorB");
+        check(palette && grass && rock && scree && grass->property("text")=="#001122" &&
+              rock->property("text")=="#ABCDEF" && palette->property("lastEdit").toString().isEmpty(),
+              "standalone RGB palette preserves leading zeros and does not edit on bind");
+        auto editColor=[&](const char *value) {
+            rock->setProperty("text",QString::fromLatin1(value));
+            check(QMetaObject::invokeMethod(rock,"textEdited"),"simulate a typed color");
+        };
+        editColor("xx");
+        check(QMetaObject::invokeMethod(rock,"editingFinished") && rock->property("text")=="#ABCDEF" &&
+              palette->property("lastEdit").toString().isEmpty(),"reject partial RGB input and restore the host value");
+        editColor("112233");
+        palette->setProperty("targetId","second");
+        check(QMetaObject::invokeMethod(rock,"editingFinished") && palette->property("lastEdit").toString().isEmpty(),
+              "palette edits cannot cross targets");
+        editColor("008877");
+        check(QMetaObject::invokeMethod(rock,"editingFinished") && palette->property("lastEdit")=="colorC=34935",
+              "six digit input submits an opaque RGB24 value for the requested swatch");
         auto *bar=standalone->findChild<QQuickItem *>("standaloneScale");
         auto *strip=standalone->findChild<QQuickItem *>("terrainScaleStrip");
         auto *sample=standalone->findChild<QQuickItem *>("terrainScale_sampleX");

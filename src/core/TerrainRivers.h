@@ -32,7 +32,7 @@ inline void addRiverOps(QJsonArray &catalog) {
     };
     extend("erode",{{"soilDepth",0},{"bedStrength",.75},{"scales",3},{"particleShare",.35},
                     {"pathLength",24},{"seed",42}},{"soil"},
-           {"冲刷后高度","流量","侵蚀量","沉积量","松土厚度","基岩侵蚀量"});
+           {"冲刷后高度","流量","侵蚀量","沉积量","松土厚度","基岩侵蚀量","冲刷蒙版","沉积蒙版"});
     extend("weather",{{"repose",0},{"creep",.08}},{"soil"});
     extend("moisture",{{"humidity",.25}});
     extend("flow",{{"sourceFlow",16}},{"sources","preserve"});

@@ -837,6 +837,7 @@ void Editor::generateTerrain(const QString &id,const QVariantMap &graph,int styl
                 copy.channels=result.first.channels;
                 copy.snowDepth=result.first.snowDepth;
                 copy.snowCover=result.first.snowCover;
+                copy.material=result.first.material;
                 copy.coverage=result.first.coverage;
             }
         }
@@ -945,7 +946,7 @@ void Editor::exportTerrainBitmap(const QString &id,const QString &node,const QUr
                         const auto type=entry["type"].toString();
                         if(!type.startsWith("output_"))continue;
                         const auto target=entry["id"].toString();
-                        auto image=wb::terrainBitmap(source,g,target,sea,*stop,error,1);
+                        auto image=wb::terrainBitmap(source,g,target,sea,*stop,error,type=="output_albedo"?0:1);
                         if(!error.isEmpty())return error;
                         if(image.isNull() || !image.save(temp.filePath(QString("%1-%2.png").arg(++index,2,10,QChar('0')).arg(type))))
                             return "导出地形通道失败";

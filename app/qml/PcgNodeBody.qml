@@ -302,6 +302,17 @@ ColumnLayout {
       checked:body.host.extendedOutput===body.nodeId
       onToggled:body.host.extendedOutput=checked?body.nodeId:""
      }
+     Loader {
+      active:body.host.terrainMode && body.current?.type==="quick_texture"
+      visible:active
+      Layout.fillWidth:true;Layout.leftMargin:body.padding;Layout.rightMargin:body.padding
+      sourceComponent:TerrainPalette {
+       objectName:"quickTexturePalette"
+       targetId:JSON.stringify([body.host.graphId,body.nodeId])
+       colors:Object.assign({},body.host.spec("quick_texture").parameters,body.current?.parameters||{})
+       onEditRequested:(key,rgb)=>body.patchParam(key,rgb)
+      }
+     }
      Repeater {
       id:numericFields
       // Keep editors alive when the values or node positions change.
@@ -393,7 +404,9 @@ ColumnLayout {
        Component {
         id:numberField
         WorkbenchSpinBox {
-         from:-100000000;to:100000000;readonly property real multiplier:1000
+         readonly property var bounds:body.host.parameterBounds(row.kind,row.modelData)
+         readonly property real multiplier:1000
+         from:Math.round(bounds[0]*multiplier);to:Math.round(bounds[1]*multiplier)
          value:Math.round(Number(row.fieldValue??0)*multiplier)
          textFromValue:function(v){return String(v/multiplier)}
          valueFromText:function(t){return isFinite(Number(t))?Math.round(Number(t)*multiplier):value}

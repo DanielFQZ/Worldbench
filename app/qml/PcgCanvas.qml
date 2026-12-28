@@ -28,19 +28,23 @@ Rectangle {
     readonly property int maxPullX: 30
     FontMetrics { id: labelMetrics }
     FontMetrics { id: titleMetrics; font.bold: true }
-    readonly property var inputNames: ({structure:qsTr("结构保护"),phase:qsTr("相位"),reference:qsTr("参考图"),color:qsTr("颜色"),green:qsTr("绿色"),blue:qsTr("蓝色"),u:"U",v:"V",bx:qsTr("B 横移"),bz:qsTr("B 纵移"),roughness:qsTr("粗糙度"),width:qsTr("宽度"),density:qsTr("密度"),bias:qsTr("偏置"),gain:qsTr("增益"),offset:qsTr("偏移"),period:qsTr("周期"),supply:qsTr("降雪供给"),domain:qsTr("模拟范围"),sun:qsTr("日照"),a:"A",b:"B",t:qsTr("权重"),mask:qsTr("遮罩"),guide:qsTr("引导图"),dx:qsTr("X 位移"),dz:qsTr("Z 位移"),sample:qsTr("采样图"),angle:qsTr("角度"),amount:qsTr("强度"),noise:qsTr("噪声"),hardness:qsTr("硬度"),deposit:qsTr("堆积"),rain:qsTr("降雨"),preserve:qsTr("保留区"),water:qsTr("水域"),sources:qsTr("源头"),distance:qsTr("岸距"),c:"C",d:"D",value:host.terrainMode?qsTr("高度"):qsTr("数值")})
+    readonly property var inputNames: ({wear:qsTr("冲刷蒙版"),talus:qsTr("碎石覆盖"),structure:qsTr("结构保护"),phase:qsTr("相位"),reference:qsTr("参考图"),color:qsTr("颜色"),green:qsTr("绿色"),blue:qsTr("蓝色"),u:"U",v:"V",bx:qsTr("B 横移"),bz:qsTr("B 纵移"),roughness:qsTr("粗糙度"),width:qsTr("宽度"),density:qsTr("密度"),bias:qsTr("偏置"),gain:qsTr("增益"),offset:qsTr("偏移"),period:qsTr("周期"),supply:qsTr("降雪供给"),domain:qsTr("模拟范围"),sun:qsTr("日照"),a:"A",b:"B",t:qsTr("权重"),mask:qsTr("遮罩"),guide:qsTr("引导图"),dx:qsTr("X 位移"),dz:qsTr("Z 位移"),sample:qsTr("采样图"),angle:qsTr("角度"),amount:qsTr("强度"),noise:qsTr("噪声"),hardness:qsTr("硬度"),deposit:qsTr("堆积"),rain:qsTr("降雨"),preserve:qsTr("保留区"),water:qsTr("水域"),sources:qsTr("源头"),distance:qsTr("岸距"),c:"C",d:"D",value:host.terrainMode?qsTr("高度"):qsTr("数值")})
     // Measure the same single-line labels for live nodes and menu placement.
     function cardLayout(n) {
         const spec = host.nodeSpec(n), output = !n.type.startsWith("output_")
         const macro = n.type === "macro" ? host.macroTools.display(n.parameters.definition) : null
         const title = host.singleLine(spec.name)
-        const labels = spec.inputs.map((key,i) => host.singleLine(macro?.inputs[i]?.label || spec.labels?.[key] || inputNames[key] || key))
+        const inlet = n.type==="output_albedo" ? qsTr("地表底色") :
+                      n.type.endsWith("_weight") ? qsTr("权重") :
+                      n.type.endsWith("_mask") ? qsTr("蒙版") : ""
+        const labels = spec.inputs.map((key,i) => host.singleLine(macro?.inputs[i]?.label || spec.labels?.[key] ||
+            (key==="value" && inlet) || inputNames[key] || key))
         const summary = n.type === "constant" ? String(n.parameters.value ?? 1) :
                         n.type === "parameter" ? host.singleLine(n.parameters.name || "") : ""
         const ports = spec.outputs || ["value"]
         const names = spec.outputLabels || spec.choices?.field || []
         const field = n.parameters?.field ?? spec.parameters?.field ?? 0
-        const outputs = output ? GraphPorts.visible(ports, n.type==="snow_world_v1" || picked.includes(n.id),
+        const outputs = output ? GraphPorts.visible(ports, n.type==="snow_world_v1" || n.type==="quick_texture" || picked.includes(n.id),
                                     links.filter(c=>c.fromNode===n.id).map(c=>c.fromPort)) : []
         const outputLabels = outputs.map(port => host.singleLine(
             names[port==="value" ? field : ports.indexOf(port)] || (port==="value" ? qsTr("数值") : port)))
@@ -210,7 +214,17 @@ Rectangle {
         return {}
     }
     function compatible(s) {
-        return !!sourcePin && !!s && sourcePin.output !== s.output && !blocked.has(s.id)
+        if (!sourcePin || !s || sourcePin.output === s.output || blocked.has(s.id)) return false
+        if (!host.terrainMode) return true
+        const from = sourcePin.output ? sourcePin : s, to = sourcePin.output ? s : sourcePin
+        const src = nodes.find(n => n.id === from.id), dst = nodes.find(n => n.id === to.id)
+        return src?.type !== "quick_texture" || textureLink(from.port,dst?.type)
+    }
+    function textureLink(port,type) {
+        if (type === "output_albedo") return port === "value"
+        if (type === "output_snow_depth" || type === "output_snow_cover") return false
+        if (type?.startsWith("output_") || type === "quick_texture") return port !== "value"
+        return true
     }
     function nearbyCard(p) {
         // Only extend the hit area while wiring. The closest compatible card wins.
@@ -407,7 +421,17 @@ Rectangle {
         if (origin) {
             if (!origin.output) x -= layout.width-2*inset
             y -= pinY
-            link(g,origin,socket(id,!origin.output,origin.output ? spec.inputs[0] : "value"),menu.previous)
+            let port = origin.output ? spec.inputs[0] : "value"
+            if (host.terrainMode) {
+                const other = nodes.find(n => n.id === origin.id)?.type
+                if (origin.output && other === "quick_texture" && !textureLink(origin.port,spec.type)) return
+                if (!origin.output && spec.type === "quick_texture") {
+                    const weights = {output_grass_weight:"field1",output_scree_weight:"field2",output_rock_weight:"field3"}
+                    port = weights[other] || "value"
+                    if (!textureLink(port,other)) return
+                }
+            }
+            link(g,origin,socket(id,!origin.output,port),menu.previous)
         }
         if (drop) {
             x=drop.x

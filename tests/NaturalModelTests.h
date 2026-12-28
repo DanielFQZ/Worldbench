@@ -200,6 +200,19 @@ inline void naturalModelChecks() {
     require(solveSnow(o,scale,&slab,nullptr) && slab[mid+1]==0 && slab[mid+2]==0 &&
             std::abs(volume(slab)-2.)<1.e-5,"slabs stop at a void boundary");
     domain[mid+1]=1;
+    params={{"lineY",0},{"fallDepth",.75},{"travel",0},{"fullCover",1}};
+    Grid baseDepth,baseCover,cutDepth,cutCover;
+    require(solveSnow(o,scale,&baseDepth,&baseCover),"depth and coverage baseline");
+    params["softCover"]=1;
+    require(solveSnow(o,scale,&cutDepth,&cutCover) && cutDepth==baseDepth &&
+            cutCover[mid]>baseCover[mid],"coverage curve must not alter snow depth");
+    params["removeDepth"]=.5;
+    require(solveSnow(o,scale,&cutDepth,&cutCover) && cutDepth[mid]==.25f &&
+            cutCover[mid]<.25f && out[mid]==src[mid]+.25f/scale.rise,
+            "removal updates height, depth and smooth coverage");
+    params["removeDepth"]=1;
+    require(solveSnow(o,scale,&cutDepth,&cutCover) && out==src &&
+            volume(cutDepth)==0 && volume(cutCover)==0,"snow cannot become negative");
     QJsonArray catalog;
     addRiverOps(catalog);
     require(catalog.size()==2 && catalog.last().toObject()["choices"].toObject()["field"].toArray().size()==7,
@@ -293,6 +306,84 @@ inline void naturalModelChecks() {
             require(relaxed[i]>=.25f && relaxed[i]<=.75f,"talus formed a new extremum");
         }
         require(std::abs(change)<1.e-4 && relaxed!=heights,"closed talus volume changed");
+
+        p["iterations"]=32;
+        const auto shortSlide=solve("weather",normal);
+        p["iterations"]=36;
+        const auto looseRock=solve("weather",normal);
+        require(shortSlide!=looseRock,"thermal duration truncated at 32 steps");
+        p["massBalance"]=.2;
+        p["talusScour"]=.15;
+        p["talusSize"]=.5;
+        p["applyDisplacement"]=0;
+        const auto expanded=solve("weather",normal);
+        p["field"]=3;
+        const auto coverage=solve("weather",normal);
+        p["applyDisplacement"]=1;
+        require(solve("weather",normal)==coverage && *std::max_element(coverage.begin(),coverage.end())>0,
+                "talus mask depends on height displacement");
+        p["field"]=0;
+        const auto scoured=solve("weather",normal);
+        require(scoured!=expanded,"grain size and scour did not affect the deposit");
+        p["massBalance"]=-.2;
+        p["applyDisplacement"]=0;
+        const auto packed=solve("weather",normal);
+        require(packed!=looseRock && expanded!=looseRock,"mass balance control ignored");
+        for(int i=0;i<side*side;++i) {
+            const auto exchanged=std::abs(looseRock[i]-heights[i]);
+            require(packed[i]<=looseRock[i] && expanded[i]>=looseRock[i] &&
+                    expanded[i]<=looseRock[i]+exchanged+1.e-6 && scoured[i]<=expanded[i] &&
+                    coverage[i]>=0 && coverage[i]<=1,"thermal dilation or coverage out of bounds");
+        }
+
+        p={{"featureScale",12},{"iterations",3},{"bedStrength",0},{"strength",.85},
+           {"transport",.6},{"soilDepth",.5},{"soilScour",.75},{"depositRate",.25}};
+        const auto bed=solve("erode",normal);
+        p["field"]=2;
+        const auto cut=solve("erode",normal);
+        p["field"]=3;
+        const auto fill=solve("erode",normal);
+        p["field"]=4;
+        const auto stock=solve("erode",normal);
+        p["field"]=5;
+        const auto bedrock=solve("erode",normal);
+        p["field"]=6;
+        const auto cutMask=solve("erode",normal);
+        p["field"]=7;
+        const auto fillMask=solve("erode",normal);
+        double budget=0;
+        for(int i=0;i<side*side;++i) {
+            budget+=(cut[i]-fill[i])*cells.weight(i);
+            require(std::abs(bed[i]-heights[i]+cut[i]-fill[i])<1.e-6 &&
+                    std::abs(stock[i]-.5/normal.rise+cut[i]-bedrock[i]-fill[i])<1.e-6,
+                    "open hillslope water and soil inventories diverged");
+            require(cutMask[i]>=0 && cutMask[i]<=1 && fillMask[i]>=0 && fillMask[i]<=1 &&
+                    (cut[i]>0)==(cutMask[i]>0) && (fill[i]>0)==(fillMask[i]>0),
+                    "normalized erosion output lost the exchange footprint");
+        }
+        require(budget>0,"open erosion created sediment");
+        p["maskStrength"]=0;
+        const auto quiet=solve("erode",normal);
+        require(*std::max_element(quiet.begin(),quiet.end())==0,"deposit mask gain ignored");
+        p["field"]=0;
+        require(solve("erode",normal)==bed,"mask gain changed the bed");
+        p["soilScour"]=-1;
+        const auto recycled=solve("erode",normal);
+        double returned=0;
+        for(int i=0;i<side*side;++i)returned+=(recycled[i]-bed[i])*cells.weight(i);
+        require(returned>0,"lower soil scour must return more sediment across the basin");
+        p["featureScale"]=0;
+        require(solve("erode",normal)!=recycled,"physical feature width ignored");
+        p["featureScale"]=12;
+        p["soilDepth"]=0;
+        p["bedStrength"]=1;
+        require(solve("erode",normal)==heights,"an impermeable hillslope produced sediment");
+        p["bedStrength"]=0;
+        sample.mask=&mask;
+        const auto blocked=solve("erode",normal);
+        for(int z=0;z<side;++z)require(blocked[z*side+32]==heights[z*side+32],
+                                       "hillslope wash changed a protected column");
+        sample.mask=nullptr;
 
         // A particle footprint wider than its travel distance should not
         // subdivide the rainfall available to the smaller active scales.

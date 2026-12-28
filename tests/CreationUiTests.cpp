@@ -343,6 +343,65 @@ int main(int argc, char **argv) {
                 check(editor.terrainGraph(id)["connections"].toList().size()==1,"undo only the snow connection");
                 editor.undo();
             }
+            {
+                const auto original=editor.terrainGraph(id);
+                auto textureGraph=original;
+                QVariantList nodes,links;
+                auto add=[&](QString key,QString type,int x,int y) {
+                    nodes.append(QVariantMap{{"id",key},{"type",type},{"parameters",QVariantMap{{"uiX",x},{"uiY",y}}}});
+                };
+                add("src","perlin",0,0);add("paint","quick_texture",260,0);
+                add("albedo","output_albedo",520,0);add("height","output_height",520,190);
+                auto wire=[&](QString from,QString to) {
+                    links.append(QVariantMap{{"fromNode",from},{"fromPort","value"},{"toNode",to},{"toPort","value"}});
+                };
+                wire("src","height");wire("src","paint");wire("paint","albedo");
+                textureGraph["nodes"]=nodes;textureGraph["connections"]=links;
+                check(QMetaObject::invokeMethod(board,"submitTerrain",Q_ARG(QVariant,QVariant(textureGraph))) &&
+                      QTest::qWaitFor([&]{return area("pcgPin_paint:out:field4") && area("pcgPin_paint:wear") &&
+                                                 area("pcgPin_paint:talus") && area("pcgNode_paint");},3000),
+                      "quick texture exposes its process inputs and weight outlets before selection");
+                const auto beforeColor=editor.terrainGraph(id);
+                QMetaObject::invokeMethod(canvas,"frame",Q_ARG(QVariant,QVariant(false)));
+                QTest::qWait(350);
+                QTest::mouseClick(window,Qt::LeftButton,{},area("pcgNode_paint")->mapToScene({65,15}).toPoint());
+                check(QTest::qWaitFor([&]{
+                    auto *hex=area("terrainHex_colorC");
+                    return hex && hex->width()>0 && window->geometry().size().height()>center(hex).y() &&
+                           area("terrainSwatch_colorA") && area("terrainSwatch_colorB") &&
+                           area("pcgParameter_talusMix") && !area("pcgParamLabel_colorC");
+                },3000),"selecting quick texture opens the three-swatch inspector");
+                QTest::mouseClick(window,Qt::LeftButton,{},center(area("terrainHex_colorC")));
+                QTest::keyClick(window,Qt::Key_A,Qt::ControlModifier);
+                for(auto digit:QByteArray("105987"))QTest::keyClick(window,Qt::Key(digit));
+                QTest::keyClick(window,Qt::Key_Return);
+                check(QTest::qWaitFor([&]{
+                    for(const auto &node:editor.terrainGraph(id)["nodes"].toList())
+                        if(node.toMap()["id"]=="paint")return node.toMap()["parameters"].toMap()["colorC"].toInt()==0x105987;
+                    return false;
+                },2000),"editing the rock swatch updates the selected terrain node");
+                if(qEnvironmentVariableIsSet("WB_CHROME_EVIDENCE"))
+                    check(window->grabWindow().save(qEnvironmentVariable("WB_CHROME_EVIDENCE")+"/terrain-texture.png"),
+                          "capture terrain material palette");
+                editor.undo();
+                check(editor.terrainGraph(id)==beforeColor,"one undo restores the terrain palette");
+                QTemporaryDir maps;
+                check(maps.isValid(),"temporary albedo export directory");
+                QSignalSpy exported(&editor,&Editor::terrainBuildFinished);
+                const auto single=maps.filePath("color.png");
+                editor.exportTerrainBitmap(id,"albedo",QUrl::fromLocalFile(single),0);
+                check(exported.wait(15000) && exported.takeFirst().front().toBool(),"export selected RGB terminal");
+                editor.exportTerrainBitmap(id,{},QUrl::fromLocalFile(maps.path()),3);
+                check(exported.wait(15000) && exported.takeFirst().front().toBool(),"export full set of terrain terminals");
+                QDir folder(maps.path());
+                const auto groups=folder.entryList({"Worldbench-*"},QDir::Dirs);
+                check(groups.size()==1 && folder.cd(groups.front()),"complete channel folder published");
+                const QImage swatch(single),batch(folder.filePath("01-output_albedo.png"));
+                check(!swatch.isNull() && !swatch.isGrayscale() && swatch==batch,
+                      "batch albedo retains all three channels with the same colors");
+                editor.undo();
+                check(editor.terrainGraph(id)==original,"one more undo restores the previous terrain graph");
+            }
             // Fill the workspace with parameter-heavy branches at their saved positions.
             auto dense=after;
             auto cards=dense.value("nodes").toList(), wires=dense.value("connections").toList();

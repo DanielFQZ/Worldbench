@@ -31,7 +31,8 @@ namespace {
 using Image = std::shared_ptr<const HeightmapData>;
 using Field = std::vector<float>;
 using terrain::bands;
-const QStringList channelNames{"output_wetness","output_erosion","output_sediment","output_rockiness","output_riverbank","output_snow_depth","output_snow_cover"};
+const QStringList channelNames{"output_wetness","output_erosion","output_sediment","output_rockiness","output_riverbank","output_snow_depth","output_snow_cover",
+    "output_grass_weight","output_scree_weight","output_rock_weight","output_wear_mask","output_deposit_mask","output_talus_mask","output_albedo"};
 QJsonArray catalog() {
     QJsonArray result;
     const QJsonArray points{QJsonArray{.18,.05},QJsonArray{.65,.38},QJsonArray{.34,.68},QJsonArray{.7,.95}};
@@ -140,6 +141,21 @@ QJsonArray catalog() {
     add("output_riverbank","河岸权重输出","输出",
         "保存河岸权重，供材质和散点图沿河岸铺设泥沙或植被。",
         {"value"});
+    add("quick_texture","快速地表材质","合成","按高程、坡度、冲刷与碎石覆盖混合三种颜色。权重可直接用于选块和植被散布。",
+        {"value","wear","talus"},{{"colorA",0x626d43},{"colorB",0xc4ae6c},{"colorC",0xb3c0b8},
+        {"moisture",.22},{"slopeInfluence",.38},{"emphasis",.24},{"talusMix",.4}});
+    auto texture=result.last().toObject();
+    texture["outputs"]=QJsonArray{"value","field1","field2","field3","field4"};
+    texture["outputTypes"]=QJsonArray{"color","weight","weight","weight","weight"};
+    texture["outputLabels"]=QJsonArray{"地表底色","草地权重","碎石权重","岩石权重","合成蒙版"};
+    result.replace(result.size()-1,texture);
+    add("output_albedo","地表底色输出","输出","保存连续 RGB 底色并在地形编辑器预览。场景与导出使用实际方块。",{"value"});
+    add("output_grass_weight","草地权重输出","输出","保存草地权重，供地表和散布读取。",{"value"});
+    add("output_scree_weight","碎石权重输出","输出","保存碎石权重，供地表和散布读取。",{"value"});
+    add("output_rock_weight","岩石权重输出","输出","保存岩石权重，供地表和散布读取。",{"value"});
+    add("output_wear_mask","冲刷蒙版输出","输出","保存冲刷蒙版，供地表和散布读取。",{"value"});
+    add("output_deposit_mask","沉积蒙版输出","输出","保存沉积蒙版，供地表和散布读取。",{"value"});
+    add("output_talus_mask","碎石覆盖输出","输出","保存碎石覆盖，供地表和散布读取。",{"value"});
     terrain::addTerrainOps(result);
     // All entry points receive the same defaults, input sockets and choices.
     auto extend=[&](QStringList ids,QJsonObject defaults,QJsonArray sockets={},QJsonObject options={}) {
@@ -157,6 +173,12 @@ QJsonArray catalog() {
         }
     };
     extend({"ridge","perlin","fractal"},{{"lacunarity",2.07},{"persistence",.51},{"amplitude",1},{"midpoint",.5}},{"roughness","guide"});
+    QJsonArray styles{"基础","山脊","云团","柔和山脊","柔和云团","锐利山脊","中段平缓","阶梯","窄峰"};
+    auto firstStyles=styles;
+    firstStyles.prepend("跟随全局");
+    extend({"perlin"},{{"noiseStyle",0},{"firstStyle",0},{"firstAmplitude",1},{"steepness",.5},{"elevation",.5},
+                       {"detailPower",0},{"detailGain",.5},{"detailOffset",.5},{"leadIn",0}},{},
+                      {{"noiseStyle",styles},{"firstStyle",firstStyles}});
     extend({"ridge"},{{"sharpness",2},{"continuity",.75}});
     extend({"radial"},{{"profile",0}},{},{{"profile",QJsonArray{"平滑","球面","高斯","圆锥","菱形","方形"}}});
     extend({"spline"},{{"closed",0},{"endWidth",1},{"endHeight",1}});
@@ -169,7 +191,7 @@ QJsonArray catalog() {
     extend({"ring"},{{"repeat",1},{"innerPower",1}});
     extend({"flow"},{{"convergence",1.5},{"rawArea",0}},{"rain"});
     extend({"moisture"},{{"convergence",1.5}});
-    extend({"weather"},{{"debris",0},{"production",1},{"field",0}},{},{{"field",QJsonArray{"地形","碎石厚度","露岩"}}});
+    extend({"weather"},{{"debris",0},{"production",1},{"field",0}},{},{{"field",QJsonArray{"地形","碎石厚度","露岩","碎石覆盖"}}});
     extend({"drainage"},{{"breach",0}});
     extend({"curvature"},{{"field",0}},{},{{"field",QJsonArray{"平均","顺坡","等高线","高斯"}}});
     extend({"roughness"},{{"field",0}},{},{{"field",QJsonArray{"去坡残差","法线离散"}}});
@@ -195,6 +217,10 @@ QJsonArray catalog() {
     extend({"mix"},{{"method",0},{"reverse",0}},{},{{"method",QJsonArray{"线性","高度匹配","预乘"}}});
     extend({"erode"},{},{},{{"field",QJsonArray{"冲刷后高度","流量","侵蚀量","沉积量"}}});
     extend({"perlin","fractal","ridge","radial","shapes"},{},{"u","v"});
+    extend({"erode"},{{"featureScale",24},{"soilScour",.75},{"maskStrength",1}});
+    extend({"weather"},{{"massBalance",0},{"talusScour",0},{"talusSize",0},{"applyDisplacement",1}},{},
+                       {{"applyDisplacement",QJsonArray{"关闭","开启"}}});
+    extend({"snow_world_v1"},{{"removeDepth",0},{"softCover",0}},{},{{"softCover",QJsonArray{"线性","平滑"}}});
     terrain::addRiverOps(result);
     terrain::addVectorOps(result);
     terrain::addStudioOps(result);
@@ -279,7 +305,7 @@ struct Raster {
     QHash<QString,ReadyField> fields;
     QString height, region, coverage;
     QStringList order;
-    std::array<QString,7> channels{};
+    std::array<QString,14> channels{};
     // Lower secondary ports into graph-local, collision-free identities so
     // dependency counts, preview targets and cache signatures stay per port.
     QHash<QString,QHash<QString,QString>> projections;
@@ -375,6 +401,11 @@ struct Raster {
                 while(field<ports.size() && ports.at(field)!=port)++field;
                 params["field"]=field;
             }
+            const bool rgb=terrain::isRgb(src,params);
+            if((dst=="output_albedo" && !rgb) ||
+               (rgb && (dst=="quick_texture" || (channelNames.indexOf(dst)>=7 && dst!="output_albedo"))) ||
+               (src=="quick_texture" && rgb && dst.startsWith("output_") && dst!="output_albedo"))
+                return fail("地表底色需要 RGB 颜色，权重和过程蒙版需要数值");
             if(!specs.contains(src) || !specs.contains(dst) ||
                (port=="cover" && dst=="snow_world_v1" && p=="value") ||
                (port!="value" && !ports.contains(port)) ||
@@ -616,11 +647,16 @@ struct Raster {
         if(build) {
             QSet<const Field*> live;
             for(const auto &f:std::as_const(fields))live.insert(f.get());
-            if(bytes*live.size()+bytes/2*fields.size()>budget)return fail("输出通道超过地形内存预算，请减少通道或降低分辨率");
+            if(bytes*live.size()+bytes/2*(fields.size()+2*!channels.back().isEmpty()+2*!third.isEmpty())>budget)return fail("输出通道超过地形内存预算，请减少通道或降低分辨率");
         }
         return true;
     }
-    Image image(const QString &id,bool depth=false) const {
+    void writeMaterial(TerrainInstance &dst, const QString &rgb={}) const {
+        for(int k=0;k<6;++k)dst.material[k]=image(channels[7+k]);
+        const auto &color=rgb.isEmpty()?channels.back():rgb;
+        for(int k=0;k<3;++k)dst.material[6+k]=image(color,false,k);
+    }
+    Image image(const QString &id,bool depth=false,int component=-1) const {
         auto field=fields.value(id);
         if (!field || stop.load()) return {};
         auto result=std::make_shared<HeightmapData>();
@@ -630,7 +666,9 @@ struct Raster {
             for(int z=first;z<end;++z) {
                 if(stop.load())return;
                 for(int k=z*w;k<(z+1)*w;++k)
-                    result->values[k]=uint16_t(std::clamp(double((*field)[k])*(depth?1024.:65535.),0.,65535.)+.5);
+                    if(component>=0)
+                        result->values[k]=uint16_t(((terrain::rgb((*field)[k])>>(8*(2-component)))&255)*257);
+                    else result->values[k]=uint16_t(std::clamp(double((*field)[k])*(depth?1024.:65535.),0.,65535.)+.5);
             }
         });
         if(stop.load())return {};
@@ -948,7 +986,7 @@ bool bakeTerrain(TerrainInstance &i,const QJsonObject &g, QString &error,const s
     Image image,region,coverage;
     if (!audit && !extra && source && w==source->width && h==source->depth && r.nodes.value(input)["type"]=="grayscale" && r.region.isEmpty() && r.coverage.isEmpty()) image=source;
     else {
-        const auto outputs=1+!r.region.isEmpty()+!r.coverage.isEmpty()+
+        const auto outputs=1+!r.region.isEmpty()+!r.coverage.isEmpty()+2*!r.channels.back().isEmpty()+
             std::count_if(r.channels.begin(),r.channels.end(),[](const auto &id){return !id.isEmpty();});
         const uint64_t pixels=uint64_t(w)*h;
         if(pixels*outputs>MaxTerrainPixels || pixels*(sizeof(float)+sizeof(uint16_t)*outputs)>r.budget) {
@@ -964,12 +1002,15 @@ bool bakeTerrain(TerrainInstance &i,const QJsonObject &g, QString &error,const s
         if(!r.channels[k].isEmpty())channels[k]=r.image(r.channels[k]);
         if(stop.load())return false;
     }
+    TerrainInstance surface;
+    r.writeMaterial(surface);
     auto snowDepth=r.image(r.channels[5],true);
     auto snowCover=r.image(r.channels[6]);
     if(source && image && *source==*image) image=source;
     if(stop.load() || !image)return false;
     i.snowDepth=std::move(snowDepth);
     i.snowCover=std::move(snowCover);
+    i.material=std::move(surface.material);
     i.channels=std::move(channels);
     if(edge)i.buildEdge=edge;
     i.builtScale=i.sampling(sea);
@@ -986,11 +1027,19 @@ Image previewHeight(const TerrainInstance &i,const QJsonObject &g,const QString 
     Raster r{i.original?i.original:i.image,size.width(),size.height(),stop,i.low+i.y,i.high+i.y,sea};
     r.setScale(i);
     if(!r.prepare(g)) return {};
-    const auto target=node.isEmpty()?r.height:node;
+    auto target=node.isEmpty()?r.height:node;
     if(!r.nodes.contains(target)) return {};
-    const auto compare=split>=0?r.inputs.value(target).value("value"):QString();
+    const auto selected=r.nodes.value(target);
+    const bool color=terrain::isRgb(selected["type"].toString(),selected["parameters"].toObject());
+    const auto selectedColor=color?target:QString();
+    if(color)target=r.height;
+    const auto compare=color?(view?selectedColor:QString()):split>=0?r.inputs.value(target).value("value"):QString();
     if(!r.run(target,compare,view!=nullptr,view?r.region:QString{}) || stop.load()) return {};
     if(view) {
+        r.writeMaterial(*view,selectedColor);
+        // Only the final surface and RGB nodes share the baked albedo.
+        if(!color && (target!=r.height || !compare.isEmpty()))
+            for(int k=6;k<9;++k)view->material[k].reset();
         view->coverage=r.image(r.coverage);
         view->region=r.image(r.region);
         for(size_t k=0;k<view->channels.size();++k)view->channels[k]=r.image(r.channels[k]);
@@ -998,7 +1047,7 @@ Image previewHeight(const TerrainInstance &i,const QJsonObject &g,const QString 
         view->snowCover=r.image(r.channels[6]);
         if(stop.load())return {};
     }
-    if(!compare.isEmpty()) {
+    if(!color && !compare.isEmpty()) {
         // The comparison overlay belongs to this view alone.
         auto copy=std::make_shared<Field>(*r.fields.value(target));
         r.fields[target]=copy;
@@ -1123,14 +1172,16 @@ QString terrainPreview(const TerrainInstance &i,const QString &id,const std::ato
     preview.save(&buffer,"PNG");
     return "data:image/png;base64,"+QString::fromLatin1(buffer.data().toBase64());
 }
-std::array<double,9> terrainChannelsAt(const std::vector<TerrainInstance> &instances,int x,int z,const QString &source) {
-    std::array<double,9> values{};
+std::array<double,15> terrainChannelsAt(const std::vector<TerrainInstance> &instances,int x,int z,const QString &source) {
+    std::array<double,15> values{};
     for(auto &i:instances) {
         if(i.libraryOnly || !i.enabled || (!source.isEmpty() && i.id!=source))continue;
         double y,u,v,alpha;
         if(i.surface(x,z,y,u,v,alpha) && alpha>0) {
             for(size_t k=0;k<i.channels.size();++k)
                 if(i.channels[k])values[k]=std::lerp(values[k],i.channels[k]->sample(u,v),alpha);
+            for(size_t k=0;k<6;++k)
+                if(i.material[k])values[9+k]=std::lerp(values[9+k],i.material[k]->sample(u,v),alpha);
             if(i.snowDepth) {
                 values[5]=std::lerp(values[5],i.snowDepth->sample(u,v)*(65535./1024.),alpha);
                 values[7]=1;

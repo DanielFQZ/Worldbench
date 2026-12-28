@@ -37,6 +37,12 @@ const std::vector<NodeSpec> specs{
     {"snow_cover","地形 · 积雪覆盖率","",{}},
     {"has_snow_depth","地形 · 有雪厚数据","",{}},
     {"has_snow_cover","地形 · 有积雪覆盖数据","",{}},
+    {"grass_weight","地形 · 草地权重","",{}},
+    {"scree_weight","地形 · 碎石权重","",{}},
+    {"rock_weight","地形 · 岩石权重","",{}},
+    {"wear_mask","地形 · 冲刷蒙版","",{}},
+    {"deposit_mask","地形 · 沉积蒙版","",{}},
+    {"talus_mask","地形 · 碎石覆盖","",{}},
     {"region", "地形区域权重", "", {}},
     {"invert", "反相", "value", {{"value",0}}},
     {"subtract", "相减", "a,b", {{"a",1},{"b",0}}},
@@ -130,7 +136,7 @@ QJsonArray pcgNodeCatalog() {
             if(type.startsWith("output_")) return "输出";
             if(QStringList{"constant","parameter","input","subgraph","seed"}.contains(type)) return "输入";
             if(QStringList{"world_x","world_z","local_x","local_z","world_height","base_height","slope","normal_y"}.contains(type)) return "空间";
-            if(QStringList{"wetness","erosion","sediment","rockiness","riverbank","snow_depth","snow_cover","has_snow_depth","has_snow_cover","region"}.contains(type)) return "地形";
+            if(QStringList{"wetness","erosion","sediment","rockiness","riverbank","snow_depth","snow_cover","has_snow_depth","has_snow_cover","grass_weight","scree_weight","rock_weight","wear_mask","deposit_mask","talus_mask","region"}.contains(type)) return "地形";
             if(QStringList{"community","noise","perlin"}.contains(type)) return "噪声";
             if(QStringList{"mask","paint_mask","snowline","cliff","meadow","range","compare"}.contains(type)) return "选区";
             return "运算";
@@ -337,6 +343,12 @@ void PcgInstruction::decode() {
         {"riverbank", Op::Riverbank},
         {"snow_depth",Op::SnowDepth},{"snow_cover",Op::SnowCover},
         {"has_snow_depth",Op::HasSnowDepth},{"has_snow_cover",Op::HasSnowCover},
+        {"grass_weight",Op::GrassWeight},
+        {"scree_weight",Op::ScreeWeight},
+        {"rock_weight",Op::RockWeight},
+        {"wear_mask",Op::WearMask},
+        {"deposit_mask",Op::DepositMask},
+        {"talus_mask",Op::TalusMask},
         {"region", Op::Region},
         {"invert", Op::Invert},
         {"subtract", Op::Subtract},
@@ -457,6 +469,12 @@ void PcgPlan::evaluateValues(const PcgSample &s, std::vector<double> &values,
         case Op::SnowCover: r = s.channels[6]; break;
         case Op::HasSnowDepth: r = s.channels[7]; break;
         case Op::HasSnowCover: r = s.channels[8]; break;
+        case Op::GrassWeight: r = s.channels[9]; break;
+        case Op::ScreeWeight: r = s.channels[10]; break;
+        case Op::RockWeight: r = s.channels[11]; break;
+        case Op::WearMask: r = s.channels[12]; break;
+        case Op::DepositMask: r = s.channels[13]; break;
+        case Op::TalusMask: r = s.channels[14]; break;
         case Op::Region: r = s.region; break;
         case Op::Invert: r = 1-v; break;
         case Op::Subtract: r = a-b; break;

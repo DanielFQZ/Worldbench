@@ -42,6 +42,9 @@ inline bool hasRaster(const TerrainInstance &t, const QString &type) {
     if (type == "output_height") return true;
     if (type == "output_snow_depth") return populated(t.snowDepth);
     if (type == "output_snow_cover") return populated(t.snowCover);
+    if (type == "output_albedo") return populated(t.material[6]) && populated(t.material[7]) && populated(t.material[8]);
+    static const QStringList material{"output_grass_weight","output_scree_weight","output_rock_weight","output_wear_mask","output_deposit_mask","output_talus_mask"};
+    if (auto k=material.indexOf(type); k>=0) return populated(t.material[size_t(k)]);
     if (type == "output_region") return populated(t.region);
     if (type == "output_coverage") return populated(t.coverage);
     static const QStringList channels{"output_wetness", "output_erosion", "output_sediment",

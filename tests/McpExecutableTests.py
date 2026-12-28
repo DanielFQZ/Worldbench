@@ -247,6 +247,29 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
                   inspect_graph()["graph"]["connections"]==river["connections"],"river outlets over stdio")
             mutate("undo")
             mutate("undo")
+            texture = {"id":terrain_id,"name":"Surface","nodes":[
+                {"id":"base","type":"perlin","parameters":{"noiseStyle":6,"firstStyle":1,"leadIn":11}},
+                {"id":"erosion","type":"erode","parameters":{"featureScale":24}},
+                {"id":"weather","type":"weather","parameters":{"iterations":2,"talusScour":.1}},
+                {"id":"ink","type":"quick_texture","parameters":{"colorC":0xededed}},
+                {"id":"height","type":"output_height","parameters":{}},
+                {"id":"color","type":"output_albedo","parameters":{}},
+                {"id":"grass","type":"output_grass_weight","parameters":{}}],
+                "connections":[{"fromNode":a,"fromPort":port,"toNode":b,"toPort":socket}
+                    for a,port,b,socket in [("base","value","erosion","value"),("erosion","value","weather","value"),
+                    ("weather","value","height","value"),("weather","value","ink","value"),
+                    ("weather","field3","ink","talus"),("erosion","field6","ink","wear"),
+                    ("ink","value","color","value"),("ink","value","grass","value")]]}
+            mutate("terrain_graph",{**stage,"graph":texture},error=True)
+            texture["nodes"][0]["parameters"]["leadIn"]=1
+            mutate("terrain_graph",{**stage,"graph":texture},error=True)
+            texture["connections"][-1]["fromPort"]="field1"
+            check(mutate("terrain_graph",{**stage,"graph":texture})["pending"],"stage named material outputs")
+            tex_job=mutate("terrain_graph",{"action":"build","id":terrain_id,"edge":128})
+            check(wait_job(tex_job)["state"]=="completed" and
+                  inspect_graph()["graph"]["connections"]==texture["connections"],"surface graph built via stdio")
+            mutate("undo")
+            mutate("undo")
             snow = {"id":terrain_id,"name":"Snow","nodes":[
                 {"id":"base","type":"constant","parameters":{"value":.5}},
                 {"id":"snow","type":"snow_world_v1","parameters":{"lineY":0}},

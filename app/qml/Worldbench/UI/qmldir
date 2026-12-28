@@ -15,6 +15,7 @@ NodePaths 1.0 NodePaths.js
 PanelHeading 1.0 PanelHeading.qml
 PlacementCard 1.0 PlacementCard.qml
 RecentFileActions 1.0 RecentFileActions.qml
+TerrainPalette 1.0 TerrainPalette.qml
 TerrainScaleBar 1.0 TerrainScaleBar.qml
 Theme 1.0 Theme.js
 ToolHeading 1.0 ToolHeading.qml

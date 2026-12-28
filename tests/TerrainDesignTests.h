@@ -284,11 +284,70 @@ void terrainDesignChecks() {
               at(-1).name=="minecraft:snow_block" && at(-2).name=="minecraft:snow_block" &&
               at(-3).name!="minecraft:snow_block","fractional snow above two solid layers");
     }
+    {
+        auto t=base;
+        t.feather=0;
+        auto g=graph("quick_texture",{{"colorA",0xff0000},{"colorB",0x00ff00},{"colorC",0x0000ff}});
+        g.connections.back().fromNode="a";
+        g.connections.push_back({"a","value","b","wear"});
+        g.connections.push_back({"a","value","b","talus"});
+        const QStringList terminals{"albedo","grass_weight","scree_weight","rock_weight","wear_mask"};
+        for(int k=0;k<terminals.size();++k) {
+            g.nodes.push_back({terminals[k],"output_"+terminals[k],{}});
+            g.connections.push_back({"b",k?QString("field%1").arg(k):QString("value"),terminals[k],"value"});
+        }
+        check(bakeTerrain(t,g.toJson(),error,stop) && t.hasAlbedo() && *t.image==*image,
+              "albedo and named weights leave elevation intact");
+        auto bmp=terrainBitmap(t,g.toJson(),"albedo",12,stop,error);
+        check(!bmp.isNull() && bmp.format()==QImage::Format_RGB32,"albedo exported as sRGB");
+        for(int k=0;k<127*63;++k) {
+            int total=0;
+            for(int c=0;c<3;++c) {
+                const auto weight=t.material[c]->values[k];
+                total+=weight;
+                check(std::abs(int(t.material[c+6]->values[k])-weight)<=130,"RGB basis matches material weights");
+            }
+            check(std::abs(total-65535)<=1,"three weights sum to one");
+            check(qGreen(bmp.pixel(k%127,k/127))*257==t.material[7]->values[k],"export matches green plane");
+        }
+        check(t.material[3]->values[70]>image->values[70],"talus increases partial wear");
+        auto fields=terrainChannelsAt({t},40,40,t.id);
+        check(fields[12]>0 && std::abs(fields[9]+fields[10]+fields[11]-1)<.00002,"surface weights sampled at world position");
+        std::vector<TerrainInstance> restored;
+        auto data=saveTerrain({t});
+        check(loadTerrain(data,restored,error) && restored.size()==1 && restored.front()==t,"surface planes round trip");
+        auto row=data["instances"].toArray().first().toObject();
+        auto material=row["material"].toObject();
+        auto planes=material["fields"].toArray();
+        planes.replace(7,-1);
+        material["fields"]=planes;
+        row["material"]=material;
+        data["instances"]=QJsonArray{row};
+        check(!loadTerrain(data,restored,error),"reject partial RGB plane set");
+        TerrainInstance view=t;
+        auto preview=previewHeight(t,g.toJson(),"b",.5,stop,63,12,&view);
+        auto relief=previewHeight(t,g.toJson(),"h",-1,stop,63,12);
+        check(preview && relief && *preview==*relief && view.hasAlbedo(),"RGB preview preserves the same surface");
+        auto before=t;
+        check(!bakeTerrain(t,g.toJson(),error,stop,513,{},12,262144) && t==before,"budget failure retains material and height");
+        g.connections.back().fromPort="value";
+        check(!validateDraft(g.toJson(),error),"RGB cannot enter a scalar terminal");
+        g.connections.back().fromPort="field4";
+        g.nodes[1].parameters["colorC"]=16777216;
+        check(!validateDraft(g.toJson(),error),"invalid RGB rejected before build");
+        check(bakeTerrain(t,graph("invert").toJson(),error,stop) && !t.hasAlbedo() && !t.material[0],
+              "removing material terminals retires all fields");
+    }
     for(auto item:terrainCatalog()) {
         auto spec=item.toObject();
         const QString id=spec["type"].toString();
         if(id.startsWith("output_")||id=="image_input")continue;
         auto g=graph(id,{},spec["inputs"].toArray().contains("value"));
+        if(id=="quick_texture") {
+            g.connections.back().fromNode="a";
+            g.nodes.push_back({"ink","output_albedo",{}});
+            g.connections.push_back({"b","value","ink","value"});
+        }
         auto t=base;
         if(!bakeTerrain(t,g.toJson(),error,stop))throw std::runtime_error((id+" "+error).toStdString());
         check(t.image && t.image->width==127 && t.image->depth==63,"non-square field");

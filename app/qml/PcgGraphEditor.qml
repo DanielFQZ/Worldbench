@@ -181,9 +181,24 @@ Rectangle {
  }
  readonly property var groups:terrainMode?["生成","塑形","侵蚀","选区","合成","输出","宏"]:["输入","空间","地形","噪声","选区","运算","输出","宏"]
  readonly property var combineModes:[qsTr("平滑取高"),qsTr("平滑取低"),qsTr("相加"),qsTr("相减"),qsTr("相乘"),qsTr("滤色"),qsTr("叠加细节"),qsTr("替换"),qsTr("平均"),qsTr("相除"),qsTr("绝对差"),qsTr("提取细节"),qsTr("重建细节")]
- function categoryOf(t) {return t==="macro"?"宏":spec(t).category||""}
+ function categoryOf(t) {
+     const group = spec(t).category
+     return t==="macro" ? "宏" : group==="颜色" ? "合成" : group||""
+ }
+ function parameterBounds(type,key) {
+     const range=terrainMode && terrainBounds[type]?.[key]
+     return range||[-100000,100000]
+ }
+ readonly property var terrainBounds: ({
+    quick_texture:{moisture:[0,1],slopeInfluence:[0,1],emphasis:[0,1],talusMix:[0,1]},
+    perlin:{octaves:[0,10],firstAmplitude:[0,4],steepness:[0,1],elevation:[0,1],
+            detailPower:[0,1],detailGain:[0,1],detailOffset:[0,1],leadIn:[0,10]},
+    erode:{featureScale:[0,4096],soilScour:[-1,1],maskStrength:[0,16]},
+    weather:{iterations:[0,64],massBalance:[-1,1],talusScour:[0,256],talusSize:[0,256]},
+    snow_world_v1:{removeDepth:[0,64]}
+ })
  function stepFor(key,type) {
-     if(["seed","octaves","steps","iterations","depth","spacing","minScale","maxScale","embed"].includes(key))
+     if(["seed","octaves","leadIn","steps","iterations","depth","spacing","minScale","maxScale","embed"].includes(key))
          return {step:1000,drag:key==="seed"?1000:250,quantum:1000}
      if(["windDirection","windDrift","scale","warp","direction","distance","minSlope","maxSlope","altitude"].includes(key)
         || (key==="radius" && type==="blur"))
@@ -221,6 +236,9 @@ Rectangle {
  function singleLine(text) { return String(text).replace(/[\r\n\u2028\u2029]+/g," ") }
  function parameterFields(n,spec,macro) {
      const fields=Object.create(null), kind=n.type
+     const labels=kind==="perlin"?{elevation:qsTr("高程偏移"),octaves:qsTr("噪声层数 · 0 自动")}:
+                  kind==="weather"?{iterations:qsTr("迭代次数 0–64")}:
+                  kind==="snowpack"?{iterations:qsTr("搬运步长 0–256")}:{}
      const fallback={
          vectorMode:[qsTr("兼容引导图"),qsTr("角度与强度"),qsTr("X / Z 双轴")],
          boundary:[qsTr("钳制"),qsTr("镜像"),qsTr("循环")],
@@ -229,19 +247,26 @@ Rectangle {
      }
      for (const key of Object.keys(Object.assign({},spec.parameters,n.parameters))) {
          if (["uiX","uiY","graph","points","shapes","bitmap","definition"].includes(key)) continue
+         if (kind==="quick_texture" && ["colorA","colorB","colorC"].includes(key)) continue
          const value=n.parameters?.[key]??spec.parameters[key]
          const choices=spec.choices?.[key]||fallback[key]
          const blendMode=kind==="combine" && key==="mode"
          const inlineValue=!choices && !blendMode &&
              !["colorA","colorB","biome","assetId","block","under","assets","alternatives"].includes(key) &&
              (typeof value==="number" || typeof value==="boolean")
-         const label=singleLine(macro?.fields.find(f=>f.key===key)?.label || spec.labels?.[key] || (kind==="snowpack" && key==="iterations" ? qsTr("搬运步长 0–256") : paramName(key)))
+         const label=singleLine(macro?.fields.find(f=>f.key===key)?.label || spec.labels?.[key] || labels[key] || paramName(key))
          fields[key]={label:label,value:value,choices:choices,blendMode:blendMode,inlineValue:inlineValue}
      }
      return fields
  }
  function paramName(k){return parameterNames[k] || k}
  readonly property var parameterNames: ({
+    moisture:qsTr("湿润度"),slopeInfluence:qsTr("坡度影响"),emphasis:qsTr("蒙版增强"),talusMix:qsTr("碎石混合"),
+    noiseStyle:qsTr("噪声风格"),firstStyle:qsTr("首层风格"),firstAmplitude:qsTr("首层振幅"),steepness:qsTr("陡峭度"),
+    detailPower:qsTr("细节强度"),detailGain:qsTr("细节增益"),detailOffset:qsTr("细节偏移"),leadIn:qsTr("细节起始层"),
+    featureScale:qsTr("特征尺度（格）"),soilScour:qsTr("覆土冲刷"),maskStrength:qsTr("蒙版强度"),
+    massBalance:qsTr("质量平衡"),talusScour:qsTr("碎石冲刷（格）"),talusSize:qsTr("碎石尺寸（格）"),
+    applyDisplacement:qsTr("应用位移"),removeDepth:qsTr("去雪深度（格）"),softCover:qsTr("雪盖过渡"),
     colors:qsTr("配色"),colorA:qsTr("颜色 A"),colorB:qsTr("颜色 B"),component:qsTr("通道"),rgb:qsTr("RGB 颜色混合"),
     seaOffset:qsTr("海平面偏移（格）"),shelfWidth:qsTr("浅海宽度 · 图幅比"),shelfDepth:qsTr("架缘水深（格）"),slopeWidth:qsTr("大陆坡宽度 · 图幅比"),
     oceanDepth:qsTr("深海水深（格）"),landWidth:qsTr("内陆过渡 · 图幅比"),landRise:qsTr("陆地高出海面（格）"),

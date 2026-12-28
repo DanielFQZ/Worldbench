@@ -14,6 +14,7 @@ inline double channel(QRgb c,int field) {
 }
 inline bool isRgb(const QString &id,const QJsonObject &p) {
     const int field=p.value("field").toInt(0);
+    if(id=="output_albedo" || id=="quick_texture")return field==0;
     if(id=="normal_map")return field==0;
     if(id=="bake_light"||id=="id_convert")return field==1;
     if(id=="weightmap")return field==5;

@@ -18,6 +18,74 @@ inline void generatorModelChecks() {
         for(float value:result)require(std::isfinite(value),"nonfinite generator sample");
         return result;
     };
+    {
+        QJsonObject p{{"seed",149},{"octaves",6},{"scale",21},{"noiseStyle",6},
+                      {"steepness",.8},{"elevation",.37},{"firstStyle",1},{"firstAmplitude",1},
+                      {"detailPower",.28},{"detailGain",.61},{"detailOffset",.55}};
+        auto solve=[&](QJsonObject params) {return bake("perlin",params,65,33,1,1);};
+        const auto edited=solve(p);
+        p["firstStyle"]=0;
+        const auto flattened=solve(p);
+        require(flattened!=edited,"overriding the first band's style changes the macro relief");
+        p["firstStyle"]=7;
+        require(solve(p)==flattened,"first band inherits the same shape as the global style");
+        p["firstAmplitude"]=0;
+        require(solve(p)!=flattened,"first-band amplitude is independent of the octave ratio");
+        p["firstAmplitude"]=1;
+        p["steepness"]=0;
+        for(float v:solve(p))require(close(v,.37),"zero steepness returns the elevation pivot");
+        p["steepness"]=1;
+        auto binary=solve(p);
+        require(*std::min_element(binary.begin(),binary.end())==0 &&
+                *std::max_element(binary.begin(),binary.end())==1,"hard contrast preserves both height ranges");
+        for(float v:binary)require(v==0 || v==1,"full steepness selects a binary height");
+        p["elevation"]=0;
+        for(float v:solve(p))require(!v,"zero elevation flattens the field");
+        p["steepness"]=.5;p["elevation"]=.5;p["firstStyle"]=0;
+        p["detailPower"]=0;
+        const auto ungated=solve(p);
+        p["detailGain"]=0;
+        require(solve(p)==ungated,"gain cannot change the normalization of an ungated field");
+        p["detailPower"]=.7;
+        require(solve(p)!=ungated,"low signal regions attenuate detail");
+        p["leadIn"]=6;
+        require(solve(p)==ungated,"lead-in can exempt the entire stack");
+        std::vector<Grid> styles;
+        for(int style=0;style<9;++style) {
+            p["noiseStyle"]=style;
+            auto samples=solve(p);
+            for(const auto &other:styles)require(other!=samples,"style has its own shape");
+            styles.push_back(std::move(samples));
+        }
+        for(int i=0;i<65*33;++i) {
+            require(close(styles[1][i]+styles[2][i],1),"ridge and billow use complementary profiles");
+            require(close(styles[3][i]+styles[4][i],1),"smooth ridge and billow remain complementary");
+        }
+    }
+    {
+        // A feature covers 2^3.5 samples. Check the half layer before contrast shaping.
+        QJsonObject p{{"seed",83},{"scale",8*std::sqrt(2.)},{"lacunarity",2.},
+                      {"persistence",.5},{"octaves",0}};
+        auto partial=bake("perlin",p,65,33,1,1);
+        p["octaves"]=3;
+        auto coarse=bake("perlin",p,65,33,1,1);
+        p["octaves"]=4;
+        auto fine=bake("perlin",p,65,33,1,1);
+        require(partial!=coarse && partial!=fine,"fractional detail is not rounded to an integer");
+        for(size_t i=0;i<partial.size();++i) {
+            const double coarseSum=(coarse[i]-.5)*1.75,fineSum=(fine[i]-.5)*1.875;
+            require(close((partial[i]-.5)*1.75,.5*(coarseSum+fineSum)),"partial last layer contributes half its signal");
+        }
+        p["octaves"]=0;
+        p["noiseStyle"]=6;p["firstStyle"]=1;p["detailPower"]=.25;
+        Grid neighbor(65*33);
+        Op right{65,33,stop,p,{},nullptr,nullptr,neighbor,1ull<<24,error,0,64,10,1,1,64,0,64,0};
+        require(generateWorld("perlin",right),"neighboring window builds");
+        const auto left=bake("perlin",p,65,33,1,1);
+        for(int z=0;z<33;++z)require(left[z*65+64]==neighbor[z*65],"matching sample offsets give a seamless boundary");
+        const auto single=bake("perlin",p,1,1,1,1);
+        require(single.size()==1,"automatic layers accept a singleton grid");
+    }
     for(auto name:{"perlin","ridge","fractal","voronoi"}) {
         QJsonObject p{{"scale",32},{"octaves",2},{"warp",3},{"seed",59},{"field",2}};
         const auto coarse=bake(name,p,33,17,2,2);

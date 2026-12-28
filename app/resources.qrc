@@ -29,6 +29,7 @@
 <file alias="WorkbenchWindow.qml">qml/Worldbench/UI/WorkbenchWindow.qml</file>
 <file alias="ToolHeading.qml">qml/Worldbench/UI/ToolHeading.qml</file>
 <file alias="RecentFileActions.qml">qml/Worldbench/UI/RecentFileActions.qml</file>
+<file alias="TerrainPalette.qml">qml/Worldbench/UI/TerrainPalette.qml</file>
 <file alias="TerrainScaleBar.qml">qml/Worldbench/UI/TerrainScaleBar.qml</file>
 <file alias="PlacementCard.qml">qml/Worldbench/UI/PlacementCard.qml</file>
 <file alias="WorkbenchGlyph.qml">qml/Worldbench/UI/WorkbenchGlyph.qml</file>

@@ -28,8 +28,121 @@ inline double valueNoise(double x,double z,unsigned seed) {
     return std::lerp(row(j),row(j+1),fz);
 }
 
+// Each band has a fixed phase and orientation in the sampling plane. Changing
+// resolution never reseeds an existing octave or introduces a seam at the edge.
+struct PerlinBand {
+    double cx,cz,tx,tz;
+    unsigned seed;
+    int style;
+
+    double signal(double x,double z) const {
+        const double u=tx+cx*x-cz*z,v=tz+cz*x+cx*z;
+        // Restore contrast after quintic lattice interpolation. This is an
+        // empirical fit to the spread of the generated field.
+        const double n=std::clamp(1.1*(2*perlin2D(u,v,seed)-1),-1.,1.);
+        const double d=std::abs(n);
+        switch(style) {
+        case 1:return 1-2*unit(1.125*d);
+        case 2:return 2*unit(1.125*d)-1;
+        case 3:return 1-2*ease(1.5*d);
+        case 4:return 2*ease(1.5*d)-1;
+        case 5:return 2*sq(1-d)-1;
+        case 6:return n*d;
+        case 7:return std::copysign(ease(unit(2*d)),n);
+        case 8:return 2*sq(.5+.5*n)*(.5+.5*n)-1;
+        default:return n;
+        }
+    }
+};
+
+// Fit the slope and center in separate steps. Steepness controls the width
+// of the transition through the middle. Elevation sets the height at its pivot.
+struct PerlinCurve {
+    const double steepness,elevation;
+    const double shape=steepness<1 ? -std::log2(1-steepness) : 0;
+    const double exponent=elevation>0 ? -std::log2(elevation) : 0;
+
+    double operator()(double signal) const {
+        if(!steepness || elevation==0 || elevation==1)return elevation;
+        if(steepness==1)return signal>0 ? 1. : 0.;
+        double x=std::clamp(signal,-1.,1.);
+        if(shape!=1)x=std::copysign(1-std::pow(1-std::abs(x),shape),x);
+        const double linear=.5+.5*x;
+        return exponent==1 ? linear : std::pow(linear,exponent);
+    }
+};
+
+inline double perlinLayers(double scale,double spacing) {
+    // Auto appends a partial detail layer. The nominal range belongs to
+    // complete layers, so the fraction only changes the new detail.
+    if(!(spacing>0))return 1;
+    return std::clamp(std::log2(scale/spacing),1.,10.);
+}
+
+inline void perlinField(const Op &o) {
+    const auto seed=unsigned(int(o.num("seed")));
+    const double scale=std::max(1.,o.num("scale",96));
+    const double lac=std::clamp(o.num("lacunarity",2.07),1.,3.5);
+    const double persistence=unit(o.num("persistence",.51));
+    const double warp=std::clamp(o.num("warp"),-4096.,4096.);
+    const double amplitude=o.num("amplitude",1),midpoint=o.num("midpoint",.5);
+    const auto guide=o.get?o.get("guide"):nullptr;
+    const auto roughness=o.get?o.get("roughness"):nullptr;
+    const auto *uMap=o.get?o.get("u"):nullptr,*vMap=o.get?o.get("v"):nullptr;
+    const double spacing=std::max(o.w>1?o.dx:0.,o.h>1?o.dz:0.);
+    const int fixed=std::clamp(int(o.num("octaves",4)),0,10);
+    const double layers=fixed?fixed:perlinLayers(scale,spacing);
+    const int count=int(std::ceil(layers));
+    const int global=std::clamp(int(o.num("noiseStyle")),0,8);
+    const int first=std::clamp(int(o.num("firstStyle")),0,9);
+    const double firstAmplitude=std::clamp(o.num("firstAmplitude",1),0.,4.);
+    const auto curve=PerlinCurve{unit(o.num("steepness",.5)),unit(o.num("elevation",.5))};
+    const int lead=std::clamp(int(o.num("leadIn")),0,10);
+    const double power=unit(o.num("detailPower"));
+    const double contrast=2*unit(o.num("detailGain",.5));
+    const double threshold=2*unit(o.num("detailOffset",.5))-1;
+    std::array<PerlinBand,10> octaves;
+    // Fit the lattice frequency to the observed physical slope distribution.
+    double frequency=1.25/scale;
+    for(int i=0;i<count;++i,frequency*=lac) {
+        const int profile=(i==0 && first)?first-1:global;
+        const double radians=turn*randomAt(i,0,seed);
+        const double f=(profile>=1 && profile<=5) ? .5*frequency : frequency;
+        octaves[i]={f*std::cos(radians),f*std::sin(radians),randomAt(i,1,seed),randomAt(i,2,seed),seed+i*7919u,profile};
+    }
+    const double sx=(o.w-1)*o.dx,sz=(o.h-1)*o.dz;
+    o.map([&](int k,int col,int row,double,double,double) {
+        double x=o.sampleX+(uMap?unit((*uMap)[k])*sx:col*o.dx)-.5*sx;
+        double z=o.sampleZ+(vMap?unit((*vMap)[k])*sz:row*o.dz)-.5*sz;
+        if(warp!=0) {
+            const double u=x/scale,v=z/scale;
+            const double strength=2*warp*unit(readAt(guide,k,1));
+            x+=strength*(perlin2D(u,v,seed+9)-.5);
+            z+=strength*(perlin2D(u,v,seed+11)-.5);
+        }
+        // Correct the change in wavelength relative to a dyadic hierarchy.
+        const double decay=unit(2*unit(readAt(roughness,k,persistence))/lac);
+        double weight=1,detail=1,total=0,sum=0;
+        for(int i=0;i<count;++i) {
+            const double fraction=std::min(1.,layers-i);
+            const double signal=octaves[i].signal(x,z)*(i==0?firstAmplitude:1);
+            sum+=signal*weight*detail*fraction;
+            if(fraction==1)total+=weight;
+            if(i>=lead && power>0) {
+                // Attenuate high-frequency relief below the local signal
+                // threshold. This never changes the nominal amplitude range.
+                const double response=contrast*(signal*detail-threshold);
+                detail*=unit(std::lerp(1.,response,power));
+            }
+            weight*=decay;
+        }
+        return midpoint+amplitude*(curve(sum/total)-.5);
+    });
+}
+
 inline void noiseField(const QString &op,const Op &o) {
-    const bool perlin=op=="perlin",ridge=op=="ridge";
+    if(op=="perlin") {perlinField(o);return;}
+    const bool ridge=op=="ridge";
     const auto seed=unsigned(int(o.num("seed")));
     const double scale=std::max(1.,o.num("scale",96)),warp=std::clamp(o.num("warp"),-4096.,4096.);
     const double spacing=std::max(o.w>1?o.dx:0.,o.h>1?o.dz:0.);
@@ -56,16 +169,12 @@ inline void noiseField(const QString &op,const Op &o) {
         frequency[i]=freq;
         ++count;
     }
-    // The zero-origin GPU kernel cannot represent a shifted or centered
-    // lattice. Keep aligned points on one precision path at every size.
     const double warpScale=automatic?std::max(scale,4*spacing):scale;
     o.map([&](int k,int col,int row,double,double,double){
         double x=uMap?unit((*uMap)[k])*(o.w-1)*o.dx:col*o.dx;
         double z=vMap?unit((*vMap)[k])*(o.h-1)*o.dz:row*o.dz;
-        // The advanced field is centered on its creation window. The
-        // basic fractal uses the independent sampling origin directly.
-        x+=o.sampleX-(perlin?.5*(o.w-1)*o.dx:0.);
-        z+=o.sampleZ-(perlin?.5*(o.h-1)*o.dz:0.);
+        x+=o.sampleX;
+        z+=o.sampleZ;
         if(warp!=0) {
             const double u=x/warpScale,v=z/warpScale;
             const double strength=2*warp*unit(readAt(guide,k,1));
@@ -77,7 +186,7 @@ inline void noiseField(const QString &op,const Op &o) {
         for(int i=0;i<count;++i) {
             const double u=x*frequency[i],v=z*frequency[i];
             const unsigned layer=seed+i*7919u;
-            double sample=perlin?perlin2D(u,v,layer):valueNoise(u,v,layer);
+            double sample=valueNoise(u,v,layer);
             if(ridge) {
                 const double crest=unit(1-std::abs(2*sample-1));
                 sample=(sharpness==2?crest*crest:std::pow(crest,sharpness))*feedback;
@@ -86,11 +195,9 @@ inline void noiseField(const QString &op,const Op &o) {
             sum+=gain*weight[i]*(sample-.5);
             total+=gain*(i?weight[i]:1.);
             gain*=decay;
-            if(!perlin) {
-                const double next=.8*x-.6*z;
-                z=.6*x+.8*z;
-                x=next;
-            }
+            const double next=.8*x-.6*z;
+            z=.6*x+.8*z;
+            x=next;
         }
         return midpoint+amplitude*sum/total;
     });

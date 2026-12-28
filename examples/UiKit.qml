@@ -59,6 +59,15 @@ WB.WorkbenchWindow {
             }
             onBuildRequested: pending = false
         }
+        WB.TerrainPalette {
+            Layout.fillWidth: true
+            colors: ({colorA: 0x626d43, colorB: 0xc4ae6c, colorC: 0xb3c0b8})
+            onEditRequested: function(key, rgb) {
+                const next = Object.assign({}, colors)
+                next[key] = rgb
+                colors = next
+            }
+        }
         WB.RecentFileActions {
             Layout.alignment: Qt.AlignRight
             onOpenRequested: result.text = openHint

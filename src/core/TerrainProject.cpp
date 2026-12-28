@@ -42,6 +42,16 @@ QJsonObject saveTerrain(const std::vector<TerrainInstance> &instances, bool inli
                                    {"snow", i.snowDepth || i.snowCover ? QJsonValue(QJsonObject{
                                        {"version",1},{"depth1024",index(i.snowDepth)},{"coverage",index(i.snowCover)}})
                                        : QJsonValue(QJsonValue::Undefined)},
+                                   {"material", [&]() -> QJsonValue {
+                                       QJsonArray fields;
+                                       bool any=false;
+                                       for(const auto &field:i.material) {
+                                           fields.append(index(field));
+                                           any |= bool(field);
+                                       }
+                                       if(!any)return QJsonValue::Undefined;
+                                       return QJsonObject{{"version",1},{"fields",fields}};
+                                   }()},
                                    {"draft", i.draft},
                                    {"recipe", i.recipe},
                                    {"previewEdge", i.previewEdge}, {"buildEdge", i.buildEdge},
@@ -176,6 +186,19 @@ bool loadTerrain(const QJsonObject &o, std::vector<TerrainInstance> &out, QStrin
                 return dst && dst->width==i.image->width && dst->depth==i.image->depth;
             };
             if(!field("depth1024",i.snowDepth) || !field("coverage",i.snowCover)) return fail();
+        }
+        if (a.contains("material")) {
+            const auto data=a["material"].toObject();
+            const auto fields=data["fields"].toArray();
+            if(data.size()!=2 || data["version"]!=1 || fields.size()!=int(i.material.size()))return fail();
+            for(int k=0;k<fields.size();++k) {
+                if(!integer(fields[k],-1,int(images.size())-1))return fail();
+                if(fields[k].toInt()<0)continue;
+                const auto &field=images[fields[k].toInt()];
+                if(!field || field->width!=i.image->width || field->depth!=i.image->depth)return fail();
+                i.material[k]=field;
+            }
+            if((i.material[6] || i.material[7] || i.material[8]) && !i.hasAlbedo())return fail();
         }
         if (a.contains("draft") && !a["draft"].isObject()) return fail();
         i.draft=a["draft"].toObject();

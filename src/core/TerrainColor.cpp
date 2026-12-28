@@ -223,6 +223,44 @@ bool colorFields(const QString &type,const Op &o,uint64_t bitmapGeneration) {
         });
         return true;
     }
+    if(type=="quick_texture") {
+        if(!o.src) {o.error="快速地表材质需要连接高度";return true;}
+        const auto *wear=o.get("wear"),*talus=o.get("talus");
+        const int plane=int(o.num("field"));
+        const auto grass=QRgb(o.num("colorA")),scree=QRgb(o.num("colorB")),rock=QRgb(o.num("colorC"));
+        const double wet=o.num("moisture"),slope=o.num("slopeInfluence");
+        const double root=o.num("talusMix"),contrast=o.num("emphasis");
+        auto smooth=[](double x) {x=unit(x);return x*x*(3-2*x);};
+        o.map([&](int k,int x,int z,double,double,double height) {
+            const double loose=unit(readAt(talus,k)),cut=unit(readAt(wear,k));
+            const double signal=wear?(cut>0?std::pow(cut,1-root*loose):0.):root*loose;
+            if(plane==4)return signal;
+            // One-sided differences at the perimeter keep a planar slope uniform.
+            const double dx=(o.at(x+1,z)-o.at(x-1,z))/((x>0 && x+1<o.w?2:1)*o.dx);
+            const double dz=(o.at(x,z+1)-o.at(x,z-1))/((z>0 && z+1<o.h?2:1)*o.dz);
+            const double incline=std::atan(std::hypot(dx,dz)*std::abs(o.rise))*360/turn;
+            const double altitude=smooth((height-.42)/.5);
+            const double crag=smooth((slope*incline-7)/13);
+            const double exposed=std::lerp(crag,1.,altitude*.1);
+            // Soft saturation avoids a flat band of identical gravel on fans.
+            const double intensity=signal*contrast*75;
+            const double response=intensity*std::sqrt(intensity);
+            const double rubble=(1-wet)*response/(1+response);
+            const double stone=exposed*(1-.1*rubble);
+            const double gravel=(1-stone)*rubble;
+            const double turf=1-stone-gravel;
+            if(plane==1)return turf;
+            if(plane==2)return gravel;
+            if(plane==3)return stone;
+            // The same three normalized weights drive material rules and sRGB.
+            auto mix=[&](int a,int b,int c) {
+                return std::clamp(qRound(a*turf+b*gravel+c*stone),0,255);
+            };
+            return packed(mix(qRed(grass),qRed(scree),qRed(rock)),mix(qGreen(grass),qGreen(scree),qGreen(rock)),
+                          mix(qBlue(grass),qBlue(scree),qBlue(rock)));
+        },false);
+        return true;
+    }
     if(type!="palette" && type!="select_color")return false;
     const QRgb start=rgb(o.num("colorA")/16777215.),end=rgb(o.num("colorB")/16777215.);
     const double tolerance=unit(o.num("tolerance")),soft=std::max(.0001,o.num("feather"));

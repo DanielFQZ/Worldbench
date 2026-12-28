@@ -145,19 +145,21 @@ inline bool solveSnow(const Op &o, SnowScale scale, Grid *depth, Grid *cover) {
         }
         snow.swap(next);
     }
+    const double removal=std::max(0.,o.num("removeDepth"));
+    const bool soft=o.num("softCover")!=0;
     if(depth)depth->resize(size);
     if(cover)cover->resize(size);
     for(size_t k=0;k<size;++k) {
         if(!(k%16384) && o.stop.load())return false;
         const double thermal=std::min(double(snow[k]),thaw);
         const double radiation=std::min(snow[k]-thermal,solar*unit(readAt(sun,int(k),1)));
-        const double visible=(snow[k]-thermal-radiation)*unit(readAt(o.mask,int(k),1));
+        const double visible=std::max(0.,(snow[k]-thermal-radiation)*unit(readAt(o.mask,int(k),1))-removal);
         if(depth && visible>65535./1024.) {
             o.error="雪厚超过保存范围，请减少降雪或搬运距离";
             return false;
         }
         if(depth)(*depth)[k]=float(visible);
-        if(cover)(*cover)[k]=float(unit(visible/full));
+        if(cover)(*cover)[k]=float(soft?ease(visible/full):unit(visible/full));
         o.out[k]=float((*o.src)[k]+visible/rise);
     }
     return !o.stop.load();

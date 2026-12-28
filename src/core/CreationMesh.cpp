@@ -671,6 +671,10 @@ MeshPtr buildTerrainAssetPreview(const TerrainInstance &terrain, int maxSamples)
             const float level=std::clamp(elevations[i],0.f,1.f)*6;
             const int j=std::min(5,int(level));
             auto color=ramp[j]+(ramp[j+1]-ramp[j])*(level-j);
+            if(terrain.hasAlbedo()) {
+                const float u=float(x)/(nx-1),v=float(z)/(nz-1);
+                for(int c=0;c<3;++c)color[c]=float(terrain.material[6+c]->sample(u,v));
+            }
             if(terrain.previewMode) {
                 const float u=float(x)/(nx-1),v=float(z)/(nz-1);
                 const float f=terrain.previewField?float(terrain.previewField->sample(u,v)):0;
