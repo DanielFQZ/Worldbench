@@ -30,6 +30,8 @@
 <file alias="ToolHeading.qml">qml/Worldbench/UI/ToolHeading.qml</file>
 <file alias="RecentFileActions.qml">qml/Worldbench/UI/RecentFileActions.qml</file>
 <file alias="TerrainPalette.qml">qml/Worldbench/UI/TerrainPalette.qml</file>
+<file alias="TerrainRamp.qml">qml/Worldbench/UI/TerrainRamp.qml</file>
+<file alias="TerrainLayerActions.qml">qml/Worldbench/UI/TerrainLayerActions.qml</file>
 <file alias="TerrainScaleBar.qml">qml/Worldbench/UI/TerrainScaleBar.qml</file>
 <file alias="PlacementCard.qml">qml/Worldbench/UI/PlacementCard.qml</file>
 <file alias="WorkbenchGlyph.qml">qml/Worldbench/UI/WorkbenchGlyph.qml</file>
@@ -53,6 +55,7 @@
 <file alias="EnvironmentPanel.qml">qml/EnvironmentPanel.qml</file>
 <file alias="TerrainPanel.qml">qml/TerrainPanel.qml</file>
 <file alias="WorldPanel.qml">qml/WorldPanel.qml</file>
+<file alias="AssetLinkBar.qml">qml/Worldbench/UI/AssetLinkBar.qml</file>
 <file alias="OutlinerRow.qml">qml/Worldbench/UI/OutlinerRow.qml</file>
 <file alias="SceneOutliner.qml">qml/SceneOutliner.qml</file>
 <file alias="OutlinerList.qml">qml/OutlinerList.qml</file>

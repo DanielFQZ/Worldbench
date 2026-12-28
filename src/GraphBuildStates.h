@@ -33,7 +33,7 @@ inline Nodes indexGraph(const QJsonObject &graph) {
     return nodes;
 }
 
-inline bool hasRaster(const TerrainInstance &t, const QString &type) {
+inline bool hasRaster(const TerrainInstance &t, const QString &type,const QJsonObject &params={}) {
     const auto populated = [](const auto &raster) {
         return raster && raster->width > 0 && raster->depth > 0 &&
                raster->values.size() == size_t(raster->width) * raster->depth;
@@ -45,6 +45,7 @@ inline bool hasRaster(const TerrainInstance &t, const QString &type) {
     if (type == "output_albedo") return populated(t.material[6]) && populated(t.material[7]) && populated(t.material[8]);
     static const QStringList material{"output_grass_weight","output_scree_weight","output_rock_weight","output_wear_mask","output_deposit_mask","output_talus_mask"};
     if (auto k=material.indexOf(type); k>=0) return populated(t.material[size_t(k)]);
+    if (type == "output_named_mask") return populated(t.namedMasks.value(params["maskName"].toString("Mask 1")));
     if (type == "output_region") return populated(t.region);
     if (type == "output_coverage") return populated(t.coverage);
     static const QStringList channels{"output_wetness", "output_erosion", "output_sediment",
@@ -58,7 +59,7 @@ inline QSet<QString> contributingNodes(const Nodes &nodes, const TerrainInstance
     QSet<QString> used;
     QStringList work;
     for (auto it = nodes.cbegin(); it != nodes.cend(); ++it)
-        if (it->type.startsWith("output_") && (!baked || hasRaster(*baked, it->type)))
+        if (it->type.startsWith("output_") && (!baked || hasRaster(*baked, it->type,it->parameters)))
             work.append(it.key());
     while (!work.isEmpty()) {
         const auto id = work.takeLast();

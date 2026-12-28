@@ -118,7 +118,12 @@ double TerrainInstance::apply(double base, int worldX, int worldZ) const {
 bool TerrainInstance::operator==(const TerrainInstance &o) const {
     auto same = [](const auto &a, const auto &b) { return a == b || (a && b && *a == *b); };
     for (size_t k=0;k<channels.size();++k) if (!same(channels[k],o.channels[k])) return false;
-    return previewEdge==o.previewEdge && buildEdge==o.buildEdge && sampleX==o.sampleX &&
+    if (namedMasks.size()!=o.namedMasks.size()) return false;
+    for (auto it=namedMasks.cbegin();it!=namedMasks.cend();++it)
+        if (!same(it.value(),o.namedMasks.value(it.key()))) return false;
+    return sourceVersion==o.sourceVersion && localBaseline==o.localBaseline &&
+           boundVolumes==o.boundVolumes && terrainBundle==o.terrainBundle &&
+           previewEdge==o.previewEdge && buildEdge==o.buildEdge && sampleX==o.sampleX &&
            sampleZ==o.sampleZ && builtScale==o.builtScale && previewMode==o.previewMode && previewOpacity==o.previewOpacity && same(previewField,o.previewField) &&
            draft==o.draft && id == o.id && librarySourceId == o.librarySourceId && libraryOnly == o.libraryOnly && name == o.name && sourceName == o.sourceName && maskName == o.maskName && x == o.x &&
            z == o.z && width == o.width && depth == o.depth && low == o.low && high == o.high &&
@@ -208,6 +213,13 @@ bool sameSceneTerrain(const std::vector<TerrainInstance> &a, const std::vector<T
         // A display name is saved and undoable, but no terrain or PCG input uses it.
         aScene.name.clear(); bScene.name.clear();
         aScene.draft={}; bScene.draft={};
+        // A link, comparison base and group membership by themselves do not
+        // affect any sampled height or graph input.
+        for(auto *item:{&aScene,&bScene}) {
+            item->librarySourceId.clear();
+            item->localBaseline.clear();item->sourceVersion.clear();
+            item->boundVolumes.clear();
+        }
         if (aScene != bScene) return false;
         ++i; ++j;
     }
@@ -236,6 +248,19 @@ bool validateTerrain(const std::vector<TerrainInstance> &instances, QString &err
             error = "地貌实例参数或标识不合法";
             return false;
         }
+        if (i.namedMasks.size()>MaxNamedMasks || i.boundVolumes.size()>512 ||
+            i.localBaseline.size()>64 || i.sourceVersion.size()>64 ||
+            (!i.libraryOnly && !i.terrainBundle.isEmpty())) {
+            error="地形资产绑定或蒙版数量无效";
+            return false;
+        }
+        for (auto it=i.namedMasks.cbegin();it!=i.namedMasks.cend();++it) {
+            if (!validMaskName(it.key()) || !it.value() || it.value()->width!=i.image->width ||
+                it.value()->depth!=i.image->depth) {
+                error="地形蒙版名称或分辨率无效";
+                return false;
+            }
+        }
         ids.insert(i.id);
         for (const auto &image : i.rasters()) {
             if (!image || images.contains(image.get()))
@@ -249,6 +274,10 @@ bool validateTerrain(const std::vector<TerrainInstance> &instances, QString &err
             images.insert(image.get());
             pixels += image->values.size();
         }
+    }
+    if (images.size()>1024) {
+        error="地形栅格超过工程允许的 1024 个独立图像，未提交";
+        return false;
     }
     if (pixels > MaxTerrainPixels || terrainMemoryBytes(instances) > MaxTerrainBytes) {
         error = QString("高度图/蒙版资源超出预算：%1M像素，约%2 MiB；上限1536M像素/5 GiB（相同内容导入共享）")

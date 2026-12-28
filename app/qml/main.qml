@@ -18,7 +18,8 @@ WorkbenchWindow {
     property bool projectHubOpen:false
     readonly property bool inScene: activeId === "" && !projectHubOpen
     readonly property int openAssetCount: openTabs.count
-    property var catalog: editor.libraryAssets
+    readonly property var instanceTabs: editor.sceneNodes.filter(n=>n.kind==="heightmap").map(n=>({id:n.id,name:n.name,kind:"terrain"}))
+    property var catalog: editor.libraryAssets.concat(instanceTabs)
     readonly property var activeAsset: catalog.find(a => a.id === activeId) || {}
     property var editorSplit
     property var browserSplit
@@ -72,6 +73,21 @@ WorkbenchWindow {
         else if (!id && restoreSceneDock) {
             autoClosedDock = compactScene
             if (!compactScene) worldDock.open()
+        }
+    }
+    function editTerrainInstance(id) {
+        const instance=instanceTabs.find(n=>n.id===id)
+        if (!instance || !editor.terrainAsset(id,"edit_instance")) return
+        for(let i=0;i<openTabs.count;++i)if(openTabs.get(i).assetId===id){activate(id);return}
+        openTabs.append({assetId:id,caption:instance.name,assetKind:"terrain"})
+        activate(id)
+        tabStrip.positionViewAtEnd()
+    }
+    Connections {
+        target:editor
+        function onTerrainWorkspaceRequested(id,source) {
+            if(source)win.openAsset(id)
+            else win.editTerrainInstance(id)
         }
     }
     function openAsset(id) {

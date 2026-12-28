@@ -472,7 +472,9 @@ ExportResult exportMinecraft(const World &w, const QString &directory, std::atom
                state.properties.value("level")=="0")return;
             if(state.properties.isEmpty() && (state.name=="minecraft:blackstone" ||
                state.name=="minecraft:obsidian" || state.name=="minecraft:cobblestone" ||
-               state.name=="minecraft:gravel"))return;
+               state.name=="minecraft:gravel" || state.name=="minecraft:terracotta" ||
+               state.name=="minecraft:orange_terracotta" || state.name=="minecraft:red_terracotta" ||
+               state.name=="minecraft:sandstone" || state.name=="minecraft:red_sand"))return;
             QString error;
             if (!w.assets || w.assets->version != "1.20.1" || !w.assets->validate(w.palette[b], error))
                 throw std::runtime_error(("动态方块需要对应的 1.20.1 客户端资源：" + state.name + " " + error).toUtf8().constData());

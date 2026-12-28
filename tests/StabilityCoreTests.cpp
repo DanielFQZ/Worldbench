@@ -20,6 +20,7 @@ namespace {
 int checks = 0;
 void check(bool ok, const char *message) {
     ++checks;
+    if(qEnvironmentVariableIsSet("WORLDBENCH_TRACE_CHECKS"))std::cerr<<checks<<" "<<message<<std::endl;
     if (!ok) throw std::runtime_error(message);
 }
 void polygonVolumeChecks(const QTemporaryDir &temp) {

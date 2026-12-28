@@ -225,6 +225,8 @@ bool Editor::setLibraryPath(const QUrl &directory) {
     emit changed();
     return true;
 }
+#include "EditorTerrainAssets.inc"
+
 wb::World Editor::libraryPayload(const wb::World &source, const QString &id) {
     wb::WorldOptions options;
     options.width = options.depth = 32;
@@ -253,7 +255,10 @@ wb::World Editor::libraryPayload(const wb::World &source, const QString &id) {
         if (value.id == id) {
             value.libraryOnly = true;
             value.librarySourceId.clear();
-            value.edits.reset();
+            if(value.edits && !value.edits->cells.empty()) result.palette=source.palette;
+            value.sourceVersion.clear();
+            value.localBaseline.clear();
+            value.boundVolumes.clear();
             result.heights.instances.push_back(value);
         }
     return result;
@@ -402,7 +407,10 @@ bool Editor::publishLibraryChanges(const wb::World &before, const wb::World &aft
         }
         const auto expected = m_loadedLibraryVersions.value(
             id, m_sharedCatalog["entries"].toObject()[id].toObject()["record"].toString());
-        if (!store.put(row, libraryPayload(after, id), expected, error))
+        const auto snapshot=libraryPayload(after,id);
+        if(!snapshot.heights.instances.empty())
+            row["terrainVersion"]=terrainAssetDigest(snapshot.heights.instances.front());
+        if (!store.put(row, snapshot, expected, error))
             return false;
         if (!migrate && existing.isEmpty())
             createdIds.append(id);
@@ -523,6 +531,8 @@ bool Editor::prepareLibraryAsset(const QString &id) {
     merge(candidate.creation.pcgAssets, payload.creation.pcgAssets);
     merge(candidate.creation.riverProfiles, payload.creation.riverProfiles);
     merge(candidate.creation.caveMarkers, payload.creation.caveMarkers);
+    for(const auto &t:payload.heights.instances)
+        if(!checkSculptPalette(t,payload,candidate,error)){emit failure(error);return false;}
     merge(candidate.heights.instances, payload.heights.instances);
     if (!wb::validateCreation(candidate.creation, error) ||
         !wb::validateTerrain(candidate.heights.instances, error)) {
@@ -935,19 +945,24 @@ bool Editor::writeDirectoryProject(const QUrl &parent, const QString &name, cons
     if (!content.begin(error))
         return fail(error);
     auto sources = world;
-    for (const auto &terrain : world.heights.instances) {
-        if (terrain.librarySourceId.isEmpty())
-            continue;
-        const auto sourceId = terrain.librarySourceId;
-        if (std::none_of(sources.heights.instances.begin(), sources.heights.instances.end(),
-                         [&](const auto &t) { return t.id == sourceId; })) {
-            auto source = terrain;
-            source.id = sourceId;
-            source.librarySourceId.clear();
-            source.libraryOnly = true;
-            source.edits.reset();
-            sources.heights.instances.push_back(source);
-        }
+    // An unloaded source cannot be reconstructed from a placed instance.
+    // Carry over the authoritative card with its original brush palette and
+    // bundled dependencies. Missing sources stay missing; scenes are portable.
+    wb::SharedLibrary original(m_projectContentPath.isEmpty()?m_sharedLibraryPath:m_projectContentPath);
+    bool opened=false;
+    for(const auto &terrain:world.heights.instances) {
+        const auto key=terrain.librarySourceId;
+        if(key.isEmpty() || content.entries().contains(key))continue;
+        if(!opened && !original.read(error))return fail(error);
+        opened=true;
+        const auto row=original.entries()[key].toObject();
+        if(row.isEmpty())continue;
+        wb::World asset;
+        if(row["collection"]!="terrains" || !original.load(key,asset,error))
+            return fail(error.isEmpty()?"无法核实地形源资产":error);
+        auto copy=row;
+        copy["folder"]="";
+        if(!content.put(copy,asset,{},error))return fail(error);
     }
     QStringList ids;
     for (const auto &a : world.creation.assets)

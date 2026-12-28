@@ -52,6 +52,17 @@ QJsonObject saveTerrain(const std::vector<TerrainInstance> &instances, bool inli
                                        if(!any)return QJsonValue::Undefined;
                                        return QJsonObject{{"version",1},{"fields",fields}};
                                    }()},
+                                   {"namedMasks", [&]() -> QJsonValue {
+                                       if(i.namedMasks.isEmpty())return QJsonValue::Undefined;
+                                       QJsonObject fields;
+                                       for(auto it=i.namedMasks.cbegin();it!=i.namedMasks.cend();++it)
+                                           fields[it.key()]=index(it.value());
+                                       return fields;
+                                   }()},
+                                   {"sourceVersion",i.sourceVersion},
+                                   {"localBaseline",i.localBaseline},
+                                   {"boundVolumes",QJsonArray::fromStringList(i.boundVolumes)},
+                                   {"terrainBundle",i.terrainBundle},
                                    {"draft", i.draft},
                                    {"recipe", i.recipe},
                                    {"previewEdge", i.previewEdge}, {"buildEdge", i.buildEdge},
@@ -151,6 +162,18 @@ bool loadTerrain(const QJsonObject &o, std::vector<TerrainInstance> &out, QStrin
         i.id = a["id"].toString();
         i.librarySourceId = a["librarySourceId"].toString();
         i.libraryOnly = a["libraryOnly"].toBool(false);
+        for(auto key:{"sourceVersion","localBaseline"})
+            if(a.contains(key) && !a[key].isString())return fail();
+        i.sourceVersion=a["sourceVersion"].toString();
+        i.localBaseline=a["localBaseline"].toString();
+        if(a.contains("boundVolumes") && !a["boundVolumes"].isArray())return fail();
+        for(auto id:a["boundVolumes"].toArray()) {
+            const auto key=id.toString();
+            if(key.isEmpty() || key.size()>80 || i.boundVolumes.size()>=512 || i.boundVolumes.contains(key))return fail();
+            i.boundVolumes.append(key);
+        }
+        if(a.contains("terrainBundle") && !a["terrainBundle"].isObject())return fail();
+        i.terrainBundle=a["terrainBundle"].toObject();
         i.name = a["name"].toString();
         i.sourceName = a["sourceName"].toString();
         i.maskName = a["maskName"].toString();
@@ -186,6 +209,14 @@ bool loadTerrain(const QJsonObject &o, std::vector<TerrainInstance> &out, QStrin
                 return dst && dst->width==i.image->width && dst->depth==i.image->depth;
             };
             if(!field("depth1024",i.snowDepth) || !field("coverage",i.snowCover)) return fail();
+        }
+        if (a.contains("namedMasks")) {
+            const auto fields=a["namedMasks"].toObject();
+            if (!a["namedMasks"].isObject() || fields.size()>MaxNamedMasks) return fail();
+            for (auto it=fields.begin();it!=fields.end();++it) {
+                if (!validMaskName(it.key()) || !integer(it.value(),0,int(images.size())-1)) return fail();
+                i.namedMasks[it.key()]=images[it.value().toInt()];
+            }
         }
         if (a.contains("material")) {
             const auto data=a["material"].toObject();

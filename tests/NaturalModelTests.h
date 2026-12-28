@@ -385,6 +385,78 @@ inline void naturalModelChecks() {
                                        "hillslope wash changed a protected column");
         sample.mask=nullptr;
 
+        // The two receiving faces must follow the true fall line, including
+        // a 22.5 degree direction midway between cardinal and diagonal edges.
+        const auto originalCliff=heights;
+        for(const auto spacing:{normal,SnowScale{2.,.75,64.,0.}}) {
+            natural::GridMetric metric2(side,side,spacing);
+            const int center=32*side+32;
+            Drainage basin;
+            basin.down.assign(side*side,center+1);
+            basin.filled.resize(side*side);
+            for(int a=0;a<16;++a) {
+                const double u=std::cos(turn*a/16.),v=std::sin(turn*a/16.);
+                for(int z=0;z<side;++z)for(int x=0;x<side;++x)
+                    basin.filled[z*side+x]=float(.5-((x-32)*spacing.dx*u+(z-32)*spacing.dz*v)/256.);
+                const natural::Runoff path(metric2,basin,nullptr,center);
+                Grid flow(side*side);
+                path.spread(flow,1.);
+                double sum=0,dx=0,dz=0;
+                for(int k=0;k<int(flow.size());++k) {
+                    sum+=flow[k];
+                    dx+=flow[k]*(k%side-32)*spacing.dx;
+                    dz+=flow[k]*(k/side-32)*spacing.dz;
+                }
+                require(std::abs(sum-1.)<1.e-6 && std::abs(dx*v-dz*u)<2.e-5 && dx*u+dz*v>0,
+                        "water leaves the physical gradient or loses volume");
+                heights=basin.filled;
+                require(std::abs(natural::crossSlope(sample,metric2,32,32))<1.e-5,
+                        "a flat cross section acquired artificial rills");
+            }
+        }
+
+        // With particles off, reversing or rotating a tilted surface and
+        // its shallow side channels must also transform the erosion field.
+        auto surface=[&](int rotation,bool flip) {
+            for(int z=0;z<side;++z)for(int x=0;x<side;++x) {
+                const int u=rotation?z:x,v=rotation?side-1-x:z;
+                const int s=flip?side-1-u:u;
+                heights[z*side+x]=float(.9-.006*s-.003*v+.004*std::sin(.47*v-.18*s));
+            }
+        };
+        p={{"featureScale",12},{"iterations",1},{"bedStrength",.5},{"strength",.5},
+           {"transport",.4},{"particleShare",0},{"depositRate",.25}};
+        surface(0,false);
+        const auto forward=solve("erode",normal);
+        require(forward!=heights,"gradient storm did not affect the test slope");
+        for(bool rotate:{true,false}) {
+            surface(rotate,!rotate);
+            const auto result=solve("erode",normal);
+            double deviation=0;
+            for(int z=1;z<side-1;++z)for(int x=1;x<side-1;++x) {
+                const int ref=rotate?(side-1-x)*side+z:z*side+side-1-x;
+                deviation+=std::abs(result[z*side+x]-forward[ref]);
+            }
+            require(deviation<1.e-3,"rotating or reflecting the hillside changed channel cuts");
+        }
+        heights=originalCliff;
+        // Grain displacement should not terrace every deposit at an
+        // exact multiple of the grain diameter.
+        p={{"iterations",16},{"repose",34.},{"production",.33},{"creep",.05},
+           {"talusSize",.4},{"talusScour",.1},{"applyDisplacement",1}};
+        const auto young=solve("weather",normal);
+        p["production"]=.8;
+        const auto mature=solve("weather",normal);
+        double early=0,late=0;
+        bool fractional=false;
+        for(int i=0;i<side*side;++i) {
+            early+=std::abs(young[i]-heights[i]);
+            late+=std::abs(mature[i]-heights[i]);
+            const auto grains=(mature[i]-heights[i])*normal.rise/.4;
+            if(grains>0 && std::abs(grains-std::round(grains))>.02)fractional=true;
+        }
+        require(early>0 && early<late && fractional,"thermal transfer lost maturity or sub-grain heights");
+
         // A particle footprint wider than its travel distance should not
         // subdivide the rainfall available to the smaller active scales.
         p={{"iterations",1},{"scales",1},{"pathLength",1.5},{"particleShare",1},

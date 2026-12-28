@@ -198,6 +198,31 @@ static void runTerrainLibraryChecks(Editor &editor, QQuickWindow *window) {
     check(info["terrain_instances"].toArray().size() == 1 && editor.libraryAssets().size() == 2 && !unchangedSurface(),
           "explicit MCP placement creates one effective scene instance and no library duplicate");
     const auto placedId = info["terrain_instances"].toArray().first().toObject()["id"].toString();
+    {
+        auto *bar=window->findChild<QQuickItem *>("terrainAssetLink");
+        check(bar && bar->property("status")=="synced","new terrain reports its source state");
+        auto *copy=bar->findChild<QQuickItem *>("saveTerrainAs");
+        auto *dialog=window->findChild<QObject *>("terrainAssetDialog");
+        check(copy && dialog && QMetaObject::invokeMethod(copy,"clicked") &&
+              QTest::qWaitFor([&]{return dialog->property("visible").toBool();}),
+              "instance save dialog opens");
+        check(QMetaObject::invokeMethod(dialog,"accept"),"confirm independent terrain asset");settle();
+        check(editor.libraryAssets().size()==3 && editor.terrainDetails()["link"].toMap()["id"]!=sourceId,
+              "save as creates the new source from the scene");
+        editor.undo();settle();
+        check(editor.libraryAssets().size()==2 && editor.terrainDetails()["link"].toMap()["id"]==sourceId,
+              "undo removes only the new terrain card and restores its link");
+        bar=window->findChild<QQuickItem *>("terrainAssetLink");
+        check(bar,"inspector present after undo");
+        auto *open=bar->findChild<QQuickItem *>("editPlacedTerrain");
+        check(open && QMetaObject::invokeMethod(open,"clicked") && QTest::qWaitFor([&]{
+            return window->property("activeId")==placedId && editor.selectedNode()==placedId &&
+                   window->findChild<QQuickItem *>("terrainInstanceSidebar");
+        }),"instance button opens the placed terrain editor");
+        check(QMetaObject::invokeMethod(window,"closeTab",Q_ARG(QVariant,placedId)),"close instance tab");
+        editor.setSelectedNode(placedId);
+        QTest::qWait(150);
+    }
     bridge.call("undo", {{"expected_revision", double(editor.revision())}}); settle();
     check(editor.libraryAssets().size() == 2 && unchangedSurface(), "undo placement retains source library");
     bridge.call("redo", {{"expected_revision", double(editor.revision())}}); settle();
@@ -375,4 +400,100 @@ static void runTerrainLibraryChecks(Editor &editor, QQuickWindow *window) {
     }
 #endif
     editor.setMcpEnabled(false);
+}
+
+// Optional end-to-end acceptance on a large, externally supplied fixture.
+// Work in a fresh temporary directory, including the scene index and Content.
+static void runTerrainReuseCopy(Editor &editor,QQuickWindow *window,const QString &input) {
+    QFile file(input);
+    check(file.open(QIODevice::ReadOnly),"read isolated fixture descriptor");
+    const auto args=QJsonDocument::fromJson(file.readAll()).object();
+    const auto key=args["asset_id"].toString(),scene=args["scene_id"].toString();
+    const QFileInfo original(args["project"].toString());
+    const auto output=QFileInfo(input).absoluteDir();
+    QTemporaryDir work;
+    check(work.isValid() && original.exists() && !scene.isEmpty() && !key.isEmpty(),"fixture supplied");
+    QDirIterator it(original.absolutePath(),QDir::Files|QDir::Hidden|QDir::NoSymLinks,QDirIterator::Subdirectories);
+    while(it.hasNext()) {
+        const auto path=it.next(),rel=original.absoluteDir().relativeFilePath(path);
+        if(rel.startsWith("Saved/") || rel.endsWith(".lock"))continue;
+        const auto target=work.filePath(rel);
+        check(QDir().mkpath(QFileInfo(target).absolutePath()) && QFile::copy(path,target),"copy fixture to disposable directory");
+    }
+    auto wait=[&] {
+        check(QTest::qWaitFor([&]{return !editor.assetBusy() && !editor.commandBusy() &&
+              !editor.meshBusy();},120000),"large test scene loads");
+        QTest::qWait(250);
+    };
+    wait();
+    check(editor.open(QUrl::fromLocalFile(work.filePath(original.fileName()))),"open disposable fixture");
+    wait();
+    const auto expected=editor.world();
+    const auto before=editor.worldInfo()["creation"].toObject()["scatterCount"].toInt();
+    check(!expected.heights.instances.empty() && before>0,"baseline terrain with vegetation");
+    check(editor.openProjectScene(scene),"open empty receiver");wait();
+    check(editor.activeSceneId()==scene && editor.world().heights.instances.empty(),"receiver initially blank");
+    auto *view=window->findChild<Viewport *>("voxelViewport");
+    auto *shelf=window->findChild<QQuickItem *>("assetShelf");
+    check(view && shelf,"shelf and viewport");
+    editor.setTool(-1);view->setRawInput(false);
+    view->applyCamera({{"position",QJsonArray{-.5,editor.world().heights.baseHeight+80,1.}},{"yaw",0},{"pitch",-89}});
+    shelf->setProperty("filters",QStringList{"terrain"});
+    shelf->setProperty("expanded",true);
+    window->requestActivate();wait();
+    std::function<QQuickItem *(QQuickItem *)> find=[&](QQuickItem *item)->QQuickItem *{
+        if(item->objectName()=="libraryCard-"+key)return item;
+        for(auto *c:item->childItems())if(auto *child=find(c))return child;
+        return nullptr;
+    };
+    check(QTest::qWaitFor([&]{return find(shelf) && find(shelf)->isVisible();}),"terrain card visible");
+    QTest::qWait(400);
+    window->grabWindow().save(output.filePath("drag-before.png"));
+    auto *card=find(shelf);
+    const auto from=card->mapToScene({card->width()/2,card->height()/2}).toPoint();
+    QPoint to;
+    for(int dz=-28;dz<=28 && to.isNull();++dz)for(int dx=-18;dx<=18;++dx) {
+        const auto p=view->mapToScene({view->width()*.5+dx,view->height()*.5+dz}).toPoint();
+        const auto q=view->mapFromScene(p);
+        view->previewAsset(key,q.x(),q.y());
+        const auto hit=view->hit();
+        if(hit.valid && hit.x==args["place_x"].toInt() && hit.z==args["place_z"].toInt()){to=p;break;}
+    }
+    view->clearAssetPreview();
+    check(!to.isNull(),"target column found in camera");
+    QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,from);
+    check(editor.selectedLibraryAsset()==key,"drag the requested completed asset");
+    QTest::mouseMove(window,from+QPoint(12,-12),30);
+    QTest::mouseMove(window,to,120);QTest::qWait(100);
+    check(editor.world().heights.instances.empty(),"mouse move only previews");
+    QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,to);wait();
+    check(editor.world().heights.instances.size()==1,"one gesture places a complete terrain");
+    shelf->setProperty("expanded",false);
+    view->applyCamera({{"position",QJsonArray{0,610,900}},{"yaw",0},{"pitch",-34}});
+    wait();
+    window->grabWindow().save(output.filePath("drag-after.png"));
+    check(editor.save(),"save after actual drop");
+    check(editor.openProjectScene("main"),"return to original");wait();
+    check(editor.openProjectScene(scene),"reopen receiver");wait();
+    const auto &w=editor.world();
+    check(w.heights.instances.size()==1,"one terrain on reopen");
+    const auto &a=expected.heights.instances.front(),&b=w.heights.instances.front();
+    check(a.width==b.width && a.depth==b.depth && a.low==b.low && a.high==b.high &&
+          a.x==b.x && a.z==b.z && a.recipe["nodes"]==b.recipe["nodes"] &&
+          a.recipe["connections"]==b.recipe["connections"],"same graph and scale");
+    const auto ga=a.rasters(),gb=b.rasters();
+    for(size_t k=0;k<ga.size();++k)
+        check(ga[k]==gb[k] || (ga[k] && gb[k] && *ga[k]==*gb[k]),"every material and height plane matches");
+    int different=0;
+    for(int z=w.originZ;z<w.originZ+w.depth;++z)for(int x=w.originX;x<w.originX+w.width;++x) {
+        const auto y=w.height(x,z);
+        different+=y!=expected.height(x,z) || w.palette[w.block(x,y,z)]!=expected.palette[expected.block(x,y,z)];
+    }
+    const auto after=editor.worldInfo()["creation"].toObject()["scatterCount"].toInt();
+    std::cout<<"Drop comparison "<<different<<" changed columns; vegetation "<<before<<" / "<<after<<std::endl;
+    check(!different && before==after,"all terrain columns and vegetation counts match");
+    QFile result(output.filePath("verified-scene.json"));
+    check(result.open(QIODevice::WriteOnly) && result.write(QJsonDocument(QJsonObject{
+        {"columns",w.width*w.depth},{"different",different},{"vegetation",after},{"realDrag",true},
+        {"nodes",int(b.recipe["nodes"].toArray().size())},{"status",editor.worldInfo()["terrain_instances"].toArray().first().toObject()["asset"].toObject()["status"]}}).toJson())>0,"save verification evidence");
 }

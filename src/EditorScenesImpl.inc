@@ -251,7 +251,9 @@ bool Editor::resolveSceneLinks(SceneBook &book, wb::World &w, QString &error) {
         // Keep the exact version read on the worker. A later catalog refresh
         // cannot turn an intervening write into a trusted revision.
         book.versions[key]=row["record"].toString();
-        if (row["record"]==links[key]) continue;
+        // Scene terrain is a snapshot. Never follow a terrain link over an
+        // instance, even for legacy scenes saved without a comparison base.
+        if (row["collection"]=="terrains" || row["record"]==links[key]) continue;
         wb::World payload;
         if (!content.load(key,payload,error)) return false;
         auto merge=[&](auto &to,const auto &from) {
@@ -273,24 +275,6 @@ bool Editor::resolveSceneLinks(SceneBook &book, wb::World &w, QString &error) {
             changed=true;
         }
         merge(w.creation.caveMarkers,payload.creation.caveMarkers);
-        for (const auto &source:payload.heights.instances) {
-            for (auto &instance:w.heights.instances) {
-                if (source.id!=key || instance.librarySourceId!=key || !instance.draft.isEmpty()) continue;
-                if(instance.sampling(w.seaLevel)!=source.sampling(w.seaLevel) ||
-                   source.scalePending(w.seaLevel))continue;
-                instance.builtScale=source.builtScale;
-                instance.image=source.image;
-                instance.original=source.original;
-                instance.recipe=source.recipe;
-                instance.region=source.region;
-                instance.coverage=source.coverage;
-                instance.channels=source.channels;
-                instance.snowDepth=source.snowDepth;
-                instance.snowCover=source.snowCover;
-                instance.material=source.material;
-                changed=true;
-            }
-        }
     }
     if (!changed) return true;
     if (!wb::validateCreation(w.creation,error) || !wb::validateTerrain(w.heights.instances,error)) return false;
@@ -605,13 +589,7 @@ bool Editor::duplicateForSelection(const QString &id,const QString &name) {
     for (size_t i=0;i<terrain.size();++i) {
         if (!terrain[i].libraryOnly && terrain[i].id==m_selectedNode &&
             (terrain[i].librarySourceId==id || terrain[i].id==id)) {
-            auto asset=terrain[i];
-            asset.id=newId;asset.name=name;asset.libraryOnly=true;
-            asset.librarySourceId.clear();asset.edits.reset();
-            terrain[i].librarySourceId=newId;
-            terrain.push_back(asset);
-            matched=placed=true;
-            break;
+            return !terrainAsset(terrain[i].id,"save_as",name,true,false).isEmpty();
         }
     }
     if (!matched) { emit failure("请在场景选中直接引用此结构、地形或图的实例");return false; }

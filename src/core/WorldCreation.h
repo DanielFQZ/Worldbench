@@ -409,6 +409,7 @@ QStringList scatterReferences(const PcgGraph &graph);
 bool indexGraph(CreationState &state, const QJsonObject &bundle, QString &graphId, QString &error,
                 bool authoritativeIds = false);
 
+struct TerrainInstance;
 struct PcgSample {
     double x = 0, z = 0, height = 0, baseHeight = 0, slope = 0, localX = 0, localZ = 0, mask = 1;
     uint32_t seed = 1;
@@ -417,6 +418,9 @@ struct PcgSample {
     double region = 0;
     std::array<double,15> channels{};
     double gradientX = 0, gradientZ = 0;
+    // Borrowed only for the immediate evaluation, never put in the sample cache.
+    const std::vector<TerrainInstance> *terrain = nullptr;
+    const QString *sourceId = nullptr;
 };
 struct PcgPlan;
 struct PcgInstruction {
@@ -428,7 +432,7 @@ struct PcgInstruction {
     // Decode once when compiling the graph, outside the per-column loop.
     enum class Op { Parameter, Input, Subgraph, Constant, WorldX, WorldZ, LocalX, LocalZ,
         WorldHeight, BaseHeight, Community, Wetness, Erosion, Sediment, Rockiness, Riverbank, SnowDepth, SnowCover, HasSnowDepth, HasSnowCover,
-        GrassWeight, ScreeWeight, RockWeight, WearMask, DepositMask, TalusMask,
+        GrassWeight, ScreeWeight, RockWeight, WearMask, DepositMask, TalusMask, NamedMask,
         Region, Invert, Subtract, Snowline, Cliff, Meadow, Slope, NormalY, Mask, Seed, Noise, Perlin,
         PaintMask, Add, Multiply, Min, Max, Mix, Compare, Range, Remap, Curve, Clamp, Output };
     Op op = Op::Output;

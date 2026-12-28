@@ -1,6 +1,7 @@
 #pragma once
 #include <QJsonObject>
 #include <QImage>
+#include <QMap>
 #include <QRectF>
 #include <QString>
 #include <QVector3D>
@@ -13,6 +14,13 @@
 #include <memory>
 #include <vector>
 namespace wb {
+inline constexpr int MaxNamedMasks = 16;
+inline bool validMaskName(const QString &name) {
+    if (name.isEmpty() || name.size()>32 || name!=name.trimmed()) return false;
+    for (const auto c:name)
+        if (!c.isPrint() || c=='/' || c=='\\') return false;
+    return true;
+}
 struct HeightmapData {
     int width = 0, depth = 0;
     std::vector<uint16_t> values;
@@ -34,6 +42,11 @@ struct TerrainInstance {
     QString id, name, sourceName, maskName;
     // Empty on original/legacy library entries; copies retain their library origin.
     QString librarySourceId;
+    // Placed terrains keep a three-way comparison base. Only source cards carry
+    // the portable collection of graphs, ranges and referenced structures.
+    QString sourceVersion, localBaseline;
+    QStringList boundVolumes;
+    QJsonObject terrainBundle;
     // Imported library sources are kept for later placement and do not affect
     // the scene height field until a copy is placed.
     bool libraryOnly = false;
@@ -50,9 +63,13 @@ struct TerrainInstance {
     // Inspector-only overlays, never serialized into a project or library.
     Image previewField;
     int previewMode=0,previewOpacity=75;
-    std::array<Image,21> rasters() const {
-        return {image,mask,original,region,channels[0],channels[1],channels[2],channels[3],channels[4],coverage,snowDepth,snowCover,
+    QMap<QString,Image> namedMasks;
+    std::array<Image,21 + MaxNamedMasks> rasters() const {
+        std::array<Image,21 + MaxNamedMasks> all{image,mask,original,region,channels[0],channels[1],channels[2],channels[3],channels[4],coverage,snowDepth,snowCover,
                 material[0],material[1],material[2],material[3],material[4],material[5],material[6],material[7],material[8]};
+        int k=21;
+        for (const auto &mask:namedMasks) if (k<int(all.size())) all[k++]=mask;
+        return all;
     }
     QJsonObject recipe, draft;
     std::shared_ptr<const TerrainEdits> edits;

@@ -20,6 +20,12 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                 width: 256; height: 400
                 property int forgotten: 0
                 property int trashed: 0
+                WB.AssetLinkBar {
+                    objectName:"linkControls";width:240
+                    status:"conflict";sourceName:"Mountains"
+                    property string operation
+                    onRequested: function(action) { operation=action }
+                }
                 WB.TerrainScaleBar {
                     id: scaleBar
                     objectName: "standaloneScale"
@@ -31,6 +37,20 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                                spacingX: .5, spacingZ: .5, rise: 147})
                     onEditRequested: function(key, nextValue) { lastEdit = key + "=" + nextValue }
                     onBuildRequested: buildCount++
+                }
+                WB.TerrainRamp {
+                    width: 204
+                    objectName: "standaloneRamp"
+                    stops: [[0,0],[1,0xffffff]]
+                    property int count: stops.length
+                    onEditRequested: updated => stops = updated
+                }
+                WB.TerrainLayerActions {
+                    width: 204
+                    objectName: "standaloneLayers"
+                    removable: true; canLower: true
+                    property int offset: 0
+                    onMoveRequested: step => offset = step
                 }
                 WB.TerrainPalette {
                     objectName: "standalonePalette"
@@ -127,6 +147,14 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
         check(component.isReady(), "an external QML engine can import Worldbench.UI 1.0");
         std::unique_ptr<QObject> standalone(component.create());
         check(standalone && standalone->property("valid").toBool(), "standalone controls share metrics and arithmetic");
+        auto *link=standalone->findChild<QQuickItem *>("linkControls");
+        auto *publish=standalone->findChild<QQuickItem *>("publishTerrain");
+        auto *copyTerrain=standalone->findChild<QQuickItem *>("saveTerrainAs");
+        check(link && publish && copyTerrain && !publish->isEnabled() && copyTerrain->isEnabled() &&
+              QMetaObject::invokeMethod(copyTerrain,"clicked") && link->property("operation")=="save_as",
+              "standalone link controls protect a conflict and expose save as");
+        link->setProperty("status","local");
+        check(publish->isEnabled(),"standalone asset controls allow publishing local changes");
         auto *outline=standalone->findChild<QQuickItem *>("standaloneOutline");
         check(outline && outline->isEnabled(), "independent menu check box imports without an editor");
         standalone->setProperty("showOutline",false);
@@ -151,6 +179,22 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
         check(trash->isEnabled() && QMetaObject::invokeMethod(trash, "click") &&
               standalone->property("forgotten").toInt()==1 && standalone->property("trashed").toInt()==1,
               "available files have a separate delete request");
+        auto *ramp=standalone->findChild<QQuickItem *>("standaloneRamp");
+        auto *insert=standalone->findChild<QQuickItem *>("rampAdd");
+        auto *erase=standalone->findChild<QQuickItem *>("rampRemove");
+        auto *rampHex=standalone->findChild<QQuickItem *>("rampHex");
+        check(ramp && insert && erase && rampHex && !erase->isEnabled() &&
+              QMetaObject::invokeMethod(insert,"click") && ramp->property("count").toInt()==3 &&
+              rampHex->property("text")=="#808080" && erase->isEnabled(),
+              "standalone ramp inserts and selects a new RGB midpoint");
+        check(QMetaObject::invokeMethod(erase,"click") && ramp->property("count").toInt()==2 &&
+              !erase->isEnabled(),"at least two color stops are retained");
+        auto *layers=standalone->findChild<QQuickItem *>("standaloneLayers");
+        auto *raise=standalone->findChild<QQuickItem *>("layerRaise");
+        auto *lower=standalone->findChild<QQuickItem *>("layerLower");
+        check(layers && raise && lower && !raise->isEnabled() && lower->isEnabled() &&
+              QMetaObject::invokeMethod(lower,"click") && layers->property("offset").toInt()==-1,
+              "standalone layer order respects chain endpoints and has no dependency on editor state");
         auto *palette=standalone->findChild<QQuickItem *>("standalonePalette");
         auto *grass=standalone->findChild<QQuickItem *>("terrainHex_colorA");
         auto *rock=standalone->findChild<QQuickItem *>("terrainHex_colorC");

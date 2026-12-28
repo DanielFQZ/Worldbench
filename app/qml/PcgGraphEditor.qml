@@ -66,6 +66,7 @@ Rectangle {
  }
  GraphMacros {id:macros;host:root;board:canvasView}
  readonly property alias macroTools:macros
+ readonly property alias layerBoard:canvasView
  property string extendedOutput:""
  function nodeSpec(n) {
      if(!terrainMode && ["output_surface","output_scatter"].includes(n?.type) && extendedOutput!==n.id) {
@@ -190,7 +191,8 @@ Rectangle {
      return range||[-100000,100000]
  }
  readonly property var terrainBounds: ({
-    quick_texture:{moisture:[0,1],slopeInfluence:[0,1],emphasis:[0,1],talusMix:[0,1]},
+    layers:{strength:[0,1],feather:[0,1],bias:[0,1]},
+    quick_texture:{pigmentVariation:[0,1],reliefDetail:[0,2],moisture:[0,1],slopeInfluence:[0,1],emphasis:[0,1],talusMix:[0,1]},
     perlin:{octaves:[0,10],firstAmplitude:[0,4],steepness:[0,1],elevation:[0,1],
             detailPower:[0,1],detailGain:[0,1],detailOffset:[0,1],leadIn:[0,10]},
     erode:{featureScale:[0,4096],soilScour:[-1,1],maskStrength:[0,16]},
@@ -229,6 +231,10 @@ Rectangle {
      const g=clone(), n=g.nodes.find(node=>node.id===id)
      if(!n)return
      n.parameters[key]=value
+     if (n.type==="palette" && key==="colors" && value===4 && !n.parameters.stops) {
+         const p=Object.assign({},spec(n.type).parameters,n.parameters)
+         n.parameters.stops=[[0,p.colorA],[1,p.colorB]]
+     }
      if(preview && terrainMode)pendingTerrain=g
      else if(preview)editor.previewCreationParameter("graph",g)
      else save(g)
@@ -248,6 +254,8 @@ Rectangle {
      for (const key of Object.keys(Object.assign({},spec.parameters,n.parameters))) {
          if (["uiX","uiY","graph","points","shapes","bitmap","definition"].includes(key)) continue
          if (kind==="quick_texture" && ["colorA","colorB","colorC"].includes(key)) continue
+         if (kind==="palette" && (key==="stops" ||
+             (n.parameters.colors===4 && (key==="colorA" || key==="colorB")))) continue
          const value=n.parameters?.[key]??spec.parameters[key]
          const choices=spec.choices?.[key]||fallback[key]
          const blendMode=kind==="combine" && key==="mode"
@@ -261,7 +269,8 @@ Rectangle {
  }
  function paramName(k){return parameterNames[k] || k}
  readonly property var parameterNames: ({
-    moisture:qsTr("湿润度"),slopeInfluence:qsTr("坡度影响"),emphasis:qsTr("蒙版增强"),talusMix:qsTr("碎石混合"),
+    maskName:qsTr("蒙版名称"),pigmentVariation:qsTr("色调变化"),reliefDetail:qsTr("起伏细节"),
+    moisture:qsTr("湿润度"),slopeInfluence:qsTr("坡度影响"),emphasis:qsTr("特征强调"),talusMix:qsTr("碎石混合"),
     noiseStyle:qsTr("噪声风格"),firstStyle:qsTr("首层风格"),firstAmplitude:qsTr("首层振幅"),steepness:qsTr("陡峭度"),
     detailPower:qsTr("细节强度"),detailGain:qsTr("细节增益"),detailOffset:qsTr("细节偏移"),leadIn:qsTr("细节起始层"),
     featureScale:qsTr("特征尺度（格）"),soilScour:qsTr("覆土冲刷"),maskStrength:qsTr("蒙版强度"),

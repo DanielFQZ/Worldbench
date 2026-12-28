@@ -676,6 +676,101 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             mutate("creation", {"action": "project_open", "path": str(project_path)})
             check(ready(mesh=True)["library_scope"] == "project" and renamed.is_file(),
                   "project survives shared source deletion and reopen")
+            def command(action, failure=False, **args):
+                return mutate("creation", {"action":action,**args},error=failure)
+            def place(asset_id, x=0):
+                command("place_asset",asset_id=asset_id,x=x,y=0,z=0)
+                return ready()["terrain_instances"][-1]
+            def revise(terrain_id,**changes):
+                mutate("terrain_instance", {"id":terrain_id,"changes":changes})
+            command("project_save")
+            original_scene=ready()["scene_id"]
+            source_scene=command("scene_new", name="地形复用")["scene_id"]
+            check(ready()["scene_id"]==source_scene and not ready()["terrain_instances"],"blank scene through stdio")
+            card=mutate("terrain_graph",{"action":"create","preset":5,"edge":128})
+            check(wait_job(card)["state"]=="completed","create isolated terrain library source")
+            terrain=place(card["id"])
+            tid=terrain["id"]
+            check(terrain["asset"]["status"]=="synced","placed terrain inherits source base")
+            texture["id"]=tid
+            texture["nodes"].append({"id":"slope","type":"output_named_mask","parameters":{"maskName":"草坡"}})
+            texture["connections"].append({"fromNode":"ink","fromPort":"field1","toNode":"slope","toPort":"value"})
+            mutate("terrain_graph",{"action":"stage","id":tid,"graph":texture})
+            command("terrain_asset",True,id=tid,operation="save_as",name="应拒绝草稿")
+            check(wait_job(mutate("terrain_graph",{"action":"build","id":tid,"edge":128}))["state"]=="completed",
+                  "build independent instance with named mask")
+            command("new_graph",name="草坡着色",surface_material=True)
+            graph_state=ready()["creation"]["graphs"][-1]
+            graph_state.update(nodes=[{"id":"in","type":"named_mask","parameters":{"maskName":"草坡"}},
+                {"id":"surface","type":"output_surface","parameters":{"block":"minecraft:grass_block"}}],
+                connections=[{"fromNode":"in","fromPort":"value","toNode":"surface","toPort":"value"}])
+            command("edit", operation="graph",data=graph_state)
+            command("new_volume",graph_id=graph_state["id"])
+            mutate("sculpt",{"target_id":tid,"position":[0,77,0],"tool":0,"radius":3,"strength":2})
+            sculpted=ready()["terrain_instances"][0]["edited_columns"]
+            check(sculpted>0,"local sculpt before making terrain card")
+            clean=command("terrain_asset",id=tid,operation="save_as",name="不含雕刻",include_edits=False,bundle=False)["asset_id"]
+            check(ready()["terrain_instances"][0]["edited_columns"]==sculpted and
+                  ready()["terrain_instances"][0]["asset"]["status"]=="local","omitting sculpt keeps the original edits")
+            check(place(clean)["edited_columns"]==0,"clean copy omits sculpt")
+            mutate("undo")
+            saved=command("terrain_asset",id=tid,operation="save_as",name="带蒙版山体",include_edits=True,bundle=True)["asset_id"]
+            saved_info=ready()["terrain_instances"][0]
+            check(saved_info["asset"]["status"]=="synced" and saved_info["asset"]["bound"] and
+                  saved_info["named_masks"]==["草坡"],"asset records named mask and range")
+            nearby=place(clean)
+            check(not nearby["asset"]["ranges"],"an overlapping terrain cannot claim another instance's group")
+            mutate("undo")
+            command("scene_new",True,name="不能丢失修改")
+            command("project_save")
+            receive=command("scene_new", name="跨场景接收")["scene_id"]
+            check(ready()["scene_id"]==receive,"switch to second scene")
+            first=place(saved)
+            second=place(saved,6)
+            check(first["named_masks"]==["草坡"] and first["asset"]["bound"] and
+                  first["asset"]["bound"]!=second["asset"]["bound"] and first["width"]==saved_info["width"],
+                  "two independent material ranges and named mask in destination")
+            check(first["edited_columns"]==sculpted and second["edited_columns"]==sculpted,
+                  "both fresh placements include the portable brush layer")
+            def range_at(t):
+                return next(v for v in ready()["creation"]["volumes"] if v["id"]==t["asset"]["bound"][0])["min"]
+            before=range_at(first)
+            revise(first["id"],x=first["x"]+3,z=first["z"]-2)
+            check(range_at(first)==[before[0]+3,before[1],before[2]-2] and
+                  ready()["terrain_instances"][0]["asset"]["status"]=="synced","move terrain with relative material bounds")
+            mutate("undo")
+            check(range_at(first)==before,"undo moves the ranges back in the same transaction")
+            revise(second["id"],opacity=54)
+            revise(first["id"],opacity=72)
+            command("terrain_asset",id=first["id"],operation="apply")
+            one,two=ready()["terrain_instances"]
+            check(one["asset"]["status"]=="synced" and two["asset"]["status"]=="conflict" and two["opacity"]==54,
+                  "source publication keeps other local override")
+            mutate("undo")
+            check(ready()["terrain_instances"][1]["asset"]["status"]=="local","undo publish restores the card and baseline")
+            mutate("redo")
+            check(ready()["terrain_instances"][1]["asset"]["status"]=="conflict","redo publish detects conflict")
+            command("terrain_asset",True,id=second["id"],operation="apply")
+            command("terrain_asset",True,id=second["id"],operation="restore")
+            command("terrain_asset",id=second["id"],operation="restore",confirm=True)
+            restored=ready()["terrain_instances"][1]
+            check(restored["opacity"]==72 and restored["x"]==second["x"],"explicit restore keeps pose")
+            registered=len(ready()["creation"]["library"])
+            command("terrain_asset",id=second["id"],operation="restore",confirm=True)
+            check(len(ready()["creation"]["library"])==registered,"restoring the same graph reuses its existing dependencies")
+            mutate("undo")
+            mutate("undo")
+            check(ready()["terrain_instances"][1]["opacity"]==54,"undo restore recovers local override")
+            command("project_save")
+            command("scene_switch",id=source_scene)
+            current=ready()["terrain_instances"][0]
+            check(current["asset"]["status"]=="source_changed" and current["opacity"]==saved_info["opacity"],
+                  "source changes never replace another scene implicitly")
+            command("scene_switch",id=receive)
+            check(ready()["terrain_instances"][1]["asset"]["status"]=="conflict",
+                  "reopening retains conflicting local version")
+            command("scene_switch",id=original_scene)
+            check(ready()["scene_id"]==original_scene,"return to original scene")
             sys.dont_write_bytecode = True
             from minecraft_fixture import write_map
             for kind in ("legacy", "packed", "padded", "modern"):

@@ -185,7 +185,22 @@ QVariantMap Editor::terrainDetails() const {
             {"canDown", !i.libraryOnly && std::any_of(m_world.heights.instances.begin(),
                 m_world.heights.instances.begin() + index, [](const auto &t) { return !t.libraryOnly; })}};
     result.insert(terrainScaleInfo(i).toVariantMap());
+    result.insert("link",terrainLink(i));
     return result;
+}
+namespace {
+bool translateTerrainRanges(wb::CreationState &state,const wb::TerrainInstance &old,
+                            const wb::TerrainInstance &t) {
+    if(t.libraryOnly || t.boundVolumes.isEmpty())return false;
+    const QVector3D delta(t.x-old.x,t.y-old.y,t.z-old.z);
+    if(delta.isNull())return false;
+    bool moved=false;
+    for(auto &v:state.volumes)if(t.boundVolumes.contains(v.id) && (v.sourceId.isEmpty() || v.sourceId==t.id)) {
+        v.min+=delta;v.max+=delta;
+        moved=true;
+    }
+    return moved;
+}
 }
 void Editor::commitTerrain(std::vector<wb::TerrainInstance> next, const QString &label, const QString &createdId) {
     if (assetBusy())
@@ -404,6 +419,11 @@ bool Editor::changeTerrain(int index,const QJsonObject &values,QString &error) {
     if (!m_terrainStart || values.contains("name") || values.contains("enabled")) {
         const auto revision=m_revision;
         if(next==m_world.heights.instances)return true;
+        if(!i.boundVolumes.isEmpty()) {
+            auto creation=m_world.creation;
+            if(translateTerrainRanges(creation,m_world.heights.instances[index],i))
+                return commitCreation(std::move(creation),"移动组合地形",&next);
+        }
         commitTerrain(std::move(next), "已调整地貌实例");
         return revision!=m_revision;
     }
@@ -487,6 +507,17 @@ void Editor::endTerrainEdit(bool cancel) {
                 invalidateTerrainBounds((*c.terrainAfter)[n].bounds());
             }
     } else if (moved) {
+        if (!m_world.creation.volumes.empty()) {
+            auto state=m_world.creation;
+            bool grouped=false;
+            for(size_t k=0;k<c.terrainBefore->size();++k)
+                grouped|=translateTerrainRanges(state,(*c.terrainBefore)[k],(*c.terrainAfter)[k]);
+            if(grouped) {
+                c.creationBefore=std::make_shared<const wb::CreationState>(m_world.creation);
+                c.creationAfter=std::make_shared<const wb::CreationState>(state);
+                m_world.creation=std::move(state);
+            }
+        }
         if (defer) {
             // The drag already advanced the revision for every live sample.
             m_pendingTransformRedo.clear();
@@ -626,7 +657,16 @@ void Editor::removeTerrain() {
     if (index < 0)
         return;
     auto next = m_world.heights.instances;
+    const auto removed=next[index];
     next.erase(next.begin() + index);
+    if(!removed.boundVolumes.isEmpty()) {
+        auto state=m_world.creation;
+        std::erase_if(state.volumes,[&](const auto &v){
+            return removed.boundVolumes.contains(v.id) && (v.sourceId.isEmpty() || v.sourceId==removed.id);
+        });
+        commitCreation(std::move(state),"移除组合地形",&next);
+        return;
+    }
     commitTerrain(std::move(next), "已移除地貌实例");
 }
 void Editor::moveTerrain(int direction) {
@@ -824,22 +864,8 @@ void Editor::generateTerrain(const QString &id,const QVariantMap &graph,int styl
             auto found=std::find(next.begin(),next.end(),source);
             if (found==next.end()) {finish(false,"地形已移除");return;}
             *found=result.first;
-            if(source.libraryOnly)for(auto &copy:next)if(copy.librarySourceId==source.id &&
-                copy.image && source.image && (copy.image==source.image || *copy.image==*source.image) &&
-                copy.draft.isEmpty() && copy.recipe==source.recipe &&
-                copy.sampling(m_world.seaLevel)==source.sampling(m_world.seaLevel)) {
-                copy.buildEdge=result.first.buildEdge;
-                copy.builtScale=result.first.builtScale;
-                copy.image=result.first.image;
-                copy.original=result.first.original;
-                copy.recipe=result.first.recipe;
-                copy.region=result.first.region;
-                copy.channels=result.first.channels;
-                copy.snowDepth=result.first.snowDepth;
-                copy.snowCover=result.first.snowCover;
-                copy.material=result.first.material;
-                copy.coverage=result.first.coverage;
-            }
+            // Source builds only change the reusable card. Each placement opts
+            // into upgrades through the same command as a manual restore.
         }
         commitTerrain(std::move(next),"地形生成完成",id.isEmpty()?source.id:QString{});
         for (auto &t:m_world.heights.instances) if (t.id==source.id && t.recipe==result.first.recipe &&

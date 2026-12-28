@@ -86,6 +86,21 @@ inline void generatorModelChecks() {
         const auto single=bake("perlin",p,1,1,1,1);
         require(single.size()==1,"automatic layers accept a singleton grid");
     }
+    // A fixed octave stack is continuous at all shared endpoints.
+    // Cover both a non-dyadic wavelength ratio and a custom first band.
+    {
+        QJsonObject p{{"seed",131},{"scale",27},{"octaves",5},{"lacunarity",1.83},
+                      {"firstStyle",1},{"noiseStyle",6},{"steepness",.84},{"elevation",.29},
+                      {"detailPower",.12},{"detailGain",.68},{"detailOffset",.53}};
+        const auto base=bake("perlin",p,33,17,2,2);
+        for(int ratio:{2,4}) {
+            const int width=32*ratio+1;
+            const auto refined=bake("perlin",p,width,16*ratio+1,2./ratio,2./ratio);
+            for(int z=0;z<17;++z)for(int x=0;x<33;++x)
+                require(close(base[z*33+x],refined[(z*width+x)*ratio]),
+                        "advanced fixed layers moved at a common world sample");
+        }
+    }
     for(auto name:{"perlin","ridge","fractal","voronoi"}) {
         QJsonObject p{{"scale",32},{"octaves",2},{"warp",3},{"seed",59},{"field",2}};
         const auto coarse=bake(name,p,33,17,2,2);

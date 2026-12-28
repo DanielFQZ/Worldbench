@@ -16,6 +16,56 @@ ColumnLayout {
        +(panel.instance.inverted?qsTr("沿黑色映射高度向下延伸。调整竖直偏移 Y 可让坑口与地面对齐。\n"):"")
        +(panel.instance.coverage?qsTr("实例蒙版已连接。黑色保留下层，白色使用当前实例。PNG 和边缘羽化会进一步限制范围。"):qsTr("连接「实例蒙版输出」控制与下层的衔接。上方实例后计算，叠加模式把高度作为增量。"))
  }
+ AssetLinkBar {
+  objectName:"terrainAssetLink"
+  Layout.leftMargin:12;Layout.rightMargin:12;Layout.fillWidth:true
+  property var link:panel.instance.link || ({})
+  status:link.status || "missing"
+  sourceName:link.name || ""
+  canPublish:!panel.instance.pending
+  canEditSource:!!link.linked
+  inEditor:!panel.showScale
+  onRequested:function(operation) {
+   if(operation==="edit_source" || operation==="edit_instance") {
+    editor.terrainWorkspaceRequested(operation==="edit_source"?link.id:panel.instance.id,operation==="edit_source")
+    return
+   }
+   publish.targetId=panel.instance.id
+   publish.action=operation
+   assetName.text=panel.instance.name+qsTr(" 副本")
+   includeSculpt.checked=true
+   pack.checked=true
+   publish.open()
+  }
+ }
+ Dialog {
+  id:publish;objectName:"terrainAssetDialog"
+  parent:Overlay.overlay;anchors.centerIn:parent;width:410;modal:true
+  property string targetId
+  property string action
+  readonly property var info:panel.instance.link||({})
+  readonly property bool restoring:action==="restore"
+  title:restoring?qsTr("还原为源资产"):action==="apply"?qsTr("应用到源资产"):qsTr("另存为新资产")
+  standardButtons:Dialog.Ok|Dialog.Cancel
+  ColumnLayout {
+   width:parent.width;spacing:10
+   WorkbenchTextField {id:assetName;objectName:"terrainAssetName";Layout.fillWidth:true;visible:publish.action==="save_as";maximumLength:128;selectByMouse:true}
+   Label {
+    Layout.fillWidth:true;wrapMode:Text.Wrap
+    text:publish.restoring?qsTr("替换当前实例的节点、草稿与成组范围，保留摆放位置、旋转和缩放。可撤销。"):
+         publish.action==="apply"?qsTr("更新库中的源资产。其他实例保留各自的版本，可手动还原。"):
+         qsTr("将当前实例关联到新资产，原资产保持不变。")
+   }
+   WorkbenchCheckBox {id:includeSculpt;objectName:"includeTerrainSculpt";text:publish.restoring?qsTr("使用源资产雕刻，替换本地笔刷记录"):qsTr("带上当前实例的局部雕刻和方块")}
+   WorkbenchCheckBox {id:pack;objectName:"includeTerrainRanges";visible:!publish.restoring;text:qsTr("带上地表材质和植被范围")}
+   Label {
+    visible:pack.visible && pack.checked
+    Layout.fillWidth:true;wrapMode:Text.Wrap;color:Theme.secondary
+    text:(publish.info.ranges||[]).length?qsTr("将包含：")+(publish.info.ranges||[]).join("、"):qsTr("当前没有匹配的范围")
+   }
+  }
+  onAccepted:if(targetId===panel.instance.id)editor.terrainAsset(targetId,action,assetName.text.trim(),includeSculpt.checked,pack.checked,true)
+ }
  WorkbenchTextField {enabled:!editor.assetBusy;objectName:"terrainName";text:panel.instance.name||"";Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;maximumLength:128;selectByMouse:true;onEditingFinished:if(panel.instance.valid && !editor.renameLibraryAsset(panel.instance.id,text))text=panel.instance.name}
  Label{text:(panel.instance.source||"")+"\n"+(panel.instance.pixelsX||0)+" × "+(panel.instance.pixelsZ||0)+qsTr(" 像素 · 已嵌入工程");wrapMode:Text.WrapAnywhere;Layout.fillWidth:true;Layout.margins:12;color:Theme.secondary}
  WorkbenchCheckBox {enabled:!editor.assetBusy;text:panel.instance.libraryOnly?qsTr("放置后默认启用"):qsTr("启用此实例");checked:panel.instance.enabled||false;Layout.leftMargin:8;onToggled:editor.setTerrainOption("enabled",checked)}

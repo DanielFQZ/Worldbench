@@ -1,5 +1,6 @@
 #include "TerrainOps.h"
 #include "TerrainColor.h"
+#include "Heightmap.h"
 #include <QSet>
 
 namespace wb::terrain {
@@ -14,7 +15,7 @@ void addTerrainOps(QJsonArray &catalog) {
         {},{{"component",0}},{{"component",components}});
     add("palette","调色板与常量色","生成","把灰度映射到颜色，RGB 输出可接颜色选择或导出位图。",
         {"value"},{{"component",1},{"colors",0},{"colorA",1055064},{"colorB",15195861}},
-        {{"component",components},{"colors",QJsonArray{"双色渐变","常量色","海岸与高山","熔岩"}}});
+        {{"component",components},{"colors",QJsonArray{"双色渐变","常量色","海岸与高山","熔岩","自定义色带"}}});
     add("select_color","颜色选择","选区","接 RGB 颜色，按目标颜色、容差和羽化生成蒙版。",
         {"value"},{{"colorA",1055064},{"tolerance",.12},{"feather",.08}});
     const QJsonArray boundary{"钳制","镜像","循环"};
@@ -130,9 +131,26 @@ bool validateParams(const QString &type,QJsonObject &p,QString &error) {
     if(type=="weather" && (!range("massBalance",-1,1) || !range("talusScour",0,256) ||
        !range("talusSize",0,256) || !range("applyDisplacement",0,1,true) ||
        !range("iterations",0,64,true) || !range("field",0,3,true)))return reject("热力风化参数超出范围");
-    if(type=="quick_texture" && (!range("moisture",0,1) || !range("slopeInfluence",0,1) ||
+    if(type=="output_named_mask" && !validMaskName(p.take("maskName").toString()))
+        return reject("蒙版名称须为 1 至 32 个可见字符，不能含首尾空格或路径分隔符");
+    if(type=="layers" && (!range("method",0,7,true) || !range("strength",0,1)))
+        return reject("图层混合模式或不透明度无效");
+    if(type=="palette" && (p.contains("stops") || p.value("colors").toInt()==4)) {
+        const auto stops=p.take("stops").toArray();
+        if(stops.size()<2 || stops.size()>16)return reject("自定义色带需要 2 至 16 个色点");
+        double last=-1;
+        for(const auto &point:stops) {
+            const auto pair=point.toArray();
+            if(pair.size()!=2 || !numeric(pair[0]) || pair[0].toDouble()<0 || pair[0].toDouble()>1 ||
+               pair[0].toDouble()<=last || pair[1].toInt(-1)<0 || pair[1].toInt()>0xffffff)
+                return reject("色点应按位置递增，范围为 0 至 1，颜色须为 RGB 色值");
+            last=pair[0].toDouble();
+        }
+    }
+    if(type=="quick_texture" && (!range("reliefDetail",0,2) || !range("pigmentVariation",0,1) ||
+       !range("moisture",0,1) || !range("slopeInfluence",0,1) ||
        !range("emphasis",0,1) || !range("talusMix",0,1) || !range("field",0,0,true)))
-        return reject("快速地表材质的湿度、坡度和蒙版强度须在 0 到 1 之间");
+        return reject("起伏细节范围为 0 至 2，其余材质控制参数范围为 0 至 1");
     if(type=="snow_world_v1") {
         if(!range("removeDepth",0,64) || !range("softCover",0,1,true))return reject("移除雪厚或覆盖方式无效");
         if(!range("lineY",-4096,4096)||!range("transition",0,4096)||!range("fallDepth",0,32)||

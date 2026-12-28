@@ -657,7 +657,7 @@ class Editor : public QObject {
     static wb::TerrainInstance importedTerrain(const wb::World &world, const QString &fileName,
                                                std::shared_ptr<const wb::HeightmapData> image);
     bool commitCreation(wb::CreationState next, const QString &label,
-                        const std::vector<wb::TerrainInstance> *terrains = nullptr);
+                        const std::vector<wb::TerrainInstance> *terrains = nullptr,const QString &createdId={});
     std::shared_ptr<const wb::CreationState> m_creationStart;
     std::shared_ptr<const wb::CreationState> m_parameterStart, m_parameterPending;
     bool m_instanceParameterEdit = false;

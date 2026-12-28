@@ -1051,6 +1051,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                             slope,x-double(source->position.x()),z-double(source->position.z()),1.,uint32_t(w.seed)};
                         sample.gradientX=dx;
                         sample.gradientZ=dz;
+                        sample.terrain=&w.heights.instances;
                         sample.channels=terrainChannelsAt(w.heights.instances,x,z,{});
                         sample.channels[4]=wet?0.:1.;
                         sample.region=regionAt(w.heights.instances,x,z,{});
@@ -1606,6 +1607,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                         if (sample.mask <= 0) continue;
                                         if (useRegion) sample.region=regionAt(w.heights.instances,x,z,volume.sourceId);
                                         if (useChannels) sample.channels=terrainChannelsAt(w.heights.instances,x,z,volume.sourceId);
+                                        sample.terrain=&w.heights.instances;
+                                        sample.sourceId=&volume.sourceId;
                                         sample.parameters = &volume.overrides;
                                         plan.evaluateValues(sample, values, &fields,
                                                             size_t(z-stripOrigin)*width + (x-x0));
@@ -1763,6 +1766,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 if (mask <= 0) continue;
                                 if (useRegion) sample.region=regionAt(w.heights.instances,x,z,volume.sourceId);
                                 if(useChannels) sample.channels=terrainChannelsAt(w.heights.instances,x,z,volume.sourceId);
+                                sample.terrain=&w.heights.instances;
+                                sample.sourceId=&volume.sourceId;
                                 sample.parameters = &volume.overrides;
                                 plan.evaluateValues(sample, values);
                                 for (const auto &output : outputs) {

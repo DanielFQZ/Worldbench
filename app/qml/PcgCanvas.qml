@@ -28,17 +28,18 @@ Rectangle {
     readonly property int maxPullX: 30
     FontMetrics { id: labelMetrics }
     FontMetrics { id: titleMetrics; font.bold: true }
-    readonly property var inputNames: ({wear:qsTr("冲刷蒙版"),talus:qsTr("碎石覆盖"),structure:qsTr("结构保护"),phase:qsTr("相位"),reference:qsTr("参考图"),color:qsTr("颜色"),green:qsTr("绿色"),blue:qsTr("蓝色"),u:"U",v:"V",bx:qsTr("B 横移"),bz:qsTr("B 纵移"),roughness:qsTr("粗糙度"),width:qsTr("宽度"),density:qsTr("密度"),bias:qsTr("偏置"),gain:qsTr("增益"),offset:qsTr("偏移"),period:qsTr("周期"),supply:qsTr("降雪供给"),domain:qsTr("模拟范围"),sun:qsTr("日照"),a:"A",b:"B",t:qsTr("权重"),mask:qsTr("遮罩"),guide:qsTr("引导图"),dx:qsTr("X 位移"),dz:qsTr("Z 位移"),sample:qsTr("采样图"),angle:qsTr("角度"),amount:qsTr("强度"),noise:qsTr("噪声"),hardness:qsTr("硬度"),deposit:qsTr("堆积"),rain:qsTr("降雨"),preserve:qsTr("保留区"),water:qsTr("水域"),sources:qsTr("源头"),distance:qsTr("岸距"),c:"C",d:"D",value:host.terrainMode?qsTr("高度"):qsTr("数值")})
+    readonly property var inputNames: ({grassColor:qsTr("草地颜色"),screeColor:qsTr("碎石颜色"),rockColor:qsTr("岩石颜色"),wear:qsTr("冲刷蒙版"),talus:qsTr("碎石覆盖"),structure:qsTr("结构保护"),phase:qsTr("相位"),reference:qsTr("参考图"),color:qsTr("颜色"),green:qsTr("绿色"),blue:qsTr("蓝色"),u:"U",v:"V",bx:qsTr("B 横移"),bz:qsTr("B 纵移"),roughness:qsTr("粗糙度"),width:qsTr("宽度"),density:qsTr("密度"),bias:qsTr("偏置"),gain:qsTr("增益"),offset:qsTr("偏移"),period:qsTr("周期"),supply:qsTr("降雪供给"),domain:qsTr("模拟范围"),sun:qsTr("日照"),a:"A",b:"B",t:qsTr("权重"),mask:qsTr("遮罩"),guide:qsTr("引导图"),dx:qsTr("X 位移"),dz:qsTr("Z 位移"),sample:qsTr("采样图"),angle:qsTr("角度"),amount:qsTr("强度"),noise:qsTr("噪声"),hardness:qsTr("硬度"),deposit:qsTr("堆积"),rain:qsTr("降雨"),preserve:qsTr("保留区"),water:qsTr("水域"),sources:qsTr("源头"),distance:qsTr("岸距"),c:"C",d:"D",value:host.terrainMode?qsTr("高度"):qsTr("数值")})
     // Measure the same single-line labels for live nodes and menu placement.
     function cardLayout(n) {
         const spec = host.nodeSpec(n), output = !n.type.startsWith("output_")
         const macro = n.type === "macro" ? host.macroTools.display(n.parameters.definition) : null
-        const title = host.singleLine(spec.name)
-        const inlet = n.type==="output_albedo" ? qsTr("地表底色") :
+        const named=["named_mask","output_named_mask"].includes(n.type)
+        const title = host.singleLine(named ? spec.name+" · "+(n.parameters.maskName||"") : spec.name)
+        const inlet = n.type==="layers" ? qsTr("基础颜色") : n.type==="output_albedo" ? qsTr("地表底色") :
                       n.type.endsWith("_weight") ? qsTr("权重") :
                       n.type.endsWith("_mask") ? qsTr("蒙版") : ""
         const labels = spec.inputs.map((key,i) => host.singleLine(macro?.inputs[i]?.label || spec.labels?.[key] ||
-            (key==="value" && inlet) || inputNames[key] || key))
+            (key==="value" && inlet) || (n.type==="layers" && key==="b" && qsTr("图层颜色")) || inputNames[key] || key))
         const summary = n.type === "constant" ? String(n.parameters.value ?? 1) :
                         n.type === "parameter" ? host.singleLine(n.parameters.name || "") : ""
         const ports = spec.outputs || ["value"]
@@ -218,12 +219,25 @@ Rectangle {
         if (!host.terrainMode) return true
         const from = sourcePin.output ? sourcePin : s, to = sourcePin.output ? s : sourcePin
         const src = nodes.find(n => n.id === from.id), dst = nodes.find(n => n.id === to.id)
-        return src?.type !== "quick_texture" || textureLink(from.port,dst?.type)
+        if (dst?.type==="quick_texture" && src?.type!=="macro")
+            return to.port.endsWith("Color")===colorPort(src,from.port)
+        if (dst?.type==="output_named_mask" && src?.type!=="macro" && colorPort(src,from.port)) return false
+        return src?.type !== "quick_texture" || textureLink(from.port,dst?.type,to.port)
     }
-    function textureLink(port,type) {
+    function colorPort(n,port) {
+        if (!n) return false
+        const spec=host.spec(n.type), p=n.parameters||{}
+        if (n.type==="palette" || n.type==="image_input") return (p.component??spec.parameters.component)===1
+        if (["mix","switch","gamma","combine","multiply","subtract"].includes(n.type))
+            return !!(p.rgb??spec.parameters.rgb)
+        const k=port==="value" ? (p.field??spec.parameters.field??0) : spec.outputs?.indexOf(port)
+        return spec.outputTypes?.[k]==="color"
+    }
+    function textureLink(port,type,inlet) {
+        if (type==="quick_texture") return (port==="value")===!!inlet?.endsWith("Color")
         if (type === "output_albedo") return port === "value"
         if (type === "output_snow_depth" || type === "output_snow_cover") return false
-        if (type?.startsWith("output_") || type === "quick_texture") return port !== "value"
+        if (type?.startsWith("output_")) return port !== "value"
         return true
     }
     function nearbyCard(p) {
@@ -349,6 +363,84 @@ Rectangle {
         }
         return true
     }
+    function freeMaskName(g) {
+        for (let i=1; i<=16; ++i) {
+            const label = "Mask " + i
+            if (!g.nodes.some(n => n.type==="output_named_mask" && n.parameters.maskName===label)) return label
+        }
+        return ""
+    }
+    function lowerLayer(id) {
+        return links.find(c => c.toNode===id && c.toPort==="value")?.fromNode || ""
+    }
+    function upperLayer(id) {
+        const consumers=links.filter(c=>c.fromNode===id && c.fromPort==="value")
+        if (consumers.length!==1 || consumers[0].toPort!=="value") return ""
+        const next=host.node(consumers[0].toNode)
+        return next?.type==="layers" ? next.id : ""
+    }
+    function canLower(id) {
+        const lower=lowerLayer(id)
+        return host.node(lower)?.type==="layers" && upperLayer(lower)===id && !!lowerLayer(lower)
+    }
+    function moveLayer(id, direction) {
+        const above=direction>0 ? upperLayer(id) : id
+        if (!above || !canLower(above)) return
+        const below=lowerLayer(above)
+        const g=host.clone()
+        // Side inputs travel with their layer. The lower result must feed only
+        // the upper layer so exchanging them cannot silently affect a branch.
+        for (const c of g.connections) {
+            if (c.fromNode===above) c.fromNode=below
+            else if (c.fromNode===below && c.toNode===above) {
+                c.fromNode=above
+                c.toNode=below
+            } else if (c.toNode===below && c.toPort==="value") c.toNode=above
+        }
+        const low=g.nodes.find(n=>n.id===below), high=g.nodes.find(n=>n.id===above)
+        for (const key of ["uiX","uiY"]) {
+            const v=low.parameters[key]
+            low.parameters[key]=high.parameters[key]
+            high.parameters[key]=v
+        }
+        if (host.save(g)) choose([id])
+    }
+    function removeLayer(id) {
+        if (host.node(id)?.type!=="layers") return
+        const g=host.clone(), base=g.connections.find(c=>c.toNode===id && c.toPort==="value")
+        g.nodes=g.nodes.filter(n=>n.id!==id)
+        g.connections=g.connections.filter(c=>c.toNode!==id && (base || c.fromNode!==id))
+        for (const c of g.connections) if (c.fromNode===id) {
+            c.fromNode=base.fromNode
+            c.fromPort=base.fromPort
+        }
+        if (host.save(g)) choose(base ? [base.fromNode] : [])
+    }
+    function addLayer(id) {
+        const base=host.node(id)
+        if (!base || !["quick_texture","layers","palette","output_albedo"].includes(base.type)) return
+        const g=host.clone()
+        const newKey=newId()
+        const output=base.type==="output_albedo"
+        const src=output ? g.connections.find(c=>c.toNode===id && c.toPort==="value")?.fromNode : id
+        if (!src) return
+        const pos=table[src]
+        let x=pos.x+264,y=pos.y
+        const clear=()=>nodes.every(n=>Math.abs(table[n.id].x-x)>=246 ||
+            y>=table[n.id].y+table[n.id].portHeight+14 || y+174<=table[n.id].y)
+        while (!clear()) y+=176
+        const props=Object.assign({},host.spec("layers").parameters,{uiX:x,uiY:y})
+        g.nodes.push({id:newKey,type:"layers",parameters:props})
+        let port="value"
+        for (const c of g.connections) {
+            if (output ? c.toNode!==id : c.fromNode!==id || c.fromPort!=="value") continue
+            port=c.fromPort
+            c.fromNode=newKey
+            c.fromPort="value"
+        }
+        g.connections.push({fromNode:src,fromPort:port,toNode:newKey,toPort:"value"})
+        if (host.save(g)) choose([newKey])
+    }
     function newId() { return "node-" + Date.now() + "-" + (++serial) }
     function paste(duplicate) {
         if (!clipboard || !clipboard.nodes.length) return
@@ -360,6 +452,7 @@ Rectangle {
             n.parameters.uiY += dy
             n.id = rename[n.id] = newId()
             ids.push(n.id)
+            if (n.type==="output_named_mask") n.parameters.maskName=freeMaskName(g)
             g.nodes.push(n)
         }
         for (const c of clipboard.links)
@@ -424,11 +517,13 @@ Rectangle {
             let port = origin.output ? spec.inputs[0] : "value"
             if (host.terrainMode) {
                 const other = nodes.find(n => n.id === origin.id)?.type
-                if (origin.output && other === "quick_texture" && !textureLink(origin.port,spec.type)) return
+                if (origin.output && spec.type==="quick_texture" && colorPort(host.node(origin.id),origin.port))
+                    port="grassColor"
+                if (origin.output && other==="quick_texture" && !textureLink(origin.port,spec.type,port)) return
                 if (!origin.output && spec.type === "quick_texture") {
                     const weights = {output_grass_weight:"field1",output_scree_weight:"field2",output_rock_weight:"field3"}
-                    port = weights[other] || "value"
-                    if (!textureLink(port,other)) return
+                    port = weights[other] || (other==="output_named_mask" ? "field4" : "value")
+                    if (!textureLink(port,other,origin.port)) return
                 }
             }
             link(g,origin,socket(id,!origin.output,port),menu.previous)
@@ -440,7 +535,9 @@ Rectangle {
         if (!origin && host.terrainMode && (spec.type==="isolate" ||
             (spec.type==="macro" && spec.parameters.definition.id==="builtin-mask")))
             insertIsolation(g,id,x,y,spec)
-        g.nodes.push({id:id,type:spec.type,parameters:Object.assign({},spec.parameters,{uiX:Math.round(x),uiY:Math.round(y)})})
+        const params=Object.assign({},spec.parameters,{uiX:Math.round(x),uiY:Math.round(y)})
+        if (spec.type==="output_named_mask") params.maskName=freeMaskName(g)
+        g.nodes.push({id:id,type:spec.type,parameters:params})
         menu.close()
         if (host.save(g)) {
             choose([id])
@@ -1080,7 +1177,7 @@ Rectangle {
                 clip:true
                 boundsBehavior:Flickable.StopAtBounds
                 model: board.host.types.concat(board.host.macroTools.types).filter(s =>
-                    (!board.host.terrainMode || !s.type.startsWith("output_") || !board.nodes.some(n=>n.type===s.type)) &&
+                    (!board.host.terrainMode || !s.type.startsWith("output_") || (s.type==="output_named_mask" ? board.nodes.filter(n=>n.type===s.type).length<16 : !board.nodes.some(n=>n.type===s.type))) &&
                     (!board.category || search.text || board.host.categoryOf(s.type)===board.category) &&
                     s.type !== (board.graph.surfaceMaterial ? "output_scatter" : "output_surface") &&
                     (!menu.origin || (menu.origin.output ? s.inputs.length>0 : !s.type.startsWith("output_"))) &&

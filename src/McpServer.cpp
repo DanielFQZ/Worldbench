@@ -55,6 +55,11 @@ QJsonArray toolList() {
         "library_folder(path); library_move_folder(path=old,name=new); library_delete_folder(path); "
         "library_rename(id,name); library_move(id,path=folder); library_copy(id,kind=project/shared); "
         "library_delete(id); project_copy(path=parent,name); project_open(path); project_save. "
+        "scene_new(name) or scene_switch(id) require a saved directory project. Wait for world_info.busy=false "
+        "and verify scene_id. terrain_asset(id=instance,operation=edit_source/edit_instance/save_as/apply/restore, "
+        "name for save_as, bundle=true captures the instance ranges, include_edits=true includes source brush data "
+        "or false keeps local edits on restore, confirm=true for legacy publish or discarding local changes). "
+        "Inspect world_info.terrain_instances[].asset for status and ranges. "
         "import_minecraft(path=Java save folder,name=new project name,data={parent:destination directory, "
         "optional substituteUnknown:true maps unavailable blocks to stone, optional crop:true,x,z,width,depth in chunks}) converts the Overworld into a NEW project and opens it. "
         "Wait for world_info.busy=false and verify project_path and minecraft_import. No entities or inventories. "
@@ -95,6 +100,7 @@ QJsonArray toolList() {
          {"name", str},
          {"graph_id", str},
          {"surface_material", boolean},
+         {"include_edits",boolean},{"bundle",boolean},{"confirm",boolean},
          {"path", str},
          {"asset_id", str},
          {"kind", str},

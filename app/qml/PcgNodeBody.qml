@@ -284,15 +284,17 @@ ColumnLayout {
       visible:body.host.terrainMode && !!body.nodeId
       Layout.fillWidth:true;Layout.leftMargin:body.padding;Layout.rightMargin:body.padding
       WorkbenchComboBox {
-       id:bitmapMode;Layout.fillWidth:true; Layout.minimumWidth:0
+       id:bitmapMode;objectName:"terrainBitmapMode";Layout.fillWidth:true; Layout.minimumWidth:0
+       readonly property bool weights:body.current?.type==="weightmap"
+       readonly property int exportMode:weights && currentIndex===4?7:currentIndex
        model:[qsTr("节点位图"),qsTr("数值蒙版 · 16 位"),qsTr("湿度 / 侵蚀 / 沉积 RGB"),qsTr("全部输出 · PNG")].concat(
-             body.current?.type==="vdm_output"?[qsTr("三维网格 · OBJ"),qsTr("三轴位移 · PFM"),qsTr("方块外壳 · SCHEM")]:[])
+             weights?[qsTr("四层权重 · RGBA")]:body.current?.type==="vdm_output"?[qsTr("三维网格 · OBJ"),qsTr("三轴位移 · PFM"),qsTr("方块外壳 · SCHEM")]:[])
       }
       WorkbenchButton {
        objectName:"exportTerrainField";text:qsTr("导出…");Layout.minimumWidth:66
        leftPadding:6;rightPadding:6
        enabled:bitmapMode.currentIndex!==2||!body.host.unbuilt
-       onClicked:body.host.exportBitmap(body.nodeId,bitmapMode.currentIndex)
+       onClicked:body.host.exportBitmap(body.nodeId,bitmapMode.exportMode)
       }
      }
      WorkbenchCheckBox {
@@ -311,6 +313,33 @@ ColumnLayout {
        targetId:JSON.stringify([body.host.graphId,body.nodeId])
        colors:Object.assign({},body.host.spec("quick_texture").parameters,body.current?.parameters||{})
        onEditRequested:(key,rgb)=>body.patchParam(key,rgb)
+      }
+     }
+     Loader {
+      active:body.host.terrainMode && (["layers","quick_texture"].includes(body.current?.type) ||
+          (body.current?.type==="palette" && (body.current.parameters.component??1)===1) ||
+          (body.current?.type==="output_albedo" && !!body.host.layerBoard.lowerLayer(body.nodeId)))
+      visible:active
+      Layout.fillWidth:true;Layout.leftMargin:body.padding;Layout.rightMargin:body.padding
+      sourceComponent:TerrainLayerActions {
+       readonly property var board:body.host.layerBoard
+       removable:body.current?.type==="layers"
+       canRaise:removable && !!board.upperLayer(body.nodeId) && !!board.lowerLayer(body.nodeId)
+       canLower:removable && board.canLower(body.nodeId)
+       onAddRequested:board.addLayer(body.nodeId)
+       onRemoveRequested:board.removeLayer(body.nodeId)
+       onMoveRequested:offset=>board.moveLayer(body.nodeId,offset)
+      }
+     }
+     Loader {
+      active:body.host.terrainMode && body.current?.type==="palette" && body.current.parameters.colors===4
+      visible:active
+      Layout.fillWidth:true;Layout.leftMargin:body.padding;Layout.rightMargin:body.padding
+      sourceComponent:TerrainRamp {
+       objectName:"terrainRamp"
+       targetId:JSON.stringify([body.host.graphId,body.nodeId])
+       stops:body.current?.parameters.stops||[]
+       onEditRequested:a=>body.patchParam("stops",a)
       }
      }
      Repeater {
@@ -390,6 +419,8 @@ ColumnLayout {
        Component {
         id:textField
         WorkbenchTextField {
+         objectName:"pcgText_"+row.modelData
+         maximumLength:row.modelData==="maskName"?32:32767
          text:typeof row.fieldValue==="object"?JSON.stringify(row.fieldValue):String(row.fieldValue??"")
          onEditingFinished:{
           if(!row.current || row.fieldValue===undefined)return

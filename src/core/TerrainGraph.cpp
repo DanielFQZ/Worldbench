@@ -141,14 +141,15 @@ QJsonArray catalog() {
     add("output_riverbank","河岸权重输出","输出",
         "保存河岸权重，供材质和散点图沿河岸铺设泥沙或植被。",
         {"value"});
-    add("quick_texture","快速地表材质","合成","按高程、坡度、冲刷与碎石覆盖混合三种颜色。权重可直接用于选块和植被散布。",
-        {"value","wear","talus"},{{"colorA",0x626d43},{"colorB",0xc4ae6c},{"colorC",0xb3c0b8},
-        {"moisture",.22},{"slopeInfluence",.38},{"emphasis",.24},{"talusMix",.4}});
+    add("quick_texture","快速地表材质","合成","用三种颜色或颜色贴图混合地表。局部高差只影响色调，三路权重可用于选块和植被散布。",
+        {"value","wear","talus","grassColor","screeColor","rockColor"},{{"colorA",0x626d43},{"colorB",0xc4ae6c},{"colorC",0xb3c0b8},
+        {"moisture",.22},{"slopeInfluence",.38},{"emphasis",.24},{"talusMix",.4},{"reliefDetail",1},{"pigmentVariation",1}});
     auto texture=result.last().toObject();
     texture["outputs"]=QJsonArray{"value","field1","field2","field3","field4"};
     texture["outputTypes"]=QJsonArray{"color","weight","weight","weight","weight"};
     texture["outputLabels"]=QJsonArray{"地表底色","草地权重","碎石权重","岩石权重","合成蒙版"};
     result.replace(result.size()-1,texture);
+    add("output_named_mask","命名蒙版输出","输出","保存自定义蒙版。在材质或散布图中用同名的命名蒙版读取。",{"value"},{{"maskName","Mask 1"}});
     add("output_albedo","地表底色输出","输出","保存连续 RGB 底色并在地形编辑器预览。场景与导出使用实际方块。",{"value"});
     add("output_grass_weight","草地权重输出","输出","保存草地权重，供地表和散布读取。",{"value"});
     add("output_scree_weight","碎石权重输出","输出","保存碎石权重，供地表和散布读取。",{"value"});
@@ -306,6 +307,7 @@ struct Raster {
     QString height, region, coverage;
     QStringList order;
     std::array<QString,14> channels{};
+    QMap<QString,QString> namedMasks;
     // Lower secondary ports into graph-local, collision-free identities so
     // dependency counts, preview targets and cache signatures stay per port.
     QHash<QString,QHash<QString,QString>> projections;
@@ -376,6 +378,12 @@ struct Raster {
             if(n.contains("parameters")&&!n["parameters"].isObject())return fail("地形节点参数必须为对象");
             auto params=n["parameters"].toObject();
             if(!terrain::validateParams(t,params,error))return false;
+            if(t=="output_named_mask") {
+                const auto name=n["parameters"].toObject().value("maskName").toString();
+                if(namedMasks.contains(name))return fail("同一张地形图的蒙版名称不能重复");
+                if(namedMasks.size()>=MaxNamedMasks)return fail("每张地形图最多支持 16 个命名蒙版");
+                namedMasks.insert(name,id);
+            }
             if(auto k=channelNames.indexOf(t);k>=0) {
                 if(!channels[k].isEmpty())return fail("同一地形通道只能有一个输出");
                 channels[k]=id;
@@ -402,8 +410,10 @@ struct Raster {
                 params["field"]=field;
             }
             const bool rgb=terrain::isRgb(src,params);
+            const bool paint=p=="grassColor" || p=="screeColor" || p=="rockColor";
             if((dst=="output_albedo" && !rgb) ||
-               (rgb && (dst=="quick_texture" || (channelNames.indexOf(dst)>=7 && dst!="output_albedo"))) ||
+               (dst=="quick_texture" && rgb!=paint) ||
+               (rgb && (dst=="output_named_mask" || (channelNames.indexOf(dst)>=7 && dst!="output_albedo"))) ||
                (src=="quick_texture" && rgb && dst.startsWith("output_") && dst!="output_albedo"))
                 return fail("地表底色需要 RGB 颜色，权重和过程蒙版需要数值");
             if(!specs.contains(src) || !specs.contains(dst) ||
@@ -453,7 +463,10 @@ struct Raster {
         if(!second.isEmpty())needed.insert(second);
         if(!third.isEmpty())needed.insert(third);
         if(build && !coverage.isEmpty()) needed.insert(coverage);
-        if(build) for(auto &c:channels) if(!c.isEmpty()) needed.insert(c);
+        if(build) {
+            for(const auto &c:channels)if(!c.isEmpty())needed.insert(c);
+            for(const auto &c:std::as_const(namedMasks))needed.insert(c);
+        }
         QHash<QString,QByteArray> keys;
         QSet<QString> usesSource;
         const auto bytes=uint64_t(w)*h*sizeof(float);
@@ -510,7 +523,7 @@ struct Raster {
             }
         }
         const auto keep=[&](const QString &key){return key==target || key==second || key==third || (build && key==coverage) ||
-            (build && std::find(channels.begin(),channels.end(),key)!=channels.end());};
+            (build && (std::find(channels.begin(),channels.end(),key)!=channels.end() || !namedMasks.key(key).isEmpty()));};
 
         // Only keep one topology inside this evaluation. IDs refer to immutable
         // fields within the graph, even when a field allocation gets recycled.
@@ -652,6 +665,9 @@ struct Raster {
         return true;
     }
     void writeMaterial(TerrainInstance &dst, const QString &rgb={}) const {
+        dst.namedMasks.clear();
+        for(auto it=namedMasks.cbegin();it!=namedMasks.cend();++it)
+            if(auto data=image(it.value()))dst.namedMasks.insert(it.key(),std::move(data));
         for(int k=0;k<6;++k)dst.material[k]=image(channels[7+k]);
         const auto &color=rgb.isEmpty()?channels.back():rgb;
         for(int k=0;k<3;++k)dst.material[6+k]=image(color,false,k);
@@ -969,7 +985,10 @@ bool bakeTerrain(TerrainInstance &i,const QJsonObject &g, QString &error,const s
     if(memoryLimit)r.budget=std::min(memoryLimit,r.budget);
     r.progress=progress;
     r.audit=audit;
-    bool extra=false;
+    bool extra=!r.namedMasks.isEmpty();
+    for(const auto &ch:std::as_const(r.namedMasks))if(!r.inputs.value(ch).contains("value")) {
+        error="请连接所有命名蒙版输出";return false;
+    }
     for(auto &ch:r.channels)if(!ch.isEmpty()) {
         extra=true;
         if(!r.inputs.value(ch).contains("value")) {error="请连接所有地形通道输出";return false;}
@@ -986,7 +1005,7 @@ bool bakeTerrain(TerrainInstance &i,const QJsonObject &g, QString &error,const s
     Image image,region,coverage;
     if (!audit && !extra && source && w==source->width && h==source->depth && r.nodes.value(input)["type"]=="grayscale" && r.region.isEmpty() && r.coverage.isEmpty()) image=source;
     else {
-        const auto outputs=1+!r.region.isEmpty()+!r.coverage.isEmpty()+2*!r.channels.back().isEmpty()+
+        const auto outputs=1+r.namedMasks.size()+!r.region.isEmpty()+!r.coverage.isEmpty()+2*!r.channels.back().isEmpty()+
             std::count_if(r.channels.begin(),r.channels.end(),[](const auto &id){return !id.isEmpty();});
         const uint64_t pixels=uint64_t(w)*h;
         if(pixels*outputs>MaxTerrainPixels || pixels*(sizeof(float)+sizeof(uint16_t)*outputs)>r.budget) {
@@ -1011,6 +1030,7 @@ bool bakeTerrain(TerrainInstance &i,const QJsonObject &g, QString &error,const s
     i.snowDepth=std::move(snowDepth);
     i.snowCover=std::move(snowCover);
     i.material=std::move(surface.material);
+    i.namedMasks=std::move(surface.namedMasks);
     i.channels=std::move(channels);
     if(edge)i.buildEdge=edge;
     i.builtScale=i.sampling(sea);
@@ -1070,9 +1090,19 @@ QImage terrainBitmap(const TerrainInstance &i,const QJsonObject &graph,const QSt
     if(!r.prepare(graph)){error=r.error;return {};}
     auto id=node.isEmpty()?r.height:node;
     const auto n=r.nodes.value(id);
+    const bool weights=mode==7;
+    if(weights) {
+        if(n["type"]!="weightmap"){error="四层权重导出需要选择材质权重节点";return {};}
+        // Evaluate one normalized RGB projection without mutating the graph
+        // or allocating a separate raster for every weight.
+        auto p=n.value("parameters").toObject();
+        p["field"]=5;
+        r.nodes[id]["parameters"]=p;
+    }
     if(mode!=2 && (n.isEmpty() || !r.run(id))) {error=r.error;return {};}
     const bool color=mode==0&&terrain::isRgb(n.value("type").toString(),n.value("parameters").toObject());
-    QImage result(w,h,color||mode==2?QImage::Format_RGB32:QImage::Format_Grayscale16);
+    QImage result(w,h,weights?QImage::Format_ARGB32:
+                  color||mode==2?QImage::Format_RGB32:QImage::Format_Grayscale16);
     if(result.isNull())return {};
     if(color)result.setColorSpace(QColorSpace::SRgb);
     auto field=r.fields.value(id);
@@ -1087,6 +1117,10 @@ QImage terrainBitmap(const TerrainInstance &i,const QJsonObject &graph,const QSt
                     return image?qRound(255*image->sample(double(x)/std::max(1,w-1),double(z)/std::max(1,h-1))):0;
                 };
                 reinterpret_cast<QRgb*>(line)[x]=qRgb(sample(0),sample(1),sample(2));
+            } else if(weights) {
+                const auto c=terrain::rgb((*field)[k]);
+                const int a=255-qRed(c)-qGreen(c)-qBlue(c);
+                reinterpret_cast<QRgb*>(line)[x]=qRgba(qRed(c),qGreen(c),qBlue(c),a);
             } else if(color) reinterpret_cast<QRgb*>(line)[x]=terrain::rgb((*field)[k]);
             else reinterpret_cast<quint16*>(line)[x]=quint16(terrain::unit((*field)[k])*65535+.5);
         }

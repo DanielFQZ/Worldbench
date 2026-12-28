@@ -1532,7 +1532,10 @@ bool Editor::saveAssetPreset(const QString &id, const QUrl &url) {
 }
 Editor::InstanceClipboard Editor::selectedInstances() const {
     const auto selected = selectedNodes();
-    const QSet<QString> ids(selected.cbegin(), selected.cend());
+    QSet<QString> ids(selected.cbegin(), selected.cend());
+    for(const auto &t:m_world.heights.instances)if(ids.contains(t.id))
+        for(const auto &v:m_world.creation.volumes)
+            if(t.boundVolumes.contains(v.id) && (v.sourceId.isEmpty() || v.sourceId==t.id))ids.insert(v.id);
     InstanceClipboard clip;
     for (const auto &p : m_world.creation.presets)
         if (ids.contains(p.id)) clip.presets.push_back(p);
@@ -1585,7 +1588,12 @@ QSet<QString> Editor::instanceMoveIds() const {
     for (const auto &n : state.roadNodes) pending.remove(n.id);
     for (const auto &t : m_world.heights.instances)
         if (!t.libraryOnly) pending.remove(t.id);
-    if (pending.isEmpty()) m_groupMoveIds = std::move(ids);
+    if (pending.isEmpty()) {
+        for(const auto &t:m_world.heights.instances)if(ids.contains(t.id))
+            for(const auto &v:state.volumes)if(t.boundVolumes.contains(v.id) &&
+                (v.sourceId.isEmpty() || v.sourceId==t.id))ids.insert(v.id);
+        m_groupMoveIds=std::move(ids);
+    }
     return m_groupMoveIds;
 }
 bool Editor::canMoveInstanceGroup() const {
@@ -1800,8 +1808,9 @@ void Editor::finishInstanceDuplicate(QVector3D delta) {
 
 bool Editor::copyInstances(bool cut) {
     if (commandBusy() || exportBusy()) return false;
-    const auto ids = selectedNodes();
+    auto ids = selectedNodes();
     auto clip = selectedInstances();
+    for(const auto &v:clip.volumes)if(!ids.contains(v.id))ids.append(v.id);
     if (clip.empty()) {
         m_status = "请选择结构实例、PCG 范围或地貌实例";
         emit changed();
@@ -1855,8 +1864,10 @@ bool Editor::insertInstances(const InstanceClipboard &clip, QVector3D delta, con
         added.append(p.id);
         creation.presets.push_back(std::move(p));
     }
+    QHash<QString,QString> copiedRanges;
     for (auto v : clip.volumes) {
-        v.id = fresh("pcg-volume");
+        copiedRanges[v.id] = fresh("pcg-volume");
+        v.id = copiedRanges.value(v.id);
         if (!delta.isNull()) v.name = instanceName(v.name.left(123) + " 副本", creation);
         v.min += delta;
         v.max += delta;
@@ -1865,7 +1876,12 @@ bool Editor::insertInstances(const InstanceClipboard &clip, QVector3D delta, con
     }
     for (auto t : clip.terrains) {
         if (t.librarySourceId.isEmpty()) t.librarySourceId = t.id;
+        const auto oldId=t.id;
         t.id = fresh("heightmap");
+        QStringList ranges;
+        for(const auto &key:t.boundVolumes)if(copiedRanges.contains(key))ranges<<copiedRanges.value(key);
+        t.boundVolumes=ranges;
+        for(auto &v:creation.volumes)if(v.sourceId==oldId && added.contains(v.id))v.sourceId=t.id;
         t.x += qRound(delta.x());
         t.y += qRound(delta.y());
         t.z += qRound(delta.z());
@@ -1885,7 +1901,6 @@ bool Editor::placeAssetInstance(const QString &id, int x, int y, int z) {
         return false;
     if (!m_projectContentPath.isEmpty() && libraryScope() == "shared" && !copyLibraryAsset(id, "project"))
         return false;
-    std::vector<wb::TerrainInstance> sources;
     const auto row = m_sharedCatalog["entries"].toObject()[id].toObject();
     if (row["kind"]=="riverProfile") {
         if (!prepareLibraryAsset(id) || !placeWater(x,y-1,z,false,id)) return false;
@@ -1895,36 +1910,16 @@ bool Editor::placeAssetInstance(const QString &id, int x, int y, int z) {
     if (row["kind"] == "terrain") {
         wb::SharedLibrary store(m_sharedLibraryPath); wb::World payload; QString error;
         if (!store.read(error) || !store.load(id, payload, error)) { emit failure(error); return false; }
-        sources = payload.heights.instances;
-        // Existing placements share immutable image memory; local edits stay separate.
-        for (auto &t : sources) for (const auto &placed : m_world.heights.instances)
-            if (t.image && placed.image && *t.image == *placed.image) { t.image = placed.image; break; }
-    } else {
-        if (!prepareLibraryAsset(id)) return false;
-        sources = m_world.heights.instances;
+        for (const auto &source:payload.heights.instances) if(source.id==id)
+            return placeTerrainAsset(source,payload,x,z,store.entries()[id].toObject());
+        emit failure("地形源资产缺失");
+        return false;
     }
+    if (!prepareLibraryAsset(id)) return false;
     for (const auto &g : m_world.creation.graphs)
         if (g.id == id) return placeGraphVolume(id, QVector3D(x, y, z));
-    for (auto t : sources)
-        if (t.id == id) {
-            if (t.librarySourceId.isEmpty()) t.librarySourceId = t.id;
-            t.libraryOnly = false;
-            // A placed instance follows the last successful source build.
-            // Library drafts belong to the open source editor only.
-            t.draft = {};
-            t.edits.reset(); // A library placement starts from the immutable source, never a scene copy's brush history.
-            t.id = fresh("heightmap");
-            t.x = x - (t.width - 1) / 2;
-            t.z = z - (t.depth - 1) / 2;
-            auto instances = m_world.heights.instances;
-            instances.push_back(t);
-            commitTerrain(std::move(instances), "放置地貌副本");
-            if (m_world.heights.instances.back().id != t.id)
-                return false;
-            m_world.heights.activeTarget = t.id; // Placement and its default target are one revision.
-            setSelectedNode(t.id);
-            return true;
-        }
+    for (const auto &t:m_world.heights.instances)
+        if(t.id==id)return placeTerrainAsset(t,m_world,x,z,row);
     auto next = m_world.creation;
     for (const auto &asset : m_world.creation.pcgAssets)
         if (asset.id == id) {
@@ -2429,7 +2424,8 @@ static QVariantMap renderFields(const wb::World &m_world, const QString &graphId
                                      slope, local.x() - .5 - volume.min.x(), local.z() - .5 - volume.min.z(),
                                      mask, volume.seed, 1, &volume.overrides,
                                      wb::regionAt(m_world.heights.instances,wx,wz,volume.sourceId),
-                                     wb::terrainChannelsAt(m_world.heights.instances,wx,wz,volume.sourceId),dx,dz}, values);
+                                     wb::terrainChannelsAt(m_world.heights.instances,wx,wz,volume.sourceId),dx,dz,
+                                     &m_world.heights.instances,&volume.sourceId}, values);
             for (auto &field : fields)
                 field.image.scanLine(z)[x] = uchar(std::clamp(values[field.index], 0., 1.) * 255);
         }

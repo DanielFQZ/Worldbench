@@ -7,6 +7,7 @@
     QString activeSceneId() const { return m_sceneBook.id; }
     QString projectEntry() const;
     Q_SIGNAL void projectScenesChanged();
+    Q_SIGNAL void terrainWorkspaceRequested(QString id,bool source);
     Q_SIGNAL void createSceneRequested(QString folder);
     Q_INVOKABLE void requestNewScene(const QString &folder);
     Q_INVOKABLE bool createProjectScene(const QString &name, const QString &folder, int width, int depth,
@@ -14,6 +15,8 @@
     Q_INVOKABLE bool openProjectScene(const QString &id, bool saveFirst = false);
     Q_INVOKABLE bool editProjectScene(const QString &id, const QString &operation, const QString &value = {});
     Q_INVOKABLE QStringList projectAssetReferences(const QString &id) const;
+    Q_INVOKABLE QString terrainAsset(const QString &id,const QString &operation,const QString &name={},
+                                     bool includeEdits=true,bool bundle=true,bool confirm=false);
     Q_INVOKABLE bool duplicateForSelection(const QString &id, const QString &name);
     Q_INVOKABLE bool exportProjectScenes(const QUrl &parent, const QStringList &ids);
 
@@ -34,6 +37,8 @@
         bool backup(QString &error) const;
     };
     SceneBook m_sceneBook;
+    QVariantMap terrainLink(const wb::TerrainInstance &t) const;
+    bool placeTerrainAsset(wb::TerrainInstance source,const wb::World &payload,int x,int z,const QJsonObject &row);
     static bool resolveSceneLinks(SceneBook &book, wb::World &world, QString &error);
     static QJsonObject sceneRecord(const wb::World &world, const QJsonObject &entries, QJsonObject row);
     static bool writeSceneBook(const QString &folder, const QString &file, const wb::World &world,

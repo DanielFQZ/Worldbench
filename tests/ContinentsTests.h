@@ -44,7 +44,7 @@ struct Graph {
 inline bool extraPlot(const QString &type) {
     return type.startsWith("vdm_")||QStringList{
         "quick_texture","output_albedo","output_grass_weight","output_scree_weight","output_rock_weight",
-        "output_wear_mask","output_deposit_mask","output_talus_mask",
+        "output_wear_mask","output_deposit_mask","output_talus_mask","output_named_mask",
         "river","river_params","coordinate","distortion","uv_remap","curve_generator","mimic","weightmap",
         "bake_light","normal_map","normal_combine","split_height","select_id","select_compare","id_convert",
         "layers","split_color","pack_color","adjust_color","tint","gamma"}.contains(type);
@@ -73,6 +73,8 @@ inline void extraRecipe(Graph &r,const QString &type,const QString &source,const
         out("output_wear_mask",erosion,6);
         out("output_deposit_mask",erosion,7);
         out("output_talus_mask",scree,3);
+        r.op("output_named_mask",scree,{{"maskName","Talus"}});
+        r.g.connections.back().fromPort="field3";
         highlight=r.op("split_color",paint,{{"field",variant?1:2}});
         return;
     }

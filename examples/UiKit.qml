@@ -34,6 +34,12 @@ WB.WorkbenchWindow {
         anchors.margins: WB.Theme.panelInset
         anchors.topMargin: heading.height + WB.Theme.panelGap
         spacing: WB.Theme.rowGap
+        WB.AssetLinkBar {
+            Layout.fillWidth: true
+            status: "local"
+            sourceName: qsTr("山地")
+            onRequested: function(action) { status = action==="edit_instance" ? "local" : "synced" }
+        }
         WB.TerrainScaleBar {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
@@ -67,6 +73,23 @@ WB.WorkbenchWindow {
                 next[key] = rgb
                 colors = next
             }
+        }
+        WB.TerrainRamp {
+            Layout.fillWidth: true
+            stops: [[0,0x35542c],[.45,0xba9f61],[1,0xd7dbd5]]
+            onEditRequested: updated => stops = updated
+        }
+        WB.TerrainLayerActions {
+            Layout.fillWidth: true
+            property int count: 1
+            property int activeLayer: 1
+            removable: count > 0
+            canLower: activeLayer > 1
+            canRaise: activeLayer < count
+            onMoveRequested: step => activeLayer += step
+            onAddRequested: { count++; activeLayer++ }
+            onRemoveRequested: { count--; activeLayer = Math.min(activeLayer, count) }
+            onActiveLayerChanged: result.text = qsTr("图层 %1").arg(activeLayer)
         }
         WB.RecentFileActions {
             Layout.alignment: Qt.AlignRight

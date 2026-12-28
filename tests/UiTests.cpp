@@ -36,6 +36,8 @@
 static int checks = 0;
 static void check(bool b, const char *what) {
     ++checks;
+    if (!b || qEnvironmentVariableIsSet("WORLDBENCH_TRACE_CHECKS"))
+        std::cerr << (b ? "PASS " : "FAIL ") << checks << " " << what << std::endl;
     if (!b)
         throw std::runtime_error(what);
 }
@@ -507,6 +509,11 @@ int main(int argc, char **argv) {
                   "directory picker acceptance handler saves location and closes startup setup");
             runTerrainLibraryChecks(editor, win);
             std::cout << "PASS " << checks << " terrain library checks\n";
+            return 0;
+        }
+        if (app.arguments().contains("--terrain-reuse-copy")) {
+            runTerrainReuseCopy(editor,win,app.arguments().last());
+            std::cout<<"PASS "<<checks<<" isolated terrain drag checks\n";
             return 0;
         }
         if (app.arguments().contains("--placement-feedback-only")) {

@@ -43,6 +43,7 @@ const std::vector<NodeSpec> specs{
     {"wear_mask","地形 · 冲刷蒙版","",{}},
     {"deposit_mask","地形 · 沉积蒙版","",{}},
     {"talus_mask","地形 · 碎石覆盖","",{}},
+    {"named_mask","地形 · 命名蒙版","",{{"maskName","Mask 1"}}},
     {"region", "地形区域权重", "", {}},
     {"invert", "反相", "value", {{"value",0}}},
     {"subtract", "相减", "a,b", {{"a",1},{"b",0}}},
@@ -136,7 +137,7 @@ QJsonArray pcgNodeCatalog() {
             if(type.startsWith("output_")) return "输出";
             if(QStringList{"constant","parameter","input","subgraph","seed"}.contains(type)) return "输入";
             if(QStringList{"world_x","world_z","local_x","local_z","world_height","base_height","slope","normal_y"}.contains(type)) return "空间";
-            if(QStringList{"wetness","erosion","sediment","rockiness","riverbank","snow_depth","snow_cover","has_snow_depth","has_snow_cover","grass_weight","scree_weight","rock_weight","wear_mask","deposit_mask","talus_mask","region"}.contains(type)) return "地形";
+            if(QStringList{"wetness","erosion","sediment","rockiness","riverbank","snow_depth","snow_cover","has_snow_depth","has_snow_cover","grass_weight","scree_weight","rock_weight","wear_mask","deposit_mask","talus_mask","named_mask","region"}.contains(type)) return "地形";
             if(QStringList{"community","noise","perlin"}.contains(type)) return "噪声";
             if(QStringList{"mask","paint_mask","snowline","cliff","meadow","range","compare"}.contains(type)) return "选区";
             return "运算";
@@ -190,6 +191,8 @@ static bool compileGraphDepth(const PcgGraph &g, PcgPlan &plan, QString &error, 
     std::vector<std::vector<int>> incoming(g.nodes.size());
     for (int i = 0; i < int(g.nodes.size()); ++i) {
         auto &n = g.nodes[i];
+        if (n.type=="named_mask" && n.parameters.contains("maskName") &&
+            !validMaskName(n.parameters["maskName"].toString())) return fail("地形蒙版名称无效");
         if (!validId(n.id) || ids.contains(n.id) || !spec(n.type))
             return fail("未知节点类型或重复节点ID：" + n.id + " / " + n.type);
         if (g.version == 2 && ((g.surfaceMaterial && n.type == "output_scatter") ||
@@ -348,7 +351,7 @@ void PcgInstruction::decode() {
         {"rock_weight",Op::RockWeight},
         {"wear_mask",Op::WearMask},
         {"deposit_mask",Op::DepositMask},
-        {"talus_mask",Op::TalusMask},
+        {"talus_mask",Op::TalusMask},{"named_mask",Op::NamedMask},
         {"region", Op::Region},
         {"invert", Op::Invert},
         {"subtract", Op::Subtract},
@@ -379,6 +382,7 @@ void PcgInstruction::decode() {
     bDefault = p("b");
     valueDefault = p("value", 1);
     switch (op) {
+    case Op::NamedMask: parameterName=parameters["maskName"].toString(); break;
     case Op::Parameter:
         parameterName = parameters.value("name").toString();
         args[0] = p("default", .5);
@@ -475,6 +479,17 @@ void PcgPlan::evaluateValues(const PcgSample &s, std::vector<double> &values,
         case Op::WearMask: r = s.channels[12]; break;
         case Op::DepositMask: r = s.channels[13]; break;
         case Op::TalusMask: r = s.channels[14]; break;
+        case Op::NamedMask:
+            r=0;
+            if(s.terrain)for(const auto &i:*s.terrain) {
+                if(!i.enabled || i.libraryOnly || (s.sourceId && !s.sourceId->isEmpty() && *s.sourceId!=i.id))continue;
+                const auto field=i.namedMasks.constFind(n.parameterName);
+                if(field==i.namedMasks.cend())continue;
+                double y,u,v,alpha;
+                if(i.surface(int(s.x),int(s.z),y,u,v,alpha) && alpha>0)
+                    r=std::lerp(r,field.value()->sample(u,v),alpha);
+            }
+            break;
         case Op::Region: r = s.region; break;
         case Op::Invert: r = 1-v; break;
         case Op::Subtract: r = a-b; break;

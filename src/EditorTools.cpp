@@ -261,7 +261,9 @@ QVariantList Editor::blockCatalog(const QString &filter) const {
     std::vector<std::pair<int, QVariantMap>> ranked;
     auto add = [&](const QString &name, const QString &title, const QStringList &keys,
                    std::shared_ptr<const wb::BlockModel> model, const QString &thumbnail, int id) {
-        const bool snow = wb::supplementalBlocks().contains(name);
+        const bool snow = name=="minecraft:snow" || name=="minecraft:snow_block";
+        const auto swatch = !model->faces.empty() && wb::supplementalBlocks().contains(name) ?
+            model->faces.front().color : QVector4D();
         int score = wb::searchScore(snow ? wb::searchKeys(name,title) : keys, filter);
         if (score < 0)
             return;
@@ -269,7 +271,9 @@ QVariantList Editor::blockCatalog(const QString &filter) const {
         ranked.push_back({score, QVariantMap{{"name", name},
                                              {"title", title},
                                              {"thumbnail", thumbnail},
-                                             {"color", snow ? QColor("#edf7ff") : QColor::fromRgbF(color.r, color.g, color.b)},
+                                             {"color", snow ? QColor("#edf7ff") : swatch.w()>0 ?
+                                                 QColor::fromRgbF(swatch.x(),swatch.y(),swatch.z()) :
+                                                 QColor::fromRgbF(color.r, color.g, color.b)},
                                              {"full",model->full && !model->translucent && !model->fallback && !model->faces.empty()},
                                              {"hasProperties", blockEntry(m_world,name) && !blockEntry(m_world,name)->options.empty()},
                                              {"fallback", model->fallback},
@@ -561,6 +565,8 @@ QJsonObject Editor::worldInfo() const {
     for (const auto &i : m_world.heights.instances)
         if (!i.libraryOnly)
             terrain.append(QJsonObject{{"id", i.id},
+                                   {"asset",QJsonObject::fromVariantMap(terrainLink(i))},
+                                   {"named_masks",QJsonArray::fromStringList(i.namedMasks.keys())},
                                    {"name", i.name},
                                    {"x", i.x},
                                    {"z", i.z},
@@ -665,6 +671,8 @@ QJsonObject Editor::worldInfo() const {
         {"library_path", m_sharedLibraryPath},
         {"project_content_path", m_projectContentPath},
         {"project_path", m_path},
+        {"scene_id",activeSceneId()},
+        {"scenes",QJsonArray::fromVariantList(projectScenes())},
         {"sea_level", m_world.seaLevel},
         {"terrain_generator", m_world.heights.dense ? "heightmap" : m_world.heights.flat || !m_world.heights.variation ? "flat" : m_world.heights.generator == 1 ? "perlin-fbm-v1" : "legacy-sine"},
         {"size", m_world.width},
@@ -967,6 +975,30 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
         connect(this, &Editor::failure, &feedback, [&](const QString &message) { creationError = message; });
         const auto action = args["action"].toString();
         bool ok = false;
+        if(action=="terrain_asset") {
+            for(auto key:{"include_edits","bundle","confirm"})
+                if(args.contains(key) && !args[key].isBool())throw std::runtime_error("地形资产选项必须为布尔值");
+            const auto asset=terrainAsset(args["id"].toString(),args["operation"].toString(),
+                args["name"].toString(),args["include_edits"].toBool(true),args["bundle"].toBool(true),
+                args["confirm"].toBool(false));
+            if(asset.isEmpty())throw std::runtime_error(creationError.toStdString());
+            return {{"revision",double(m_revision)},{"asset_id",asset}};
+        }
+        if(action=="scene_new" || action=="scene_switch") {
+            if(modified())throw std::runtime_error("请先保存当前场景");
+            auto key=args["id"].toString();
+            if(action=="scene_new") {
+                const auto old=m_sceneBook.index["scenes"].toObject();
+                if(!createProjectScene(args["name"].toString(),{},m_world.width,m_world.depth,
+                    m_world.seed,m_world.heights.baseHeight,m_world.seaLevel,{}))
+                    throw std::runtime_error(creationError.toStdString());
+                key.clear();
+                for(const auto &k:m_sceneBook.index["scenes"].toObject().keys())if(!old.contains(k))key=k;
+            }
+            if(key.isEmpty() || !openProjectScene(key,false))
+                throw std::runtime_error(creationError.isEmpty()?"场景无法打开":creationError.toStdString());
+            return {{"revision",double(m_revision)},{"scene_id",key},{"busy",commandBusy()}};
+        }
         if(action=="model_new"){
             auto id=structureEditor()->create(args["name"].toString(),args["kind"].toString());
             if(id.isEmpty())throw std::runtime_error(creationError.toStdString());
@@ -1183,8 +1215,10 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
             keys << pair[0];
             s.properties[pair[0]] = pair[1];
         }
-        if (wb::supplementalBlocks().contains(s.name)) {
+        if (s.name=="minecraft:snow" || s.name=="minecraft:snow_block") {
             if (!wb::validSnow(s)) throw std::runtime_error("雪块不接受属性，雪层只接受 layers=1 至 8");
+        } else if(wb::supplementalBlocks().contains(s.name)) {
+            if(!s.properties.isEmpty())throw std::runtime_error("此地貌方块不接受属性");
         } else if (m_world.assets && m_world.assets->catalog.contains(s.name)) {
             QString error;
             if (!m_world.assets->validate(s, error))

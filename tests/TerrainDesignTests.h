@@ -338,6 +338,74 @@ void terrainDesignChecks() {
         check(bakeTerrain(t,graph("invert").toJson(),error,stop) && !t.hasAlbedo() && !t.material[0],
               "removing material terminals retires all fields");
     }
+    {
+        auto t=base;
+        auto g=graph("invert");
+        for(int k=0;k<2;++k) {
+            const auto id=QString("custom%1").arg(k);
+            g.nodes.push_back({id,"output_named_mask",{{"maskName",k?"Rock":"Tree"}}});
+            g.connections.push_back({k?"a":"b","value",id,"value"});
+        }
+        check(bakeTerrain(t,g.toJson(),error,stop) && t.namedMasks.size()==2 &&
+              *t.namedMasks.value("Tree")==*t.image && *t.namedMasks.value("Rock")==*image,
+              "named masks preserve both independent 16-bit values");
+        TerrainInstance view;
+        check(previewHeight(t,g.toJson(),"h",-1,stop,65,12,&view) && view.namedMasks.size()==2 &&
+              view.namedMasks.value("Tree")->width==65,"preview also refreshes named masks");
+        std::vector<TerrainInstance> restored;
+        check(loadTerrain(saveTerrain({t}),restored,error) && restored.size()==1 && restored[0]==t,
+              "custom mask names and planes survive save and reopen");
+        const auto saved=t;
+        for(const QString &bad:QStringList{"","Tree","../a","a\\b"," spaced",QString(33,'x')}) {
+            g.nodes.back().parameters["maskName"]=bad;
+            check(!validateDraft(g.toJson(),error) && !bakeTerrain(t,g.toJson(),error,stop) && t==saved,
+                  "duplicate or invalid name preserves old planes");
+        }
+        g.nodes.back().parameters["maskName"]="Rock";
+        auto missing=g;
+        missing.connections.pop_back();
+        check(!bakeTerrain(t,missing.toJson(),error,stop) && t==saved,"named output must have an input");
+        for(int i=2;i<=MaxNamedMasks;++i)
+            g.nodes.push_back({QString("m%1").arg(i),"output_named_mask",{{"maskName",QString("Mask %1").arg(i)}}});
+        check(!validateDraft(g.toJson(),error),"limit named masks independently of graph size");
+        check(bakeTerrain(t,graph("invert").toJson(),error,stop) && t.namedMasks.isEmpty(),"retire disconnected masks");
+    }
+    {
+        auto g=graph("weightmap");
+        for(auto key:{"b","c","d"})g.connections.push_back({"a","value","b",key});
+        const auto data=terrainBitmap(base,g.toJson(),"b",0,stop,error,7);
+        QTemporaryDir dir;
+        const auto path=dir.filePath("weights.png");
+        check(!data.isNull() && data.hasAlphaChannel() && data.save(path),"export normalized RGBA weights");
+        const QImage png(path);
+        check(!png.isNull() && png.pixel(0,0)==qRgba(255,0,0,0),"transparent texels keep their RGB weights");
+        const auto c=png.pixel(80,10);
+        check(qRed(c)+qGreen(c)+qBlue(c)+qAlpha(c)==255 &&
+              std::min({qRed(c),qGreen(c),qBlue(c),qAlpha(c)})>=63,"read all four weights with a unit sum");
+        check(terrainBitmap(base,g.toJson(),"a",0,stop,error,7).isNull() && !error.isEmpty(),"reject RGBA on scalar input");
+        error.clear();
+    }
+    {
+        auto g=graph("palette",{{"colors",4},{"component",1},
+            {"stops",QJsonArray{QJsonArray{0,0xff0000},QJsonArray{.5,0x00ff00},QJsonArray{1,0x0000ff}}}});
+        g.connections.back().fromNode="a";
+        auto map=terrainBitmap(base,g.toJson(),"b",0,stop,error);
+        check(!map.isNull() && map.pixel(0,0)==qRgb(255,0,0) && qGreen(map.pixel(82,0))>=254 &&
+              qBlue(map.pixel(126,62))>170,"ordered RGB stops drive independent color ranges");
+        g.nodes.push_back({"paint","quick_texture",{{"pigmentVariation",0},{"reliefDetail",0}}});
+        g.nodes.push_back({"ink","output_albedo",{}});
+        g.connections.push_back({"a","value","paint","value"});
+        for(auto key:{"grassColor","screeColor","rockColor"})g.connections.push_back({"b","value","paint",key});
+        g.connections.push_back({"paint","value","ink","value"});
+        auto t=base;
+        check(bakeTerrain(t,g.toJson(),error,stop) && terrainBitmap(t,g.toJson(),"ink",0,stop,error)==map,
+              "independent RGB links override each swatch without affecting terrain height");
+        g.nodes[1].parameters["component"]=0;
+        check(!validateDraft(g.toJson(),error),"a scalar cannot replace an RGB layer");
+        g.nodes[1].parameters["component"]=1;
+        g.nodes[1].parameters["stops"]=QJsonArray{QJsonArray{.5,1},QJsonArray{.5,2}};
+        check(!validateDraft(g.toJson(),error),"reject coincident custom color stops before rendering");
+    }
     for(auto item:terrainCatalog()) {
         auto spec=item.toObject();
         const QString id=spec["type"].toString();

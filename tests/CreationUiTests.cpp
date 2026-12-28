@@ -385,6 +385,38 @@ int main(int argc, char **argv) {
                           "capture terrain material palette");
                 editor.undo();
                 check(editor.terrainGraph(id)==beforeColor,"one undo restores the terrain palette");
+                auto layerAction=[&](QString name) {
+                    check(QTest::qWaitFor([&]{
+                        auto *button=area(name);
+                        return button && button->isEnabled() && button->width()>0;
+                    },3000),"layer action is visible and enabled");
+                    QTest::mouseClick(window,Qt::LeftButton,{},center(area(name)));
+                };
+                auto albedoSource=[&]()->QString {
+                    for(auto wire:editor.terrainGraph(id)["connections"].toList())
+                        if(wire.toMap()["toNode"]=="albedo")return wire.toMap()["fromNode"].toString();
+                    return {};
+                };
+                layerAction("layerAdd");
+                check(QTest::qWaitFor([&]{return albedoSource()!="paint" && area("layerRemove");},3000),
+                      "adding a layer inserts it above Quick Texture");
+                const auto firstLayer=albedoSource();
+                const auto oneLayer=editor.terrainGraph(id);
+                layerAction("layerAdd");
+                check(QTest::qWaitFor([&]{return albedoSource()!=firstLayer;},3000),
+                      "a second editable layer becomes the topmost layer");
+                const auto topLayer=albedoSource();
+                layerAction("layerLower");
+                check(QTest::qWaitFor([&]{return albedoSource()==firstLayer;},3000),
+                      "lowering a layer reconnects the former top to the material beneath it");
+                layerAction("layerRaise");
+                check(QTest::qWaitFor([&]{return albedoSource()==topLayer;},3000),
+                      "raising a layer restores the original order");
+                layerAction("layerRemove");
+                check(QTest::qWaitFor([&]{return editor.terrainGraph(id)==oneLayer;},3000),
+                      "removing one layer restores the lower graph unchanged");
+                for(int k=0;k<5;++k)editor.undo();
+                check(editor.terrainGraph(id)==beforeColor,"each layer edit uses one undo record");
                 QTemporaryDir maps;
                 check(maps.isValid(),"temporary albedo export directory");
                 QSignalSpy exported(&editor,&Editor::terrainBuildFinished);

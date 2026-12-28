@@ -32,7 +32,9 @@ void terrainStressChecks() {
         i.id="perf";i.name="Test";i.low=-36;i.high=108;
         auto g=terrainRecipe(i,style);
         t.restart();
-        check(bakeTerrain(i,g,error,stop,2048),"build 2K preset");
+        const bool built=bakeTerrain(i,g,error,stop,2048);
+        if(!built)std::cerr<<error.toStdString()<<std::endl;
+        check(built,"build 2K preset");
         auto a=t.restart();
         auto before=i.image;
         int hits=0;

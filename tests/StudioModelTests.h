@@ -121,6 +121,16 @@ inline void studioModelChecks() {
     fill(a,packed(255,0,0));fill(b,packed(0,0,255));
     run("layers",{{"strength",.5}});
     require(rgb(out[mid])==qRgb(128,0,128),"layer opacity interpolates channels");
+    run("layers",{{"method",5},{"strength",1}});
+    require(rgb(out[mid])==qRgb(255,0,255),"screen preserves complementary light");
+    for(int method:{6,7}) {
+        run("layers",{{"method",method},{"strength",1}});
+        require(rgb(out[mid])==qRgb(255,0,0),"overlay and soft light preserve black and white endpoints");
+    }
+    fill(mask,.25);op.mask=&mask;
+    run("layers",{{"method",5},{"strength",.5}});
+    require(rgb(out[mid])==qRgb(255,0,32),"layer opacity and mask multiply before compositing");
+    op.mask=nullptr;
     run("adjust_color",{{"hue",120}});
     require(rgb(out[mid])==qRgb(0,255,0),"HSV hue rotation");
     run("tint",{{"colorA",255},{"method",2},{"strength",1}});

@@ -642,7 +642,7 @@ bool independentTransform(const wb::World &world, const wb::CreationState &befor
 }
 } // namespace
 bool Editor::commitCreation(wb::CreationState next, const QString &label,
-                            const std::vector<wb::TerrainInstance> *terrains) {
+                            const std::vector<wb::TerrainInstance> *terrains,const QString &createdId) {
     if (m_parameterStart) {
         QString error;
         if (!m_previewingParameter || terrains || !wb::validateCreation(next, error)) {
@@ -681,6 +681,7 @@ bool Editor::commitCreation(wb::CreationState next, const QString &label,
     endStroke();
     wb::Command command;
     command.label = label;
+    command.generatedTerrainId=createdId;
     command.creationBefore = std::make_shared<const wb::CreationState>(m_world.creation);
     command.creationAfter = std::make_shared<const wb::CreationState>(std::move(next));
     auto candidate = m_world;

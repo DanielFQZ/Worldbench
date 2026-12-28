@@ -197,7 +197,12 @@ inline void weightmap(const Op &o,int field) {
         if(field==4)return dominant/3.;
         for(int i=0;i<4;++i)
             w[i]=total>0?std::lerp(w[i]/total,double(i==dominant),hard):double(i==dominant);
-        return field==5?pack({w[0],w[1],w[2]}):w[field];
+        if(field!=5)return w[field];
+        // Quantize cumulative boundaries. The unused byte budget is precisely
+        // the fourth weight, even if all four would round upwards separately.
+        const int r=qRound(255*w[0]),rg=qRound(255*(w[0]+w[1]));
+        const int rgbSum=qRound(255*(w[0]+w[1]+w[2]));
+        return packed(r,rg-r,rgbSum-rg);
     },false);
 }
 
@@ -384,6 +389,13 @@ inline void color(const QString &type,const Op &o,int field) {
             for(int ch=0;ch<3;++ch) {
                 if(mode==2)result[ch]+=base[ch];
                 if(mode==3)result[ch]*=base[ch];
+                const double a=base[ch],b=result[ch];
+                if(mode==5)result[ch]=1-(1-a)*(1-b);
+                if(mode==6)result[ch]=a<.5?2*a*b:1-2*(1-a)*(1-b);
+                if(mode==7) {
+                    const double light=a<=.25?((16*a-12)*a+4)*a:std::sqrt(a);
+                    result[ch]=b<=.5?a-(1-2*b)*a*(1-a):a+(2*b-1)*(light-a);
+                }
             }
         } else {
             t*=strength;
@@ -447,7 +459,7 @@ inline void addStudioOps(QJsonArray &catalog) {
     add("layers","图层叠加","合成","第二张颜色图覆盖基础颜色。未连接时使用图层色。高度混合比较两层亮度。",
         {"value","b","mask"},{{"method",0},{"strength",.55},{"bias",.5},{"feather",.2},{"colorA",0xd4a664}},
         {{"method","叠加方式"},{"strength","不透明度"},{"bias","高度偏向"},{"feather","羽化宽度"},{"colorA","图层色"}},
-        {{"method",Array{"覆盖","填暗部","相加","正片叠底","高度混合"}}},{"color"});
+        {{"method",Array{"覆盖","填暗部","相加","正片叠底","高度混合","滤色","叠加","柔光"}}},{"color"});
     add("split_color","颜色拆分","合成","从 RGB 颜色分别提取通道、亮度或 HSV 分量。色相以一圈为单位。",
         {"value"},{},{},{{"field",Array{"红","绿","蓝","亮度","色相","饱和度","明度"}}},
         {"scalar","scalar","scalar","scalar","scalar","scalar","scalar"});

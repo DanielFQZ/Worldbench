@@ -226,43 +226,79 @@ bool colorFields(const QString &type,const Op &o,uint64_t bitmapGeneration) {
     if(type=="quick_texture") {
         if(!o.src) {o.error="快速地表材质需要连接高度";return true;}
         const auto *wear=o.get("wear"),*talus=o.get("talus");
+        const auto *grassMap=o.get("grassColor"),*screeMap=o.get("screeColor"),*rockMap=o.get("rockColor");
         const int plane=int(o.num("field"));
         const auto grass=QRgb(o.num("colorA")),scree=QRgb(o.num("colorB")),rock=QRgb(o.num("colorC"));
-        const double wet=o.num("moisture"),slope=o.num("slopeInfluence");
-        const double root=o.num("talusMix"),contrast=o.num("emphasis");
-        auto smooth=[](double x) {x=unit(x);return x*x*(3-2*x);};
+        const double wet=o.num("moisture",.22)-.22,slope=.38-o.num("slopeInfluence",.38);
+        const double root=o.num("talusMix",.4),emphasis=o.num("emphasis",.24)-.24;
+        const double detail=o.num("reliefDetail",1),variation=o.num("pigmentVariation",1);
+        const double broadRock=.66*std::pow(unit(slope/.38),1.75);
+        // A sub-block sample resolves finer streaks. Compress their response
+        // gradually, without changing the raw mask or extrapolating beyond
+        // the half-block to one-and-a-half-block transition.
+        const double footprint=std::clamp(std::sqrt(o.dx*o.dz),.5,1.5);
+        const double exposureGain=5.28*std::pow(footprint/1.5,1./6.);
         o.map([&](int k,int x,int z,double,double,double height) {
             const double loose=unit(readAt(talus,k)),cut=unit(readAt(wear,k));
             const double signal=wear?(cut>0?std::pow(cut,1-root*loose):0.):root*loose;
             if(plane==4)return signal;
-            // One-sided differences at the perimeter keep a planar slope uniform.
+            // Three continuous surfaces: level ground, thinning soil and cliff.
             const double dx=(o.at(x+1,z)-o.at(x-1,z))/((x>0 && x+1<o.w?2:1)*o.dx);
             const double dz=(o.at(x,z+1)-o.at(x,z-1))/((z>0 && z+1<o.h?2:1)*o.dz);
             const double incline=std::atan(std::hypot(dx,dz)*std::abs(o.rise))*360/turn;
-            const double altitude=smooth((height-.42)/.5);
-            const double crag=smooth((slope*incline-7)/13);
-            const double exposed=std::lerp(crag,1.,altitude*.1);
-            // Soft saturation avoids a flat band of identical gravel on fans.
-            const double intensity=signal*contrast*75;
-            const double response=intensity*std::sqrt(intensity);
-            const double rubble=(1-wet)*response/(1+response);
-            const double stone=exposed*(1-.1*rubble);
-            const double gravel=(1-stone)*rubble;
-            const double turf=1-stone-gravel;
+            const double steep=.4*ease((incline-14+18*slope)/32)+.6*ease((incline-33+4*slope)/13);
+            const double cliff=steep+(1-steep)*broadRock*ease(incline/20);
+            const double soil=(1-cliff)*ease((incline-3+15*std::min(0.,slope))/15);
+            const double plain=1-soil-cliff;
+            const double exposed=1-sq(1-unit(signal*exposureGain));
+            const double stone=cliff*(.85-.08*exposed-.34*wet)+soil*.07;
+            const double gravel=std::min(1-stone,(.78-.055*wet)*exposed*(plain+.89*soil+.22*cliff));
+            const double highland=.04*ease((height-.5)/.45);
+            const double turf=(1-stone-gravel)*(1-highland);
+            const double outcrop=1-turf-gravel;
             if(plane==1)return turf;
             if(plane==2)return gravel;
-            if(plane==3)return stone;
-            // The same three normalized weights drive material rules and sRGB.
-            auto mix=[&](int a,int b,int c) {
-                return std::clamp(qRound(a*turf+b*gravel+c*stone),0,255);
+            if(plane==3)return outcrop;
+
+            // Signed curvature over three footprints. Skip incomplete pairs at
+            // the edge so a constant slope is never mistaken for a ridge.
+            auto convexity=[&](int r) {
+                const double xBend=x>=r && x+r<o.w?(2*height-o.at(x-r,z)-o.at(x+r,z))/o.dx:0.;
+                const double zBend=z>=r && z+r<o.h?(2*height-o.at(x,z-r)-o.at(x,z+r))/o.dz:0.;
+                return (xBend+zBend)*o.rise/(4*r);
             };
-            return packed(mix(qRed(grass),qRed(scree),qRed(rock)),mix(qGreen(grass),qGreen(scree),qGreen(rock)),
-                          mix(qBlue(grass),qBlue(scree),qBlue(rock)));
+            // Feature emphasis acts on ridges and hollows, never on the
+            // classification weights used by block selection and scattering.
+            const double relief=detail==0?0:detail*(1+3.75*emphasis)*std::tanh(
+                (.58*convexity(1)+.3*convexity(2)+.12*convexity(4))/(.072+.065*cliff));
+
+            // Pigment response in sRGB units (dry and scoured soil). Four
+            // spatial holdouts set the range of these low-order corrections.
+            // Limit variation to the midtones of each editable swatch: a
+            // primary RGB palette remains a direct weight visualization.
+            const auto a=grassMap?rgb((*grassMap)[k]):grass;
+            const auto b=screeMap?rgb((*screeMap)[k]):scree;
+            const auto c=rockMap?rgb((*rockMap)[k]):rock;
+            auto mix=[&](int u,int v,int w,double dry,double worn,double damp,double grain) {
+                const auto range=[](double x) {return 4*(x/255)*(1-x/255);};
+                const double gain=range(u)*turf+range(v)*gravel+range(w)*outcrop;
+                const double offset=variation*(std::lerp(dry,worn,exposed)+wet*damp)+grain*relief-8*detail*emphasis;
+                return qRound(std::clamp(u*turf+v*gravel+w*outcrop+gain*offset,0.,255.));
+            };
+            return packed(
+                mix(qRed(a),qRed(b),qRed(c),-4*plain-2*soil-25*cliff,4*plain-3*soil+19*cliff,-4*(soil+cliff),17),
+                mix(qGreen(a),qGreen(b),qGreen(c),-3*plain-19*soil-22*cliff,20*plain-3*soil+13*cliff,11*soil-18*cliff,17),
+                mix(qBlue(a),qBlue(b),qBlue(c),-2*plain+4*soil-9*cliff,20*plain+4*soil+8*cliff,-17*soil-47*cliff,21));
         },false);
         return true;
     }
     if(type!="palette" && type!="select_color")return false;
     const QRgb start=rgb(o.num("colorA")/16777215.),end=rgb(o.num("colorB")/16777215.);
+    std::vector<std::pair<double,QRgb>> ramp;
+    for(const auto &point:o.params.value("stops").toArray()) {
+        const auto pair=point.toArray();
+        ramp.emplace_back(pair.at(0).toDouble(),QRgb(pair.at(1).toInt()));
+    }
     const double tolerance=unit(o.num("tolerance")),soft=std::max(.0001,o.num("feather"));
     const bool select=type=="select_color";
     const int preset=int(o.num("colors"));
@@ -296,7 +332,17 @@ bool colorFields(const QString &type,const Op &o,uint64_t bitmapGeneration) {
         if(field==5)return std::lerp(alphaA,alphaB,preset==1?0.:f);
         QRgb a=start,b=end;
         if(preset==1)f=0;
-        else if(preset==2||preset==3) {
+        else if(preset==4 && !ramp.empty()) {
+            const auto next=std::upper_bound(ramp.begin(),ramp.end(),f,
+                [](double t,const auto &stop){return t<stop.first;});
+            if(next==ramp.begin() || next==ramp.end()) {
+                a=b=(next==ramp.begin()?ramp.front():ramp.back()).second;
+            } else {
+                const auto prev=next-1;
+                a=prev->second;b=next->second;
+                f=(f-prev->first)/(next->first-prev->first);
+            }
+        } else if(preset==2||preset==3) {
             static constexpr QRgb stops[][4]={{0x103958,0x558955,0xbba975,0xffffff},
                 {0x1a0f22,0x831b16,0xff7305,0xffedab}};
             const int i=std::min(2,int(f*3));
