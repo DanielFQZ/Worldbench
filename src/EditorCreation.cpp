@@ -297,6 +297,21 @@ QVariantList Editor::rangeDependencies(const QString &id) const {
 QVariantList Editor::pcgGraphs() const {
     return creationState()["graphs"].toList();
 }
+QVariantList Editor::mappingGraphs() const {
+    QVariantList rows;
+    for(const auto &graph:m_world.creation.graphs) {
+        if(!graph.enabled || !graph.surfaceMaterial)continue;
+        QSet<QString> maps,outputs;
+        for(const auto &node:graph.nodes) {
+            if(node.type=="color_blocks")maps.insert(node.id);
+            if(node.type=="output_surface")outputs.insert(node.id);
+        }
+        if(std::any_of(graph.connections.begin(),graph.connections.end(),[&](const auto &edge){
+            return maps.contains(edge.fromNode) && outputs.contains(edge.toNode) && edge.toPort=="t";
+        }))rows.append(QVariantMap{{"name",graph.name},{"id",graph.id}});
+    }
+    return rows;
+}
 QVariantList Editor::pcgVolumes() const {
     QVariantList rows;
     for (const auto &volume : m_world.creation.volumes) {
@@ -835,6 +850,34 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
     auto next = m_previewingParameter ? *m_parameterPending : m_world.creation;
     auto d = QJsonObject::fromVariantMap(data);
     QString error;
+    if(action=="saveMapping" || action=="applyMapping") {
+        auto volume=std::find_if(next.volumes.begin(),next.volumes.end(),[&](const auto &v){return v.id==d["id"].toString();});
+        if(volume==next.volumes.end()){emit failure("范围已移除");return false;}
+        const bool save=action=="saveMapping";
+        const auto *source=wb::libraryGraph(next,save?volume->graphId:d["graphId"].toString());
+        auto mapped=[&] {
+            if(!source || !source->surfaceMaterial || !source->enabled)return false;
+            QSet<QString> maps,outputs;
+            for(const auto &n:source->nodes) {
+                if(n.type=="color_blocks")maps.insert(n.id);
+                if(n.type=="output_surface")outputs.insert(n.id);
+            }
+            return std::any_of(source->connections.begin(),source->connections.end(),[&](const auto &edge){
+                return maps.contains(edge.fromNode) && outputs.contains(edge.toNode) && edge.toPort=="t";
+            });
+        };
+        if(!mapped()){emit failure("请先将颜色转方块接到地表输出");return false;}
+        auto copy=*source;
+        const QString label=save?d["name"].toString().trimmed():copy.name;
+        if(label.isEmpty() || label.size()>96 || label.contains('/') || label.contains('\\')) {
+            emit failure("请输入有效的映射名称");return false;
+        }
+        copy.id=fresh("pcg");
+        copy.name=instanceName(save?label:label.left(86)+" · 副本",next);
+        if(!save)volume->graphId=copy.id;
+        next.graphs.push_back(std::move(copy));
+        return commitCreation(std::move(next),save?"保存映射预设":"套用映射预设");
+    }
     if(action=="surfacePreset") {
         const auto mode=d["preset"].toString(), target=d["id"].toString();
         const QStringList choices{"direct","recolor","mixed","brick","gravel","pine","foundation"};

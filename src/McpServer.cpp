@@ -60,6 +60,8 @@ QJsonArray toolList() {
         "name for save_as, bundle=true captures the instance ranges, include_edits=true includes source brush data "
         "or false keeps local edits on restore, confirm=true for legacy publish or discarding local changes). "
         "Inspect world_info.terrain_instances[].asset for status and ranges. "
+        "edit(operation=saveMapping,data={id:volumeId,name}) saves the entire connected color-to-block graph as a reusable project material. "
+        "edit(operation=applyMapping,data={id:volumeId,graphId}) applies an independent copy while retaining the selected area. "
         "edit(operation=surfacePreset,data={preset:direct/recolor/mixed/brick/gravel/pine/foundation, "
         "scope:scene/terrain/polygon, sourceId for terrain, or id for an existing volume}). "
         "Volume patch supports strength 0..1, priority -10000..10000, falloff 0.1..10, scope, foundation and excludeVegetation. "
@@ -250,6 +252,8 @@ QJsonArray toolList() {
                                   {"items", QJsonObject{{"type", "number"}}},
                                   {"minItems", 3},
                                   {"maxItems", 3}}},
+         {"surface_view", QJsonObject{{"type","integer"},{"minimum",0},{"maximum",2},
+              {"description","0 actual scene, 1 continuous albedo, 2 mapped blocks. Viewport only."}}},
          {"yaw", QJsonObject{{"type", "number"}}},
          {"pitch", QJsonObject{{"type", "number"}}},
          {"reset", boolean}},

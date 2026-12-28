@@ -462,7 +462,24 @@ void Editor::loadResources(const QStringList &paths, bool restoring, bool rememb
     endStroke();
     m_restoringAssets = restoring;
     m_rememberDefault = rememberDefault;
+    // Top-face colour is part of material evaluation. Resource changes must
+    // republish palette, paint and models together, including on project open.
+    std::shared_ptr<wb::World> mapped;
+    for(const auto &graph:m_world.creation.graphs) {
+        if(graph.enabled && std::any_of(graph.nodes.begin(),graph.nodes.end(),
+                [](const auto &node){return node.type=="color_blocks";})) {
+            mapped=std::make_shared<wb::World>(m_world);
+            break;
+        }
+    }
     if (paths.isEmpty()) {
+        if(mapped) {
+            mapped->setAssets({});
+            QString error;
+            if(!mapped->rebuildCreation(error)){emit failure(error);return;}
+            m_world.palette=std::move(mapped->palette);
+            m_world.generated=std::move(mapped->generated);
+        }
         m_world.setAssets({});
         m_status = "已清除资源来源 · 使用内置调试材质";
         if (rememberDefault)
@@ -488,7 +505,7 @@ void Editor::loadResources(const QStringList &paths, bool restoring, bool rememb
     emit changed();
     emit resourceLoadStarted();
     const auto palette = m_world.palette;
-    m_assetWatcher.setFuture(QtConcurrent::run([this, paths, palette, cache] {
+    m_assetWatcher.setFuture(QtConcurrent::run([this, paths, palette, cache, mapped, revision=m_revision] {
         auto report = [this](int progress, const QString &message) {
             QMetaObject::invokeMethod(
                 this, [this, progress, message] { reportAssetProgress(progress, message); },
@@ -499,6 +516,18 @@ void Editor::loadResources(const QStringList &paths, bool restoring, bool rememb
             report(p * 90 / 100, m);
         });
         if (r.library) {
+            if(mapped) {
+                report(92,"根据资源包顶面颜色重新选块");
+                mapped->setAssets(r.library);
+                if(!mapped->rebuildCreation(r.error)) {
+                    r.library.reset();
+                    return r;
+                }
+                r.mapped=mapped;
+                r.revision=revision;
+                r.models=std::move(mapped->models);
+                return r;
+            }
             report(92, "准备当前工程使用的方块模型");
             for (size_t i = 0; i < palette.size(); ++i) {
                 r.models.push_back(r.library->model(palette[i]));
@@ -897,12 +926,17 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
             if (!args.isEmpty() && (commandBusy() || v->rawActive()))
                 throw std::runtime_error("用户正在操作视口，请稍后重试");
             for (auto it = args.begin(); it != args.end(); ++it)
-                if (it.key() != "position" && it.key() != "yaw" && it.key() != "pitch" && it.key() != "reset")
+                if (it.key() != "position" && it.key() != "yaw" && it.key() != "pitch" && it.key() != "reset" && it.key() != "surface_view")
                     throw std::runtime_error(("Unknown camera parameter: " + it.key()).toStdString());
             if (args.contains("reset") && !args["reset"].isBool())
                 throw std::runtime_error("reset must be boolean");
-            v->applyCamera(args);
-            return {{"camera", v->cameraText()}};
+            auto pose=args;
+            const auto mode=pose.take("surface_view");
+            if(!mode.isUndefined() && (mode.toInt(-1)<0 || mode.toInt(-1)>2))
+                throw std::runtime_error("Invalid surface view");
+            if(!pose.isEmpty())v->applyCamera(pose);
+            if(!mode.isUndefined())setSurfaceView(mode.toInt());
+            return {{"camera", v->cameraText()},{"surface_view",surfaceView()}};
         }
         if (!m_surfaceFailure.isEmpty())
             throw std::runtime_error(m_surfaceFailure.toStdString());

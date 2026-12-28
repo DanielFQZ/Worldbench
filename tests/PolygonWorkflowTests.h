@@ -268,6 +268,28 @@ static void polygonWorkflow(Editor &ed,QQuickWindow *window) {
                   "actual surface and block mapping previews");
             ed.undo();settle();
             check(volume()==lifted,"restore graph and outline with one undo");
+            preset->setProperty("currentIndex",0);
+            apply->forceActiveFocus();
+            QTest::keyClick(window,Qt::Key_Space);
+            settle();
+            auto *title=window->findChild<QQuickItem *>("mappingTitle");
+            auto *save=window->findChild<QQuickItem *>("mappingSave");
+            check(title && save && title->isVisible(),"mapping controls on active surface");
+            const int graphs=ed.mappingGraphs().size();
+            title->setProperty("text","Rock study");
+            save->forceActiveFocus();
+            QTest::keyClick(window,Qt::Key_Space);
+            settle();
+            check(ed.mappingGraphs().size()==graphs+1,"keyboard saves a project palette graph");
+            auto *pick=window->findChild<QQuickItem *>("mappingView");
+            check(pick && QMetaObject::invokeMethod(pick,"activated",Q_ARG(int,1)),"select albedo view");
+            settle();
+            check(ed.surfaceView()==1 && !ed.scene()->chunks.empty(),"albedo reaches 3D viewport");
+            ed.setSurfaceView(2);settle();
+            ed.setSurfaceView(0);settle();
+            ed.undo();settle();
+            ed.undo();settle();
+            check(volume()==lifted,"mapping save and apply undo independently");
         }
     }
 }

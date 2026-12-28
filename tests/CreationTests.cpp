@@ -129,6 +129,62 @@ int main(int argc, char **argv) {
             check(saveProject(path,w,error)&&loadProject(path,loaded,error)&&loadProject(path,loaded,error)&&
                   loaded.biomeAt(-4,3)==2&&loaded.biomeAt(0,3)==0,"cached paint retains biome boundary");
         }
+        {
+            auto scene=World::create(WorldOptions{256,42,-60,24,0,true});
+            auto g=surface();
+            auto &options=g.nodes.back().parameters;
+            options["alternatives"]=QJsonArray{QJsonObject{{"block","minecraft:dirt"},{"weight",1}},
+                QJsonObject{{"block","minecraft:stone_bricks"},{"weight",1}}};
+            g.nodes.push_back({"stroke","edit_mask",{}});
+            g.nodes.push_back({"tint","color_ramp",{{"stops",QJsonArray{QJsonArray{0,0x405336},QJsonArray{1,0xddd9c9}}}}});
+            g.nodes.push_back({"map","color_blocks",{{"seed",12},{"blend",.55},{"naturalOnly",true},{"patchSize",9}}});
+            g.connections.push_back({"stroke","value","tint","value"});
+            g.connections.push_back({"tint","value","map","value"});
+            g.connections.push_back({"map","value","out","t"});
+            PcgVolume v; v.id="scene"; v.graphId=g.id; v.scope="scene";
+            v.min={-128,-63,-128};v.max={128,319,128};
+            scene.creation.graphs={g};scene.creation.volumes={v};
+            check(scene.rebuildCreation(error),"scene colour mapping");
+            auto compare=[&](const World &other) {
+                if(scene.generated->paint.size()!=other.generated->paint.size())return false;
+                for(const auto &[id,t]:scene.generated->paint) {
+                    auto found=other.generated->paint.find(id);
+                    if(found==other.generated->paint.end() || t->baseColors.size()!=4096 ||
+                        t->baseColors!=found->second->baseColors)return false;
+                }
+                for(int z=-128;z<128;++z)for(int x=-128;x<128;++x) {
+                    int h=scene.heights[scene.column(x,z)];
+                    const auto b=scene.block(x,h,z);
+                    if((b!=Stone && b!=Dirt) || b!=other.block(x,h,z) || other.block(x,h-2,z)!=Sand)return false;
+                }
+                return true;
+            };
+            for(bool global:{false,true}) {
+                if(global) {
+                    auto &graph=scene.creation.graphs.front();
+                    graph.nodes[2].type="scene_wetness";
+                    graph.nodes[3].type="scene_quick";
+                    graph.nodes[3].parameters={};
+                    scene.heights.set(scene.column(0,0),24);
+                    check(scene.rebuildCreation(error),"global scene wetness and quick material");
+                }
+                const auto old=scene.generated;
+                const int target=global?40:33;
+                scene.heights.set(scene.column(0,0),target);
+                check(scene.heights[scene.column(0,0)]==target,"fixture changes the height");
+                auto full=scene;
+                check(scene.rebuildCreation(error,{},false,false,QRect(0,0,1,1)) && full.rebuildCreation(error) &&
+                      compare(full),"cross-page edited colours, top and soil match a cold rebuild");
+                check((scene.generated->evaluatedSurfaceColumns==65536)==global,
+                      "only catchment and histogram invalidate the distant pages");
+                check(old->paint.at(514)->baseColors!=scene.generated->paint.at(514)->baseColors,
+                      global?"a change of local relief changes quick colour":"edit mask changes the ramp");
+            }
+            const auto file=dir.filePath("mapped.wbench");
+            World reopened;
+            check(saveProject(file,scene,error) && loadProject(file,reopened,error) && loadProject(file,reopened,error) &&
+                  compare(reopened),"cached colour tiles and actual blocks survive reopen");
+        }
         auto graph = surface();
         {
             CreationState original;

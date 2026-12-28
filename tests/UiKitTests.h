@@ -25,6 +25,15 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                     kind: "color_blocks"
                     ink: WB.Theme.accent
                 }
+                WB.MappingPresetBar {
+                    objectName: "standaloneMapping"
+                    width: 218
+                    currentId: "m"
+                    entries: [{id:"m",name:"Cliff"}]
+                    property string result
+                    onSaveRequested: name => result=name
+                    onApplyRequested: graphId => result=graphId
+                }
                 WB.SurfaceLayerBar {
                     objectName:"standaloneSurface"
                     width:218
@@ -195,6 +204,16 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
         check(mappingIcon && !mappingIcon->property("outline").toString().isEmpty(),"standalone material glyph");
         mappingIcon->setProperty("kind","bridge_mask");
         check(!mappingIcon->property("outline").toString().isEmpty(),"standalone area glyph");
+        auto *mappingPanel=standalone->findChild<QQuickItem *>("standaloneMapping");
+        auto *mappingTitle=standalone->findChild<QQuickItem *>("mappingTitle");
+        auto *mappingSave=standalone->findChild<QQuickItem *>("mappingSave");
+        auto *mappingApply=standalone->findChild<QQuickItem *>("mappingApply");
+        check(mappingPanel && mappingTitle && mappingApply && mappingSave && !mappingSave->isEnabled(),"mapping needs a name");
+        mappingTitle->setProperty("text","  Ridge  ");
+        check(mappingSave->isEnabled() && QMetaObject::invokeMethod(mappingSave,"clicked") &&
+              mappingPanel->property("result").toString()=="Ridge","standalone mapping save");
+        check(QMetaObject::invokeMethod(mappingApply,"clicked") && mappingPanel->property("result").toString()=="m",
+              "standalone mapping resolves id");
         auto *surfaceBar=standalone->findChild<QQuickItem *>("standaloneSurface");
         auto *applyLayer=standalone->findChild<QQuickItem *>("surfaceApply");
         auto *layerScope=standalone->findChild<QQuickItem *>("layerScope");

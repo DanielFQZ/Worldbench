@@ -162,7 +162,17 @@ inline void studioModelChecks() {
         auto wet=quick(5);
         require(wet[mid]>wet[mid-w/2] && wet[mid+2]>wet[mid],"wetness gathers downhill");
         p={{"wetModel",1}};
-        require(colorFields("moisture",op,bitmapCacheGeneration()) && out==wet,"direct and linked soil water match");
+        require(colorFields("moisture",op,bitmapCacheGeneration()) && out[0]>wet[0] && out[mid]>wet[mid],
+                "endpoint spacing and boundary slopes differ between drainage modes");
+        const double baseWet=out[mid];
+        p["metersPerBlock"]=20;
+        colorFields("moisture",op,bitmapCacheGeneration());
+        require(out[mid]<baseWet,"physical catchment area changes with sample scale");
+        fill(c,0);rain=&c;
+        colorFields("moisture",op,bitmapCacheGeneration());
+        require(flat(0),"zero precipitation excludes independent flow");
+        require(quick(5)[mid]>0,"embedded rainfall retains a dry soil floor");
+        rain=nullptr;
         require(quick(5,{{"moisture",.05}})[mid]<wet[mid],"lower moisture dries the soil");
         fill(c,.5);rain=&c;
         require(quick(5)[mid]<wet[mid],"rainfall changes local drainage");
@@ -209,8 +219,39 @@ inline void studioModelChecks() {
         const auto red=rgb(out[mid]);
         require(qRed(red)>68 && qGreen(red)==91 && qBlue(red)==165,"stain acts on independent RGB channels");
         p={{"field",0}};op.mask=nullptr;op.get=ports;
+        auto finish=[&](QString opName,QJsonObject parameters) {
+            p=parameters;
+            require(colorFields(opName,op,bitmapCacheGeneration()) && error.isEmpty(),"finishing operation");
+        };
+        fill(a,.25);
+        finish("palette",{{"contrast",1},{"colorA",0},{"colorB",0xffffff},{"component",5},{"alphaA",0},{"alphaB",1}});
+        require(flat(.005),"alpha follows the local contrast of the ramp");
+        finish("palette",{{"contrast",-1},{"colorA",0},{"colorB",0xffffff},{"component",5},{"alphaA",0},{"alphaB",1}});
+        require(flat(.495),"negative contrast opens both ends");
+        fill(a,.5);
+        finish("palette",{{"colorA",0},{"colorB",0xffffff},{"component",1}});
+        require(rgb(out[mid])==qRgb(128,128,128),"encoded RGB midpoint");
+        finish("palette",{{"colorA",0},{"colorB",0xffffff},{"component",1},{"linearLight",1}});
+        require(rgb(out[mid])==qRgb(188,188,188),"linear-light RGB midpoint");
+        fill(a,.5);
+        finish("equalize",{{"equalizationMode",3}});
+        require(flat(0),"adaptive equalization maps a constant to zero");
+        finish("equalize",{{"equalizationMode",2}});
+        require(flat(1),"normalized fixed equalization maps a constant to one");
+        fill(a,.2);a[mid]=.8;
+        finish("equalize",{{"equalizationMode",1}});
+        require(out[mid]==1 && out[0]==0,"two-level normalization");
+        fill(a,0);a[mid]=1;
+        finish("blur",{{"blurMode",3},{"radius",.5},{"units",2}});
+        require(out[mid]>.4 && out[mid]<1 && out[mid-1]>0 && nearlyEqual(out[mid-1],out[mid+1]),
+                "fractional pyramid radius preserves a symmetric fine-scale core");
+        op.mask=&mask;fill(mask,1);mask[mid]=0;
+        finish("blur",{{"blurMode",3},{"radius",8},{"units",2}});
+        require(out==a,"masked samples cannot bleed into the pyramid");
+        op.mask=nullptr;
         const auto savedBudget=op.available;
         op.available=1;
+        p={{"field",0}};
         require(colorFields("quick_texture",op,bitmapCacheGeneration()) && !error.isEmpty(),"drainage respects graph memory limit");
         op.available=savedBudget;error.clear();
     }

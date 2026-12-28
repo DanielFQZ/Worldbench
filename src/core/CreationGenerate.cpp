@@ -4,6 +4,8 @@
 #include "NbtPayload.h"
 #include "World.h"
 #include "SceneSurface.h"
+#include "TerrainColor.h"
+#include <chrono>
 #include "WorldCreation.h"
 #include <map>
 #include <QHash>
@@ -572,13 +574,21 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
     };
     // Scatter now consumes the resolved paint pass. Invalidate both when dependencies cross layers.
     const bool composited=std::any_of(w.creation.volumes.begin(),w.creation.volumes.end(),[](const auto &v){
-        return v.scope!="polygon" || v.excludeVegetation || v.foundation;
+        return v.excludeVegetation || v.foundation;
     }) || std::any_of(w.creation.graphs.begin(),w.creation.graphs.end(),[](const auto &g) {
         return std::any_of(g.nodes.begin(),g.nodes.end(),[](const auto &n){
             return n.type=="final_weight" || n.type=="excluded" || n.type=="foundation_mask";
         });
     });
+    int neighborRadius=1;
+    bool globalField=false;
+    for(const auto &graph:w.creation.graphs)if(graph.enabled)for(const auto &n:graph.nodes) {
+        if(n.type=="scene_wetness" || n.type=="scene_quick")globalField=true;
+        if(n.type=="shore_distance")neighborRadius=64;
+        if(n.type=="shoulder_mask")neighborRadius=std::max(neighborRadius,3);
+    }
     if(composited){reuseScatter=false;reuseMaterials=false;terrainDirty={};}
+    if(globalField && !terrainDirty.isEmpty()){reuseScatter=false;reuseMaterials=false;terrainDirty={};}
     const bool repaintOnly = reuseScatter && !reuseMaterials;
     if (repaintOnly) reuseScatter = false;
     bool placingManual = false;
@@ -1215,7 +1225,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 };
                 includeChanges(old.heights,out->heights);
                 includeChanges(out->heights,old.heights);
-                terrainDirty.adjust(-1,-1,1,1); // Slope reads neighbouring columns.
+                terrainDirty.adjust(-neighborRadius,-neighborRadius,neighborRadius,neighborRadius);
             }
             const bool localMaterials = !terrainDirty.isEmpty() && w.generated && w.generated->materialRuns;
             const QRect scatterDirty = terrainDirty; // Painting may expand this to whole 64x64 pages below.
@@ -1253,18 +1263,20 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 }
             }
             size_t surfaceArea=0;
-            bool biomePaint=false;
+            bool biomePaint=false, mappedPaint=false;
             for(auto &v:w.creation.volumes) if(v.enabled && v.visible) {
                 auto g=std::find_if(w.creation.graphs.begin(),w.creation.graphs.end(),[&](auto &g){return g.id==v.graphId;});
                 if(g!=w.creation.graphs.end() && g->enabled && std::any_of(g->nodes.begin(),g->nodes.end(),
                     [](auto &n){return n.type=="output_surface";})) {
-                    for (const auto &node:g->nodes)
+                    for (const auto &node:g->nodes) {
                         biomePaint |= node.type=="output_surface" && node.parameters["biome"].toInt()>0;
+                        mappedPaint |= node.type=="color_blocks";
+                    }
                     auto rect=layerBounds(w,v).toAlignedRect().intersected({w.originX,w.originZ,w.width,w.depth});
                     if(!rect.isEmpty())surfaceArea+=size_t(rect.width())*rect.height();
                 }
             }
-            const bool tiled=biomePaint || surfaceArea>250000 || (cached && !w.generated->paint.empty());
+            const bool tiled=mappedPaint || biomePaint || surfaceArea>250000 || (cached && !w.generated->paint.empty());
             // A dense surface lives outside voxel pages. Preserve object cells,
             // owner indices and reservations when only these paint tiles change.
             const bool canShare = (tiled || surfaceArea == 0) && w.generated && w.generated->procedural &&
@@ -1394,6 +1406,58 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 auto g=libraryGraph(w.creation,v.graphId);
                 if(g && g->enabled) foundations.push_back({&v,PcgVolumeMask(v),v.orientation().inverted()});
             }
+            // Hydrology is shared by both passes and crosses paint pages. A
+            // histogram, in contrast, belongs to its particular terrain binding.
+            terrain::Grid sceneHeight, sceneWet, quickWet, sceneRank;
+            QString rankSource;
+            const auto fieldBudget=terrainMemoryBudget(physicalMemoryBytes(),15);
+            const auto fieldSize=size_t(w.width)*w.depth;
+            auto prepareField=[&](terrain::Grid &field,int plane,bool embedded,const QString &source) {
+                if(!field.empty() && (plane!=6 || source==rankSource))return;
+                if(fieldSize*32>fieldBudget)throw std::runtime_error("场景汇流与均衡超出内存预算，请减少场景面积");
+                const bool rank=plane==6;
+                if(rank)rankSource=source;
+                const bool elevation=sceneHeight.empty();
+                if(elevation)sceneHeight.resize(fieldSize);
+                terrain::Grid wear,talus;
+                bool hasWear=false,hasTalus=false;
+                if(rank)for(const auto &i:w.heights.instances) {
+                    if(i.libraryOnly || !i.enabled || (!source.isEmpty() && i.id!=source))continue;
+                    hasWear|=bool(i.material[3]);
+                    hasTalus|=bool(i.material[5]);
+                }
+                if(hasWear)wear.resize(fieldSize);
+                if(hasTalus)talus.resize(fieldSize);
+                if(elevation || hasWear || hasTalus)for(int z=w.originZ;z<w.originZ+w.depth;++z) {
+                    if(!(z&31))checkpoint(10,"采样场景高程与过程蒙版");
+                    for(int x=w.originX;x<w.originX+w.width;++x) {
+                        const auto k=w.column(x,z);
+                        if(elevation)sceneHeight[k]=float(height(x,z)-World::MinY)/(World::MaxY-World::MinY);
+                        if(!hasWear && !hasTalus)continue;
+                        const auto values=terrainChannelsAt(w.heights.instances,x,z,source);
+                        if(hasWear)wear[k]=float(values[12]);
+                        if(hasTalus)talus[k]=float(values[14]);
+                    }
+                }
+                const QJsonObject params{{"field",plane},{"wetModel",1},{"metersPerBlock",1.}};
+                std::atomic_bool stop=false;
+                QString why;
+                field.resize(fieldSize);
+                const terrain::Op op{w.width,w.depth,stop,params,[&](const char *name)->const terrain::Grid* {
+                    if(hasWear && QByteArrayView(name)=="wear")return &wear;
+                    if(hasTalus && QByteArrayView(name)=="talus")return &talus;
+                    return nullptr;
+                },&sceneHeight,nullptr,field,fieldBudget-6*fieldSize*sizeof(float),why,
+                    World::MinY,World::MaxY,w.seaLevel,1.,1.,double(World::MaxY-World::MinY)};
+                auto job=std::async(std::launch::async,[&] {
+                    return terrain::colorFields(embedded?"quick_texture":"moisture",op,0);
+                });
+                try {
+                    while(job.wait_for(std::chrono::milliseconds(50))!=std::future_status::ready)
+                        checkpoint(10,rank?"均衡场景过程蒙版":"计算跨区场景湿度");
+                } catch(...) {stop=true; throw;}
+                if(!job.get() || !why.isEmpty())throw std::runtime_error(why.toStdString());
+            };
             for (int phase = 0; phase < 2; ++phase) {
                 if (phase == 1 && canShare && repaintOnly) break;
                 if (phase == 1 && !probe && localMaterials && !reuseMaterials && !repaintOnly &&
@@ -1522,6 +1586,20 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                         const bool sceneFields=std::any_of(plan.instructions.begin(),plan.instructions.end(),[](const auto &n){
                             return n.op==PcgInstruction::Op::SceneFeature || n.op==PcgInstruction::Op::SceneQuick || bool(n.subgraph);
                         });
+                        bool useWet=false,useQuick=false,useRank=false,geometryFields=false;
+                        auto dependencies=[&](auto &&self,const PcgPlan &part)->void {
+                            for(const auto &node:part.instructions) {
+                                if(node.subgraph)self(self,*node.subgraph);
+                                useWet|=node.type=="scene_wetness";
+                                useQuick|=node.type=="scene_quick" && node.value<0;
+                                useRank|=node.type=="scene_quick" && node.b<0;
+                                geometryFields|=node.op==PcgInstruction::Op::SceneFeature && node.args[0]>=4;
+                            }
+                        };
+                        dependencies(dependencies,plan);
+                        if(useWet)prepareField(sceneWet,5,false,{});
+                        if(useQuick)prepareField(quickWet,5,true,{});
+                        if(useRank)prepareField(sceneRank,6,true,volume.sourceId);
                         const bool useColor=std::any_of(plan.instructions.begin(),plan.instructions.end(),[](const auto &n){
                             return n.isColor() || n.type=="has_color" || n.type=="contribution" || bool(n.subgraph);
                         });
@@ -1568,7 +1646,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 PcgSample sample{double(x), double(z), double(h), useBase ? double(w.heights.base(index)) : 0.,
                                      0., local.x() - .5 - volume.min.x(), local.z() - .5 - volume.min.z(),
                                      mask, volume.seed, 1, nullptr};
-                                if (useSlope) {
+                                if (useSlope && !sceneFields) {
                                     sample.gradientX = (ground(std::min(x+1,w.originX+w.width-1),z) -
                                                         ground(std::max(x-1,w.originX),z))*.5;
                                     sample.gradientZ = (ground(x,std::min(z+1,w.originZ+w.depth-1)) -
@@ -1580,6 +1658,10 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                     auto at=[&](int dx,int dz){return ground(std::clamp(x+dx,w.originX,w.originX+w.width-1),
                                                                          std::clamp(z+dz,w.originZ,w.originZ+w.depth-1));};
                                     sceneRelief(sample,at(-1,0),at(1,0),at(0,-1),at(0,1));
+                                    if(useWet)sample.sceneMoisture=sceneWet[index];
+                                    if(useQuick)sample.quickMoisture=quickWet[index];
+                                    if(useRank)sample.processRank=sceneRank[index];
+                                    if(!geometryFields)return sample;
                                     sample.edited=w.heights[index]!=w.heights.base(index) ||
                                         (w.heights.foundation && w.heights.foundation->heights.get(index)!=0);
                                     if(!sample.edited)for(const auto &i:w.heights.instances) {
@@ -1690,7 +1772,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 }
                                 paint.push_back(std::move(m));
                             }
-                            struct Hit { int x, z, h, output, choice, depth, eighths; uint8_t weight; };
+                            struct Hit { int x, z, h, output, choice, depth, eighths; uint8_t weight; QRgb baseColor; };
                             const int width = x1-x0;
                             std::vector<std::vector<float>> fields(plan.instructions.size());
                             int stripOrigin = 0;
@@ -1775,7 +1857,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                                 if(!eighths)continue;
                                             }
                                             const int depth=eighths?(eighths+7)/8:surfaceDepth(instruction,values,m.depth);
-                                            hits.push_back({x,z,int(sample.height),i,which,depth,eighths,uint8_t(qRound(255*value*sample.mask))});
+                                            hits.push_back({x,z,int(sample.height),i,which,depth,eighths,uint8_t(qRound(255*value*sample.mask)),m.mapping?QRgb(values[instruction.t]):0u});
                                         }
                                     }
                                 }
@@ -1786,7 +1868,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                     if (!choice.resolved) choice.resolved = block(choice.name);
                                     return *choice.resolved;
                                 };
-                                for (const auto &[x,z,h,index,which,depth,eighths,weight] : hits) {
+                                for (const auto &[x,z,h,index,which,depth,eighths,weight,baseColor] : hits) {
                                     if(composited) {
                                         auto &page=marks[GeneratedCreation::tileKey(x-w.originX,z-w.originZ)];
                                         if(!page)page=std::make_unique<Page>();
@@ -1804,7 +1886,10 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                         if (!tile) tile=std::make_shared<GeneratedCreation::PaintTile>();
                                         if (m.biome && (x&3)==2 && (z&3)==2)
                                             tile->biomes[(((z-w.originZ)&63)>>2)*16+(((x-w.originX)&63)>>2)] = uint8_t(m.biome);
-                                        auto &head=tile->heads[GeneratedCreation::tileIndex(x-w.originX,z-w.originZ)];
+                                        const int offset=GeneratedCreation::tileIndex(x-w.originX,z-w.originZ);
+                                        if (baseColor && tile->baseColors.empty()) tile->baseColors.resize(4096);
+                                        if (!tile->baseColors.empty()) tile->baseColors[offset]=baseColor;
+                                        auto &head=tile->heads[offset];
                                         tile->layers.push_back({int16_t(h),int16_t(depth),top,under,head});
                                         head=uint32_t(tile->layers.size());
                                     } else {

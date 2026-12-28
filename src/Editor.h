@@ -39,6 +39,7 @@ class Editor : public QObject {
     Q_PROPERTY(bool canUndoPendingTransform READ canUndoPendingTransform NOTIFY placementChanged)
     Q_PROPERTY(bool canResumeTerrainTransform READ canResumeTerrainTransform NOTIFY placementChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY placementChanged)
+    Q_PROPERTY(int surfaceView READ surfaceView WRITE setSurfaceView NOTIFY surfaceViewChanged)
     Q_PROPERTY(bool meshBusy READ meshBusy NOTIFY meshStatusChanged)
     Q_PROPERTY(QString terrainUpdateStatus READ terrainUpdateStatus NOTIFY meshStatusChanged)
     Q_PROPERTY(bool exportBusy READ exportBusy NOTIFY changed)
@@ -370,6 +371,7 @@ class Editor : public QObject {
     Q_INVOKABLE void endCreationTransform(bool cancel = false);
     Q_INVOKABLE QVariantList rangeDependencies(const QString &id) const;
     QVariantList pcgGraphs() const;
+    Q_INVOKABLE QVariantList mappingGraphs() const;
     QVariantList pcgVolumes() const;
     QVariantList structureAssets() const;
     QVariantList assetPresets() const;
@@ -449,6 +451,8 @@ class Editor : public QObject {
     }
     bool canUndo() const { return m_cursor > 0 || canUndoPendingTransform(); }
     bool canRedo() const { return m_pendingStrokes.empty() && m_cursor < int(m_history.size()); }
+    int surfaceView() const {return m_surfaceView;}
+    void setSurfaceView(int mode);
     bool meshBusy() const {
         return !m_pendingStrokes.empty() || m_meshActive || !m_dirty.empty() || m_farDirty || m_interactiveMesh ||
                (m_scene && m_scene->provisional);
@@ -510,6 +514,7 @@ class Editor : public QObject {
     void mcpActivityChanged();
     void creationProgressChanged();
     void placementChanged();
+    void surfaceViewChanged();
     void meshStatusChanged();
     void shortcutsChanged();
     void languageChanged();
@@ -772,11 +777,14 @@ class Editor : public QObject {
     std::vector<QRect> m_farRegions;
     QRect m_selection;
     bool m_selectionOnly = false;
+    int m_surfaceView=0;
     QTimer m_meshTimer;
     QFutureWatcher<std::shared_ptr<wb::MeshScene>> m_meshWatcher;
     QThreadPool m_surfaceWorkers;
     QFutureWatcher<wb::ExportResult> m_exportWatcher;
     struct AssetResult {
+        std::shared_ptr<wb::World> mapped;
+        uint64_t revision=0;
         std::shared_ptr<const wb::AssetLibrary> library;
         std::vector<std::shared_ptr<const wb::BlockModel>> models;
         QString error;

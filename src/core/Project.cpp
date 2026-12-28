@@ -158,11 +158,11 @@ bool restorePaint(World &w,const QString &path) {
     in>>count;
     if(!count || count>65536)return false;
     for(quint32 n=0;n<count;++n) {
-        quint32 id=0,layers=0;
-        in>>id>>layers;
+        quint32 id=0,layers=0,colors=0;
+        in>>id>>layers>>colors;
         if(in.status()!=QDataStream::Ok || id>=65536 || (id%256)*64>=uint32_t(w.width) ||
             (id/256)*64>=uint32_t(w.depth) || data->paint.contains(id) || layers>4194304 ||
-            16640ll+16ll*layers>f.bytesAvailable())return false;
+            (colors && colors!=4096) || 16640ll+16ll*layers+4ll*colors>f.bytesAvailable())return false;
         auto tile=std::make_shared<GeneratedCreation::PaintTile>();
         if(in.readRawData(reinterpret_cast<char*>(tile->heads.data()),16384)!=16384)return false;
         if(in.readRawData(reinterpret_cast<char*>(tile->biomes.data()),256)!=256)return false;
@@ -175,6 +175,10 @@ bool restorePaint(World &w,const QString &path) {
             const auto &a=tile->layers[j];
             if(a.previous>j || a.top<World::MinY || a.top>=World::MaxY || a.depth<1 || a.depth>64 ||
                a.surface>=w.palette.size() || a.under>=w.palette.size())return false;
+        }
+        if(colors) {
+            tile->baseColors.resize(colors);
+            if(in.readRawData(reinterpret_cast<char*>(tile->baseColors.data()),4*colors)!=4*colors)return false;
         }
         data->paint.emplace(id,std::move(tile));
     }
@@ -196,10 +200,12 @@ void storePaint(const World &w,const QString &path) {
     auto number=[&](quint32 i){i=qToBigEndian(i);return put(QByteArrayView(reinterpret_cast<char*>(&i),4));};
     if(!number(quint32(w.generated->paint.size())))return;
     for(const auto &[id,tile]:w.generated->paint) {
-        if(!number(id)||!number(quint32(tile->layers.size())) ||
+        const auto colors=tile->baseColors.size();
+        if((colors && colors!=4096) || !number(id) || !number(quint32(tile->layers.size())) || !number(quint32(colors)) ||
            !put(QByteArrayView(reinterpret_cast<const char*>(tile->heads.data()),16384)) ||
            !put(QByteArrayView(reinterpret_cast<const char*>(tile->biomes.data()),256)) ||
-           !put(QByteArrayView(reinterpret_cast<const char*>(tile->layers.data()),qsizetype(tile->layers.size()*16))))return;
+           !put(QByteArrayView(reinterpret_cast<const char*>(tile->layers.data()),qsizetype(tile->layers.size()*16))) ||
+           (colors && !put(QByteArrayView(reinterpret_cast<const char*>(tile->baseColors.data()),qsizetype(colors*4)))))return;
     }
     if(!f.seek(0)||f.write(hash.result())!=32||!f.commit())return;
     auto old=QFileInfo(path).dir().entryInfoList({"*.bin"},QDir::Files|QDir::NoSymLinks,QDir::Time);
@@ -518,7 +524,8 @@ bool decodeProjectMetadata(const QJsonObject &o, World &world, QString &error, P
         if (std::any_of(w.creation.volumes.begin(), w.creation.volumes.end(),
                         [](const auto &v) { return !v.polygon.empty(); }))
             stamp = projectDigest(stamp + "/volume-polygon-v1");
-        cache = paintFile(stamp);
+        // Old tiles cannot reconstruct the continuous colour of a mapped layer.
+        if (stamp.size()==32) cache = paintFile(projectDigest(stamp + "/surface-color-v2"));
     }
     const size_t paletteCount=w.palette.size();
     const bool reused=restorePaint(w,cache);

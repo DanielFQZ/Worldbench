@@ -434,6 +434,21 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
                 check(after["id"] == vid and after["min"] == original_layer["min"] and
                       after["max"] == original_layer["max"],"retain volume when swapping preset "+mode)
             surface_edit("patch",{"kind":"volumes","id":vid,"changes":{"strength":.45,"priority":12,"scope":"scene"}})
+            original_mapping=ready()["creation"]["volumes"][-1]["graphId"]
+            surface_edit("saveMapping",{"id":vid,"name":"   "},True)
+            surface_edit("saveMapping",{"id":vid,"name":"MCP cliff"})
+            saved_map=ready()["creation"]["graphs"][-1]
+            check(saved_map["id"]!=original_mapping,"saved mapping is independent")
+            surface_edit("applyMapping",{"id":vid,"graphId":"missing"},True)
+            surface_edit("applyMapping",{"id":vid,"graphId":saved_map["id"]})
+            new_id=ready()["creation"]["volumes"][-1]["graphId"]
+            check(new_id not in (original_mapping,saved_map["id"]),"mapping copied on apply")
+            for view in [1,2,0]:
+                check(bridge.call("camera",{"surface_view":view})["surface_view"]==view,"switch viewport mode")
+                ready()
+            mutate("undo")
+            check(ready()["creation"]["volumes"][-1]["graphId"]==original_mapping,"mapping undo")
+            mutate("undo")
             snapshot=ready()
             check(snapshot["creation"]["volumes"][-1]["scope"]=="scene","saved scene scope")
             for invalid in [{"strength":2},{"priority":.5},{"scope":"terrain"},{"falloff":0}]:

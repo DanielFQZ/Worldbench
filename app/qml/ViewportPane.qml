@@ -142,6 +142,18 @@ Rectangle {
         Item {
             Layout.fillWidth:true;Layout.fillHeight:true
             VoxelViewport {id:viewport;objectName:"voxelViewport";anchors.fill:parent;editor:root.controller;focus:true}
+            WorkbenchComboBox {
+                objectName:"surfaceViewReturn"
+                visible:editor.surfaceView!==0
+                anchors.right:parent.right
+                anchors.top:parent.top
+                anchors.margins:Theme.panelInset
+                width:Math.min(196,parent.width)
+                z:50
+                model:[qsTr("视口 · 实际场景"),qsTr("视口 · 连续底色"),qsTr("视口 · 方块映射")]
+                currentIndex:editor.surfaceView
+                onActivated: i => editor.surfaceView=i
+            }
             Connections {
                 target:editor
                 function onChanged(){

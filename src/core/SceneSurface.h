@@ -108,4 +108,34 @@ inline QRgb surfaceTone(const World &w,const QString &name) {
     }
     return fallback;
 }
+inline QRgb columnTone(const World &w, int x, int z, int h, bool continuous, QHash<int, QRgb> &swatches) {
+    const int u=x-w.originX, v=z-w.originZ;
+    int b=-1;
+    if (w.generated) {
+        const auto &tiles=w.generated->paint;
+        auto it=tiles.find(GeneratedCreation::tileKey(u,v));
+        if(it!=tiles.end()) {
+            const auto &tile=*it->second;
+            int offset=GeneratedCreation::tileIndex(u,v);
+            if(continuous && !tile.baseColors.empty() && tile.baseColors[offset])
+                return tile.baseColors[offset];
+        }
+        if(const auto *top=w.generated->paintAt(u,h,v))b=int(*top);
+    }
+    if(continuous) {
+        PcgSample s;
+        s.x=x; s.z=z;
+        sampleAlbedo(w,s,{});
+        if(s.albedo>=0)return QRgb(s.albedo);
+    }
+    if(b<0)b=int(w.block(x,h,z));
+    if(b<0 || b>=int(w.palette.size()))return qRgb(96,96,96);
+    if(!swatches.contains(b))swatches[b]=surfaceTone(w,w.palette[b].name);
+    QRgb c=swatches[b];
+    if(b==Grass) {
+        auto rgb=w.grassColor({float(qRed(c)),float(qGreen(c)),float(qBlue(c)),1},x,z);
+        return qRgb(qBound(0,qRound(rgb.x()),255),qBound(0,qRound(rgb.y()),255),qBound(0,qRound(rgb.z()),255));
+    }
+    return c;
+}
 } // namespace wb

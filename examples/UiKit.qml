@@ -46,6 +46,14 @@ WB.WorkbenchWindow {
                 }
             }
         }
+        WB.MappingPresetBar {
+            Layout.fillWidth: true
+            entries: [{name:qsTr("山地"),id:"alpine"}]
+            currentId: "alpine"
+            onViewRequested: mode => viewMode=mode
+            onSaveRequested: name => entries=entries.concat([{name:name,id:String(entries.length)}])
+            onApplyRequested: graphId => currentId=graphId
+        }
         WB.SurfaceLayerBar {
             Layout.fillWidth: true
             layerData: ({scope:"polygon",strength:.7})

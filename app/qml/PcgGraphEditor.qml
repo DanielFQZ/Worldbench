@@ -191,6 +191,7 @@ Rectangle {
          if(key==="blend")return [0,1]
          if(key==="patchSize")return [0,65536]
      }
+     if(terrainMode && key==="metersPerBlock")return [0,100000]
      const range=terrainMode && terrainBounds[type]?.[key]
      return range||[-100000,100000]
  }
@@ -253,7 +254,8 @@ Rectangle {
      const fallback={
          vectorMode:[qsTr("兼容引导图"),qsTr("角度与强度"),qsTr("X / Z 双轴")],
          boundary:[qsTr("钳制"),qsTr("镜像"),qsTr("循环")],
-         blurMode:[qsTr("二维高斯"),qsTr("方向性"),qsTr("保边")],
+         blurMode:[qsTr("二维高斯"),qsTr("方向性"),qsTr("保边"),qsTr("多尺度")],
+         equalizationMode:[qsTr("中秩"),qsTr("固定区间"),qsTr("区间归一"),qsTr("自适应")],
          field:kind==="erode"?[qsTr("冲刷后高度"),qsTr("流量"),qsTr("侵蚀量"),qsTr("沉积量")]:null
      }
      for (const key of Object.keys(Object.assign({},spec.parameters,n.parameters))) {
@@ -306,7 +308,7 @@ Rectangle {
     method:qsTr("混合方法"),reverse:qsTr("交换权重"),invertA:qsTr("反相 A"),invertB:qsTr("反相 B"),absolute:qsTr("绝对差"),
     lineY:qsTr("雪线 Y（格）"),transition:qsTr("过渡宽度（格）"),fallDepth:qsTr("降雪深度（格）"),angleLimit:qsTr("临界角（度）"),
     adhesion:qsTr("附着力 0–1"),travel:qsTr("搬运距离（格）"),thaw:qsTr("热融（格）"),sunMelt:qsTr("日融（格）"),fullCover:qsTr("完全覆盖厚度（格）"),
-    snowLine:qsTr("雪线"),thickness:qsTr("厚度"),drift:qsTr("风力"),depositRate:qsTr("沉积比例"),transport:qsTr("搬运比例"),area:qsTr("汇水面积比"),blurMode:qsTr("平滑模式"),
+    snowLine:qsTr("雪线"),thickness:qsTr("厚度"),drift:qsTr("风力"),depositRate:qsTr("沉积比例"),transport:qsTr("搬运比例"),area:qsTr("汇水面积比"),blurMode:qsTr("平滑模式"),equalizationMode:qsTr("均衡模式"),metersPerBlock:qsTr("每格米数（0 自动）"),
     width:qsTr("海岸带宽度"),range:qsTr("保边阈值"),plateau:qsTr("平台宽度调整"),stepHeight:qsTr("级高 · 0 按级数"),radiusX:qsTr("横向半径 · 0–1"),radiusZ:qsTr("纵向半径 · 0–1"),extend:qsTr("区间外延伸"),linear:qsTr("线性过渡"),rawGradient:qsTr("原始高度差"),inset:qsTr("边界内缩比例"),mode:qsTr("合成方式"),strength:qsTr("强度"),iterations:qsTr("迭代次数 1–32"),talus:qsTr("滑坡阈值"),direction:qsTr("方向（度）"),distance:qsTr("位移距离"),seed:qsTr("随机种子"),centerX:qsTr("中心 X · 0–1"),centerZ:qsTr("中心 Z · 0–1"),warp:qsTr("扰动幅度"),steps:qsTr("阶地级数"),softness:qsTr("柔和度"),probability:qsTr("按权重渐变铺设"),altitude:qsTr("雪线高度"),windDirection:qsTr("来风角度 · 0° 西 / 90° 北"),windDrift:qsTr("迎风积雪下延（格）"),lee:qsTr("背风减雪 · 0–1"),biome:qsTr("群系染色 · 整列"),minSlope:qsTr("起始坡度"),maxSlope:qsTr("最大坡度"),a:qsTr("输入 A"),b:qsTr("输入 B"),t:qsTr("混合权重"),name:qsTr("暴露参数名"),default:qsTr("默认值"),graph:qsTr("内嵌字段子图"),value:qsTr("输入值"),threshold:qsTr("阈值"),block:qsTr("表层方块"),under:qsTr("下层方块"),depth:qsTr("材料深度（格）"),alternatives:qsTr("加权材质"),assets:qsTr("加权结构"),assetId:qsTr("散布资产"),density:qsTr("密度 0–1"),spacing:qsTr("采样格距（最小间距为一半）"),rotation:qsTr("随机朝向"),minScale:qsTr("最小整数缩放"),maxScale:qsTr("最大整数缩放"),embed:qsTr("根部埋入深度"),scale:qsTr("噪声尺度（格）"),octaves:qsTr("噪声层数"),amplitude:qsTr("幅度"),offset:qsTr("偏移"),min:qsTr("下限"),max:qsTr("上限"),feather:qsTr("过渡宽度"),inMin:qsTr("输入下限"),inMax:qsTr("输入上限"),outMin:qsTr("输出下限"),outMax:qsTr("输出上限"),exponent:qsTr("曲线指数"),radius:qsTr("半径"),points:qsTr("蒙版点 [[x,z]]")})
  function node(id){for(let n of graph.nodes||[])if(n.id===id)return n;return null}
  ColumnLayout {

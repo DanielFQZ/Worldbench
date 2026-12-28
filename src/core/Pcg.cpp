@@ -544,14 +544,15 @@ void PcgPlan::evaluateValues(const PcgSample &s, std::vector<double> &values,
         case Op::HasColor:r=s.albedo>=0;break;
         case Op::Coverage:r=s.contribution;break;
         case Op::SceneFeature:{
-            const double f[]={s.curvature,s.roughness,s.drainage,wbcolor::wetness(s.slope/90,s.curvature,s.drainage),
+            const double f[]={s.curvature,s.roughness,s.drainage,
+                s.sceneMoisture>=0?s.sceneMoisture:wbcolor::wetness(s.slope/90,s.curvature,s.drainage),
                 s.road,s.shoulder,s.bridge,s.tunnel,s.foundation,s.edited,s.bed,s.water,s.shoreDistance,s.finalWeight,s.excluded};
             r=f[int(p[0])];break;
         }
         case Op::SceneQuick:{
             const double slope=n.a<0?s.slope/90:std::clamp(a,0.,1.);
-            const double wet=n.value<0?wbcolor::wetness(slope,s.curvature,s.drainage):v;
-            const double process=n.b<0?std::max(s.channels[12],s.channels[14]):b;
+            const double wet=n.value>=0?v:s.quickMoisture>=0?s.quickMoisture:wbcolor::wetness(slope,s.curvature,s.drainage);
+            const double process=n.b>=0?b:s.processRank>=0?s.processRank:std::max(s.channels[12],s.channels[14]);
             r=wbcolor::quick(wet,slope,process,n.t<0?s.curvature:values[n.t],n.tones[0],n.tones[1],n.tones[2]);
             break;
         }

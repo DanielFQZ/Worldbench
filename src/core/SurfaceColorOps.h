@@ -18,7 +18,7 @@ inline double wetness(double slope01,double curvatureSigned,double process01) {
     return saturate((1-smooth(slope01*1.7))*(.1+.32*shade)+.68*saturate(process01));
 }
 inline double saturation(double water,double grade) {
-    return -std::expm1(-std::max(0.,water)/std::max(.0001,grade));
+    return -std::expm1(-std::max(0.,water)/std::max(.0000125,grade));
 }
 inline double precipitation(double amount) {
     const double f=saturate(amount);
@@ -35,6 +35,15 @@ inline Weights weights(double wet,double slope,double rank) {
     const double loose=saturate(rank)*(.8-.45*cliff);
     const double turf=soil*(1-loose);
     return {turf,loose,1.-loose-turf};
+}
+// Symmetric rational contrast shapes each segment in encoded colour space.
+// The centre and both endpoints remain fixed, even for extreme contrast.
+inline double rampFraction(double t,double contrast) {
+    if(!contrast || t<=0 || t>=1)return saturate(t);
+    const double u=std::min(t,1-t);
+    const double b=std::clamp((1-contrast)*.5,.01,.99);
+    const double biased=u*b/std::lerp(1-b,b,2*u);
+    return t<.5?biased:1-biased;
 }
 struct Color { double r,g,b; };
 inline Color normalized(QRgb c) {

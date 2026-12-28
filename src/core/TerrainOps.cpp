@@ -68,7 +68,11 @@ void addTerrainOps(QJsonArray &catalog) {
     add("point_curve","多点曲线","塑形","拖动控制点调整输入与输出。右键删点，可切换分段线性与平滑贝塞尔。",{"value","mask"},
         {{"points",QJsonArray{QJsonArray{0,0},QJsonArray{.32,.18},QJsonArray{.72,.85},QJsonArray{1,1}}},{"interpolation",1}},
         {{"interpolation",QJsonArray{"线性","贝塞尔"}}});
-    add("equalize","均衡化","塑形","使用整张图的累计直方图重排高度。",{"value","mask"},{{"strength",1}});
+    add("equalize","均衡化","塑形","使用整张图的累计直方图重排高度。",{"value","mask"},{{"strength",1},{"equalizationMode",0}},
+        {{"equalizationMode",QJsonArray{"中秩","固定区间","区间归一","自适应"}}});
+    auto equal=catalog.last().toObject();
+    equal["labels"]=QJsonObject{{"equalizationMode","均衡模式"}};
+    catalog.replace(catalog.size()-1,equal);
     add("morph","扩张与收缩","塑形","正半径扩张，负半径收缩。单位为 512 格标准图幅。",{"value","mask"},{{"radius",6}});
     add("flip","翻转","塑形","镜像或交换两个坐标轴。",{"value","mask"},{{"axis",0}},
         {{"axis",QJsonArray{"水平镜像","垂直镜像","交换 X / Z","双轴镜像"}}});
@@ -110,10 +114,10 @@ void addTerrainOps(QJsonArray &catalog) {
         {"value","rain","preserve","hardness","sources"},{{"area",.006},{"cut",.04},{"field",0},{"radius",12}},
         {{"field",QJsonArray{"河网蒙版","下切地形","汇水量","流向","流速","水深","水位","岸距","湿度","冲刷","沉积","湖盆"}}});
     add("moisture","湿度","选区","按汇水、坡度与距水距离估算湿度。可另接水域蒙版。",{"value","rain","water"},
-        {{"area",.006},{"radius",24},{"wetModel",0},{"moisture",.22},{"convergence",0}},
+        {{"area",.006},{"radius",24},{"wetModel",0},{"metersPerBlock",0},{"moisture",.22},{"convergence",0}},
         {{"wetModel",QJsonArray{"河岸与汇水","地形材质湿度"}}});
     auto wet=catalog.last().toObject();
-    wet["labels"]=QJsonObject{{"wetModel","湿度模型"},{"moisture","湿润度"},{"convergence","汇流集中度"}};
+    wet["labels"]=QJsonObject{{"metersPerBlock","每格米数（0 自动）"},{"wetModel","湿度模型"},{"moisture","湿润度"},{"convergence","汇流集中度"}};
     catalog.replace(catalog.size()-1,wet);
 }
 
@@ -152,6 +156,12 @@ bool validateParams(const QString &type,QJsonObject &p,QString &error) {
             last=pair[0].toDouble();
         }
     }
+    if(type=="equalize" && (!range("equalizationMode",0,3,true) || !range("strength",0,1)))
+        return reject("均衡模式或强度无效");
+    if(type=="blur" && !range("blurMode",0,3,true))
+        return reject("平滑模式无效");
+    if((type=="moisture" || type=="quick_texture") && !range("metersPerBlock",0,100000))
+        return reject("每格米数范围为 0 至 100000");
     if(type=="moisture" && (!range("wetModel",0,1,true)||
        (p.value("wetModel").toInt()==1 && (!range("moisture",0,1)||!range("convergence",0,1)))))
         return reject("湿度模型、湿度或汇流集中度无效");

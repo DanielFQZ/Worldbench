@@ -1,3 +1,4 @@
+#include "SceneSurface.h"
 #include "BlockLight.h"
 #include "LiquidSurface.h"
 #include "Mesh.h"
@@ -638,6 +639,46 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
         }
     }
     return result;
+}
+MeshPtr surfaceStudy(const World &w,int cap,bool continuous,const std::atomic_bool &cancel) {
+    auto mesh=std::make_shared<ChunkMesh>();
+    // A bounded, world-aligned height mesh uses the live camera and normal renderer.
+    const int stride=std::max(1,(std::max(w.width,w.depth)-1+cap-2)/(cap-1));
+    const int nx=(w.width-1+stride-1)/stride+1,nz=(w.depth-1+stride-1)/stride+1;
+    auto &vertices=mesh->opaque;
+    vertices.reserve(size_t(nx)*nz);
+    mesh->opaqueIndices.reserve(size_t(nx-1)*(nz-1)*6);
+    QHash<int,QRgb> swatches;
+    std::vector<bool> present(size_t(nx)*nz);
+    for(int j=0;j<nz;++j) {
+        if(cancel.load())return {};
+        int z=w.originZ+std::min(w.depth-1,j*stride);
+        for(int i=0;i<nx;++i) {
+            int x=w.originX+std::min(w.width-1,i*stride);
+            auto index=uint32_t(vertices.size());
+            present[index]=w.hasPartition(x,z);
+            int y=present[index]?w.height(x,z):0;
+            QRgb c=present[index]?columnTone(w,x,z,y,continuous,swatches):0;
+            vertices.push_back({x+.5f,y+1.f,z+.5f,0,1,0,qRed(c)/255.f,qGreen(c)/255.f,qBlue(c)/255.f,1,-1,-1});
+            if(!i || !j || !present[index] || !present[index-1] || !present[index-nx] || !present[index-nx-1])continue;
+            uint32_t a=index-nx-1,b=index-1;
+            mesh->opaqueIndices.insert(mesh->opaqueIndices.end(),{a,b,a+1,a+1,b,b+1});
+        }
+    }
+    for(int j=0;j<nz;++j) {
+        if(cancel.load())return {};
+        for(int i=0;i<nx;++i) {
+            const int k=j*nx+i;
+            auto pos=[&](int t){const auto &v=vertices[present[t]?t:k];return QVector3D(v.x,v.y,v.z);};
+            auto normal=QVector3D::normal(pos(j+1<nz?k+nx:k)-pos(j?k-nx:k),
+                                          pos(i+1<nx?k+1:k)-pos(i?k-1:k));
+            auto &v=vertices[k];
+            if(normal.y()>0) {v.nx=normal.x();v.ny=normal.y();v.nz=normal.z();}
+        }
+    }
+    if(mesh->opaqueIndices.empty())vertices.clear();
+    if(!vertices.empty())bounds(*mesh);
+    return mesh;
 }
 MeshPtr buildTerrainAssetPreview(const TerrainInstance &terrain, int maxSamples) {
     auto mesh = std::make_shared<ChunkMesh>();

@@ -143,11 +143,11 @@ QJsonArray catalog() {
         {"value"});
     add("quick_texture","快速地表材质","合成","湿度和坡度决定色带位置。冲刷与碎石均衡后叠色，局部凸度增强细节。可直接连接自定义色带和湿度。",
         {"value","wear","talus","grassColor","screeColor","rockColor","wetness","rain","gradientColor","erosionColor","mask"},
-        {{"colorA",0x626d43},{"colorB",0xc4ae6c},{"colorC",0xb3c0b8},{"stainStrength",.68},{"detailRadius",0},
+        {{"colorA",0x626d43},{"colorB",0xc4ae6c},{"colorC",0xb3c0b8},{"stainStrength",.68},{"metersPerBlock",0},{"detailRadius",0},
         {"moisture",.22},{"slopeInfluence",.38},{"emphasis",.24},{"talusMix",.4},{"reliefDetail",1},{"pigmentVariation",1}});
     auto texture=result.last().toObject();
     texture["labels"]=QJsonObject{{"wetness","湿度覆盖"},{"rain","降水"},{"gradientColor","色带颜色"},{"erosionColor","侵蚀颜色"},
-        {"mask","合成蒙版覆盖"},{"stainStrength","冲刷叠色强度"},{"detailRadius","起伏半径（格，0 自动）"}};
+        {"mask","合成蒙版覆盖"},{"stainStrength","冲刷叠色强度"},{"metersPerBlock","每格米数（0 自动）"},{"detailRadius","起伏半径（格，0 自动）"}};
     texture["outputs"]=QJsonArray{"value","field1","field2","field3","field4","field5","field6","field7","field8"};
     texture["outputTypes"]=QJsonArray{"color","weight","weight","weight","weight","weight","weight","weight","weight"};
     texture["outputLabels"]=QJsonArray{"地表底色","草地权重","碎石权重","岩石权重","合成蒙版","湿度","均衡蒙版","色带坐标","局部凸度"};
@@ -202,7 +202,7 @@ QJsonArray catalog() {
     extend({"aspect"},{{"field",0}},{},{{"field",QJsonArray{"坡向匹配","有效坡面","下坡 X","下坡 Z"}}});
     extend({"morph"},{{"operation",0},{"units",0}},{},{{"operation",QJsonArray{"按符号","开运算","闭运算"}},
            {"units",QJsonArray{"标准图幅","世界格","像素"}}});
-    extend({"blur"},{{"units",1}},{},{{"blurMode",QJsonArray{"二维高斯","方向性","保边"}},
+    extend({"blur"},{{"units",1}},{},{{"blurMode",QJsonArray{"二维高斯","方向性","保边","多尺度"}},
            {"units",QJsonArray{"标准图幅","世界格","像素"}}});
     extend({"terrace"},{{"layers",1}},{"density"});
     extend({"strata"},{{"layers",3}});
@@ -478,9 +478,9 @@ struct Raster {
                 nodes[key]["parameters"]=params;
                 return key;
             };
-            const auto damp=reduction("field5",{"value","rain","wetness"},{"moisture","convergence"});
+            const auto damp=reduction("field5",{"value","rain","wetness"},{"moisture","convergence","metersPerBlock"});
             const auto rank=reduction("field6",{"value","wear","talus","mask"},{"talusMix"});
-            const auto relief=reduction("field8",{"value"},{"detailRadius"});
+            const auto relief=reduction("field8",{"value"},{"detailRadius","metersPerBlock"});
             if(ports.contains("field4"))reduction("field4",{"value","wear","talus","mask"},{"talusMix"});
             auto apply=[&](const QString &key,int plane) {
                 auto &in=inputs[key];

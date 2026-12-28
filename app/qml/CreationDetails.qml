@@ -102,6 +102,19 @@ ColumnLayout {
    text:qsTr("恢复矩形");onClicked:root.patch("polygon",[])
   }
  }
+  MappingPresetBar {
+   Layout.leftMargin:12;Layout.rightMargin:12
+   visible:reference.range && !!root.detailsData.surfaceMaterial
+   objectName:"surfaceMappingBar"
+   Layout.fillWidth:true
+   currentId:root.detailsData.graphId||""
+   entries:visible ? (editor.pcgGraphs,editor.mappingGraphs()) : []
+   viewMode:editor.surfaceView
+   onViewRequested: mode => editor.surfaceView=mode
+   onSaveRequested: name => editor.creationEdit("saveMapping",{id:root.objectId,name:name})
+   onApplyRequested: graph => editor.creationEdit("applyMapping",{id:root.objectId,graphId:graph})
+  }
+
  Repeater {
   model:root.objectKind==="volumes"?[{key:"min",name:qsTr("范围下界")},{key:"max",name:qsTr("范围上界")},{key:"rotation",name:qsTr("旋转（度）")}]:root.objectKind==="presets"?[{key:"position",name:qsTr("位移")},{key:"rotation",name:qsTr("旋转（Y 轴90°步进）")},{key:"scale",name:qsTr("整数缩放 / 负值镜像")}]:[]
   delegate:ColumnLayout {

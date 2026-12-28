@@ -15,6 +15,7 @@
 #include <QSaveFile>
 #include "core/RenderSupport.h"
 #include "core/TerrainSurface.h"
+#include "core/SceneSurface.h"
 #include <QBuffer>
 #include <QClipboard>
 #include <QDir>
@@ -506,6 +507,10 @@ Editor::Editor(QObject *parent)
         // Move all model pointers into the world. Only the intentional default
         // library cache may retain a pack after its last user releases it.
         auto result = m_assetWatcher.future().takeResult();
+        if(result.mapped && result.revision!=m_revision) {
+            result.library.reset();
+            result.error="工程已变化，请重新载入资源";
+        }
         if (!result.library) {
             emit failure(result.error);
             m_status = "资源载入失败，保留原资源";
@@ -514,6 +519,10 @@ Editor::Editor(QObject *parent)
             if (m_restoringAssets) m_meshTimer.start();
             emit resourceLoadFinished(false);
             return;
+        }
+        if(result.mapped) {
+            m_world.generated=std::move(result.mapped->generated);
+            m_world.palette=std::move(result.mapped->palette);
         }
         m_world.assets = result.library;
         m_world.resourcePaths = result.library->sources;
@@ -2309,7 +2318,7 @@ QString Editor::terrainUpdateStatus() const {
 }
 std::set<int> Editor::desiredChunks() const {
     std::set<int> result;
-    if (m_inspectionOnly || !m_exactPreviewEnabled)
+    if (m_surfaceView || m_inspectionOnly || !m_exactPreviewEnabled)
         return result;
     const int nx = m_world.chunksX(), nz = m_world.chunksZ();
     const bool local = m_world.width > 256 || m_world.depth > 256;
@@ -2332,7 +2341,7 @@ void Editor::setPreviewCenter(int x, int z) {
     const int oldX=m_previewX,oldZ=m_previewZ;
     m_previewX = std::clamp(x, m_world.originX, m_world.originX + m_world.width - 1);
     m_previewZ = std::clamp(z, m_world.originZ, m_world.originZ + m_world.depth - 1);
-    if (!m_exactPreviewEnabled || m_inspectionOnly || (m_world.width<=256 && m_world.depth<=256) ||
+    if (m_surfaceView || !m_exactPreviewEnabled || m_inspectionOnly || (m_world.width<=256 && m_world.depth<=256) ||
         ((oldX-m_world.originX)/16==(m_previewX-m_world.originX)/16 &&
          (oldZ-m_world.originZ)/16==(m_previewZ-m_world.originZ)/16))
         return;
@@ -2341,6 +2350,13 @@ void Editor::setPreviewCenter(int x, int z) {
     m_meshTimer.start();
     emit meshStatusChanged();
 }
+void Editor::setSurfaceView(int mode) {
+    if(mode<0 || mode>2 || mode==m_surfaceView || m_inspectionOnly)return;
+    m_surfaceView=mode;
+    dirtyAll();
+    emit surfaceViewChanged();
+}
+
 void Editor::dirtyAll() {
     if (m_meshCancel)
         m_meshCancel->store(true);
@@ -2770,7 +2786,7 @@ void Editor::startMesh() {
                                                regions = std::move(regions), cancel, completed, patchSize,
                                                colorPages = m_jobColorPages, colorColumns = m_jobColorColumns,
                                                interactive, brushPreview, previewCenter, inspection, surfaceWorkers,
-                                               terrainIds, moveOffset]() mutable {
+                                               terrainIds, moveOffset, surfaceView=m_surfaceView]() mutable {
         QElapsedTimer timer;
         timer.start();
         auto next = std::make_shared<wb::MeshScene>();
@@ -2799,6 +2815,17 @@ void Editor::startMesh() {
         next->partitions = snapshot.heights.partitions;
         next->seaSurface = wb::liquidSurface(snapshot.seaLevel);
         try {
+            if (surfaceView && !inspection) {
+                const int cap=std::clamp(int(std::sqrt(double(memoryBudget)/128.)),64,1025);
+                auto mesh=wb::surfaceStudy(snapshot,cap,surfaceView==1,*cancel);
+                if(!mesh)return std::shared_ptr<wb::MeshScene>{};
+                next->chunks={mesh};
+                next->chunkIds={0};
+                next->vertices=mesh->opaque.size();
+                next->bufferBytes=next->vertices*sizeof(wb::Vertex)+mesh->opaqueIndices.size()*4;
+                next->buildMilliseconds=timer.elapsed();
+                return next;
+            }
             if (inspection && !snapshot.heights.instances.empty()) {
                 auto mesh = wb::buildTerrainAssetPreview(snapshot.heights.instances.front(), 385);
                 next->chunks = {mesh};

@@ -42,3 +42,4 @@ WorkbenchTextArea 1.0 WorkbenchTextArea.qml
 OutlinerRow 1.0 OutlinerRow.qml
 AssetLinkBar 1.0 AssetLinkBar.qml
 SurfaceLayerBar 1.0 SurfaceLayerBar.qml
+MappingPresetBar 1.0 MappingPresetBar.qml

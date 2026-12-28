@@ -1,4 +1,5 @@
 #include "TerrainColor.h"
+#include "TerrainFinishing.h"
 #include "SurfaceColorOps.h"
 #include <QFileInfo>
 #include <QColor>
@@ -179,7 +180,10 @@ bool composite(const QString &type,const Op &o) {
         case 5:z=x+y-x*y;break;
         case 6:z=x+y-.5;break;
         case 8:z=(x+y)*.5;break;
-        case 9:z=y==0?0:x/y;break;
+        case 9:
+            z=y==0?0:x/y;
+            if(color && z>1)z=std::log(z);
+            break;
         case 10:z=std::abs(x-y);break;
         case 11:z=.5+.5*(x-y);break;
         case 12:z=x+2*(y-.5);break;
@@ -207,21 +211,28 @@ double gradeAt(const Op &o,int x,int z) {
     return std::hypot(gx,gz)*std::abs(o.rise);
 }
 
-// Count higher neighbours before routing water down every descending edge.
-// A cell enters the queue exactly once, after receiving all its contributions.
-// Flat cells retain local rainfall. No arbitrary ordering breaks ties.
-bool soilWater(const Op &o,const Grid *rain,const Grid *water) {
+// When no physical scale was supplied, preserve the pre-existing normalized
+// vertical coordinate system with a mountain range spanning 3.3 km.
+double metersPerBlock(const Op &o) {
+    const double explicitScale=o.num("metersPerBlock");
+    return explicitScale>0?explicitScale:3300./std::max(1.,std::abs(o.rise));
+}
+// Process water only when all descending inflows have arrived. Equal
+// elevations do not exchange water, so no arbitrary ordering breaks ties.
+bool soilWater(const Op &o,const Grid *rain,const Grid *water,bool embedded) {
     const size_t count=o.out.size();
     if(!o.room(count*(sizeof(int)+sizeof(uint8_t))))return false;
-    const double focus=unit(o.num("convergence"));
+    const double focus=embedded?0:unit(o.num("convergence"));
     const double moisture=unit(o.num("moisture",.22));
-    const double pitch=std::sqrt(o.dx*o.dz);
     const double diagonal=std::hypot(o.dx,o.dz);
-    // Unitless rainfall per contour width. The area/width conversion uses
-    // cell centres, while the terrain gradient spans the two world endpoints.
-    const double width=pitch*std::sqrt((1.-1./std::max(2,o.w))*(1.-1./std::max(2,o.h)));
-    const double rainRate=.001125+.071*std::expm1(moisture*8*std::log(2.));
-    const double wetScale=rainRate*width/std::max(1.,std::abs(o.rise));
+    const double scale=metersPerBlock(o);
+    const double contour=finish::samplePitch(o)*scale;
+    // Convert the rainfall response of a normalized slider to a water
+    // column per sample, then route this column in catchment space.
+    const double rainRate=std::lerp(.001,16.,(std::exp2(8*moisture)-1)/255.);
+    const double wetScale=std::exp(1.)*rainRate*contour/8000.;
+    const double dx=o.dx*(embedded && o.w>1?1.-1./o.w:1.);
+    const double dz=o.dz*(embedded && o.h>1?1.-1./o.h:1.);
     const auto &heights=*o.src;
     std::vector<uint8_t> upstream(count);
     std::vector<int> queue;
@@ -236,7 +247,8 @@ bool soilWater(const Op &o,const Grid *rain,const Grid *water) {
         if(!(k%4096) && o.stop.load())return false;
         neighbors(k,[&](int i,double) {upstream[k]+=heights[i]>heights[k];});
         if(!upstream[k])queue.push_back(k);
-        o.out[k]=float(wbcolor::precipitation(.03+.97*unit(readAt(rain,k,1.))));
+        const double f=unit(readAt(rain,k,1.));
+        o.out[k]=float(wbcolor::precipitation(embedded?std::lerp(.03,1.,f):f));
     }
     for(size_t next=0;next<queue.size();++next) {
         if(!(next%4096) && o.stop.load())return false;
@@ -245,9 +257,9 @@ bool soilWater(const Op &o,const Grid *rain,const Grid *water) {
         double shares[8],total=0;
         neighbors(k,[&](int i,double spacing) {
             if(heights[i]>=heights[k])return;
-            const double d=(double(heights[k])-heights[i])*pitch/spacing;
+            const double d=(double(heights[k])-heights[i])*8000./(scale*spacing);
             receivers[n]=i;
-            shares[n]=d*((1-focus)+focus*sq(d*o.rise/pitch));
+            shares[n]=d*std::lerp(1.,sq(d),focus);
             total+=shares[n++];
         });
         if(n) {
@@ -261,7 +273,14 @@ bool soilWater(const Op &o,const Grid *rain,const Grid *water) {
     }
     o.map([&](int k,int x,int z,double,double,double) {
         if(readAt(water,k)>0)return 1.;
-        return wbcolor::saturation(wetScale*o.out[k],gradeAt(o,x,z));
+        // Embedded shading uses one-sided endpoint derivatives. Independent
+        // drainage extends the boundary sample and retains its half gradient.
+        const double spanX=embedded && (x==0 || x==o.w-1)?dx:2*dx;
+        const double spanZ=embedded && (z==0 || z==o.h-1)?dz:2*dz;
+        const double gx=(o.at(x+1,z)-o.at(x-1,z))/spanX;
+        const double gz=(o.at(x,z+1)-o.at(x,z-1))/spanZ;
+        const double grade=std::hypot(gx,gz)*std::abs(o.rise);
+        return wbcolor::saturation(wetScale*o.out[k],std::max(grade,.0000125));
     },false);
     return !o.stop.load();
 }
@@ -270,70 +289,24 @@ bool processRank(const Op &o,Grid &ranks,int plane,double blend) {
     const auto *wear=o.get("wear"),*talus=o.get("talus");
     if(!o.mask&&!wear&&!talus)return true;
     const bool raw=plane==4;
-    constexpr int bins=65536;
-    if(!raw && !o.room(bins*sizeof(unsigned)+sizeof(float)*o.out.size()))return false;
+    if(!raw && !o.room(257*sizeof(double)+sizeof(float)*o.out.size()))return false;
     if(!raw)ranks.resize(o.out.size());
     Grid &signal=raw?o.out:ranks;
-    std::vector<unsigned> counts(raw?0:bins);
-    const auto bin=[](double v){return int(std::sqrt(unit(v))*(bins-1)+.5);};
     for(int k=0;k<int(signal.size());++k) {
         if(!(k%16384)&&o.stop.load())return false;
         const double loose=unit(readAt(talus,k)),cut=unit(readAt(wear,k));
         const double value=o.mask?unit((*o.mask)[k]):!wear?blend*loose:cut>0?std::pow(cut,1-blend*loose):0.;
         signal[k]=float(value);
-        if(!raw)++counts[bin(signal[k])];
     }
-    if(raw)return true;
-    // Anchor a non-uniform process at its lowest occupied level. Excluding
-    // that entire tie keeps sparse backgrounds neutral at any coverage.
-    const auto floorBin=std::find_if(counts.begin(),counts.end(),[](unsigned n){return n!=0;});
-    if(floorBin==counts.end())return true;
-    if(*floorBin<signal.size())*floorBin=0;
-    for(int i=1;i<bins;++i)counts[i]+=counts[i-1];
-    const double inv=1./counts.back();
-    for(int k=0;k<int(signal.size());++k) {
-        if(!(k%16384)&&o.stop.load())return false;
-        signal[k]=float(counts[bin(signal[k])]*inv);
-    }
-    return true;
-}
-
-// Three separable sliding-box passes approximate a Gaussian at constant
-// cost per sample, independent of the world radius. Fractional outer taps
-// avoid sudden jumps when the preview resolution crosses a whole cell.
-bool soften(const Op &o,Grid &values,Grid &scratch,double sigma) {
-    auto sweep=[&](const Grid &src,Grid &dst,int n,int stride,int lines,int jump,double pitch) {
-        if(o.stop.load())return;
-        const double variance=sq(sigma/pitch)/3.;
-        const int r=std::min(n-1,int(std::sqrt(.25+3*variance)-.5));
-        const double edge=std::clamp((variance-r*(r+1.)/3.)*(2*r+1)/(2*std::max(1.e-9,sq(r+1.)-variance)),0.,1.);
-        const double inv=1./(2*r+1+2*edge);
-        bands(n,lines,[&](int first,int last) {
-            for(int j=first;j<last && !o.stop.load();++j) {
-                auto at=[&](int i){return src[j*jump+stride*std::clamp(i,0,n-1)];};
-                double sum=0;
-                for(int t=-r;t<=r;++t)sum+=at(t);
-                for(int i=0;i<n;++i) {
-                    dst[j*jump+stride*i]=float((sum+edge*(at(i-r-1)+at(i+r+1)))*inv);
-                    sum+=double(at(i+r+1))-at(i-r);
-                }
-            }
-        });
-    };
-    for(int i=0;i<3;++i) {
-        sweep(values,scratch,o.w,1,o.h,o.w,o.dx);
-        sweep(scratch,values,o.h,o.w,o.w,1,o.dz);
-    }
-    return !o.stop.load();
+    return raw || finish::equalize(o,signal,1);
 }
 
 bool relief(const Op &o,Grid &bend,size_t occupied) {
     const size_t bytes=sizeof(float)*o.out.size();
-    if(!o.room(occupied+3*bytes))return false;
+    if(!o.room(occupied+2*bytes))return false;
     bend.resize(o.out.size());
-    const double range=std::abs(o.rise);
     const double radius=o.num("detailRadius");
-    const double footprint=radius>0?radius:std::max(.01,range/40.);
+    const double footprint=radius>0?radius:85./metersPerBlock(o);
     const double fx=sq(6*footprint/o.dx),fz=sq(6*footprint/o.dz);
     bands(o.w,o.h,[&](int first,int last) {
         for(int z=first;z<last && !o.stop.load();++z)
@@ -345,10 +318,10 @@ bool relief(const Op &o,Grid &bend,size_t occupied) {
             }
     });
     if(o.stop.load())return false;
-    Grid scratch(bend.size());
-    if(!soften(o,bend,scratch,footprint*.1))return false;
+    const double width=footprint/finish::samplePitch(o);
+    if(!finish::soften(o,bend,width/14,occupied+bytes))return false;
     Grid wide=bend;
-    if(!soften(o,wide,scratch,footprint*1.6))return false;
+    if(!finish::soften(o,wide,width,occupied+2*bytes))return false;
     for(size_t i=0;i<bend.size();++i) {
         if(!(i%16384)&&o.stop.load())return false;
         bend[i]=.5f*(bend[i]+wide[i]);
@@ -356,7 +329,7 @@ bool relief(const Op &o,Grid &bend,size_t occupied) {
     return true;
 }
 
-void surfaceTexture(const Op &o,int plane) {
+void surfaceTexture(const Op &o,int plane,bool embedded) {
     if(o.stop.load())return;
     if(!o.src) {o.error="地表材质分析需要连接高度";return;}
     if(!(o.dx>0 && o.dz>0)) {o.error="地表采样间距无效";return;}
@@ -366,7 +339,7 @@ void surfaceTexture(const Op &o,int plane) {
     if(plane!=4 && plane!=6 && plane!=8) {
         if(wet) {
             o.map([&](int k,int,int,double,double,double){return unit((*wet)[k]);},false);
-        } else if(!soilWater(o,rain,o.get("water")))return;
+        } else if(!soilWater(o,rain,o.get("water"),embedded))return;
         if(plane==5)return;
     }
     Grid ranks,bend;
@@ -406,6 +379,17 @@ void surfaceTexture(const Op &o,int plane) {
 
 bool colorFields(const QString &type,const Op &o,uint64_t bitmapGeneration) {
     const int field=int(o.num("component",1));
+    if(type=="blur" && o.num("blurMode")==3) {
+        finish::blur(o);
+        return true;
+    }
+    if(type=="equalize" && o.num("equalizationMode")>0) {
+        if(o.src) {
+            o.out=*o.src;
+            finish::equalize(o,o.out,int(o.num("equalizationMode")),o.mask,unit(o.num("strength",1)));
+        }
+        return true;
+    }
     if(type=="image_input") {
         auto token=o.params.value("bitmap").toString();
         if(token.isEmpty()){o.error="请为图像输入节点指定 PNG";return true;}
@@ -431,7 +415,7 @@ bool colorFields(const QString &type,const Op &o,uint64_t bitmapGeneration) {
         return true;
     }
     if(type=="quick_texture" || (type=="moisture" && o.num("wetModel")==1)) {
-        surfaceTexture(o,type=="moisture"?5:int(o.num("field")));
+        surfaceTexture(o,type=="moisture"?5:int(o.num("field")),type=="quick_texture");
         return true;
     }
     if(type!="palette" && type!="select_color")return false;
@@ -444,7 +428,7 @@ bool colorFields(const QString &type,const Op &o,uint64_t bitmapGeneration) {
     const double tolerance=unit(o.num("tolerance")),soft=std::max(.0001,o.num("feather"));
     const bool select=type=="select_color";
     const int preset=int(o.num("colors"));
-    const double contrast=std::clamp(o.num("contrast"),-.99,.99);
+    const double contrast=std::clamp(o.num("contrast"),-1.,1.);
     const int space=int(o.num("space"));
     const bool linear=o.num("linearLight")!=0;
     const double alphaA=unit(o.num("alphaA",1)),alphaB=unit(o.num("alphaB",1));
@@ -454,24 +438,20 @@ bool colorFields(const QString &type,const Op &o,uint64_t bitmapGeneration) {
             const double dr=std::abs(qRed(color)-qRed(start))/255.;
             const double dg=std::abs(qGreen(color)-qGreen(start))/255.;
             const double db=std::abs(qBlue(color)-qBlue(start))/255.;
-            double d=std::sqrt((sq(dr)+sq(dg)+sq(db))/3.);
+            double d=std::sqrt(sq(dr)+sq(dg)+sq(db));
             if(space) {
                 const QColor x(color),y(start);
                 if(space==1) {
-                    const double delta=std::abs(x.hsvHueF()-y.hsvHueF());
-                    d=x.hsvHueF()<0||y.hsvHueF()<0?double(x.hsvHueF()!=y.hsvHueF()):2*std::min(delta,1.-delta);
+                    const double delta=std::abs(std::max(0.f,x.hsvHueF())-std::max(0.f,y.hsvHueF()));
+                    d=std::min(delta,1.-delta);
                 } else if(space==2)d=std::abs(x.hsvSaturationF()-y.hsvSaturationF());
                 else d=std::abs(x.valueF()-y.valueF());
             }
             return 1-unit((d-tolerance)/soft);
         }
         double f=unit(v);
-        if(contrast!=0) {
-            const double edge=std::min(f,1-f);
-            const double mapped=.5*std::pow(2*edge,(1+contrast)/(1-contrast));
-            f=f<.5?mapped:1-mapped;
-        }
-        if(field==5)return std::lerp(alphaA,alphaB,preset==1?0.:f);
+        const double whole=f;
+        double lower=0,upper=1;
         QRgb a=start,b=end;
         if(preset==1)f=0;
         else if(preset==4 && !ramp.empty()) {
@@ -482,14 +462,19 @@ bool colorFields(const QString &type,const Op &o,uint64_t bitmapGeneration) {
             } else {
                 const auto prev=next-1;
                 a=prev->second;b=next->second;
-                f=(f-prev->first)/(next->first-prev->first);
+                lower=prev->first;
+                upper=next->first;
+                f=(f-lower)/(upper-lower);
             }
         } else if(preset==2||preset==3) {
             static constexpr QRgb stops[][4]={{0x103958,0x558955,0xbba975,0xffffff},
                 {0x1a0f22,0x831b16,0xff7305,0xffedab}};
             const int i=std::min(2,int(f*3));
             a=stops[preset-2][i];b=stops[preset-2][i+1];f=f*3-i;
+            lower=i/3.;upper=(i+1)/3.;
         }
+        f=wbcolor::rampFraction(f,contrast);
+        if(field==5)return std::lerp(alphaA,alphaB,contrast==0 && preset!=1?whole:std::lerp(lower,upper,f));
         auto mix=[&](int l,int h){
             if(!linear)return qRound(std::lerp(double(l),double(h),f));
             auto decode=[](double c){c/=255;return c<=.04045?c/12.92:std::pow((c+.055)/1.055,2.4);};

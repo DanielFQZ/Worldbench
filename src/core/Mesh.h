@@ -161,6 +161,7 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &world, uint64_t 
                                                    std::vector<MeshScene::Cluster> *clusters = nullptr,
                                                    const MeshScene *previous = nullptr,
                                                    const QString &onlyPlacement = {}, uint64_t objectBudget = 0);
+MeshPtr surfaceStudy(const World &w,int cap,bool continuous,const std::atomic_bool &cancel);
 MeshPtr buildTerrainAssetPreview(const TerrainInstance &terrain, int maxSamples = 129);
 using PreviewTints = std::map<std::tuple<int, int, int>, QVector3D>;
 // Isolated previews use their own voxel sampler. Keep only resources needed

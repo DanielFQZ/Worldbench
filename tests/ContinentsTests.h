@@ -1,6 +1,7 @@
 #pragma once
 #include "core/Project.h"
 #include "core/TerrainOps.h"
+#include "core/TerrainErosion.h"
 #include <QSaveFile>
 #include <QElapsedTimer>
 #include <QSettings>
@@ -472,7 +473,43 @@ void checkMap(const World &w,QString folder) {
     check(map.save(folder+"/height.png"),"save height evidence");
 }
 
+// A closed hollow is not a level drain. With particles disabled the
+// deposition field should respect the same symmetry as the basin.
+inline void basinChecks() {
+    using namespace wb::terrain;
+    constexpr int n=67,c=n/2;
+    Grid bed(n*n),out(n*n);
+    for(int z=0;z<n;++z)for(int x=0;x<n;++x) {
+        const int u=x-c,v=z-c;
+        bed[z*n+x]=float(.15+.65*(u*u+v*v)/(2.*c*c));
+    }
+    std::atomic_bool stop=false;
+    QString error;
+    QJsonObject settings{{"iterations",3},{"particleShare",0},{"strength",.5},
+                         {"featureScale",10},{"bedStrength",.3},{"transport",.4},
+                         {"depositRate",.3},{"pathLength",8}};
+    const SnowScale scale{1,1,80,0};
+    Op op{n,n,stop,settings,[](const char*)->const Grid*{return nullptr;},&bed,nullptr,
+          out,1ull<<24,error,0,80,0,1,1,80};
+    auto solve=[&](int field) {
+        settings["field"]=field;
+        check(erodeWorld("erode",op,scale) && error.isEmpty(),"closed hollow erosion");
+        return out;
+    };
+    const auto surface=solve(0),cut=solve(2),fill=solve(3);
+    check(fill[c*n+c]>0 && surface[c*n+c]>bed[c*n+c],"sediment reaches the closed low point");
+    double deviation=0,total=0;
+    for(int z=0;z<n;++z)for(int x=0;x<n;++x) {
+        const int k=z*n+x;
+        check(std::abs(surface[k]-bed[k]+cut[k]-fill[k])<1.e-6,"bed and sediment exchange disagree");
+        deviation+=std::abs(fill[k]-fill[z*n+n-1-x]);
+        total+=fill[k];
+    }
+    check(total>0 && deviation<total*.005,"a symmetric basin acquired directional streaks");
+}
+
 void run(const QString &folder,int side) {
+    basinChecks();
     QTemporaryDir settings;
     check(settings.isValid()&&QDir().mkpath(folder),"isolated scratch directory");
     QSettings::setDefaultFormat(QSettings::IniFormat);

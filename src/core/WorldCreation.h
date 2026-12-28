@@ -439,6 +439,7 @@ struct PcgSample {
     double road=0, shoulder=0, bridge=0, tunnel=0, foundation=0, edited=0;
     double bed=0, water=0, shoreDistance=64, finalWeight=0, excluded=0;
     double albedo=-1, contribution=0;
+    double sceneMoisture=-1, quickMoisture=-1, processRank=-1;
 };
 struct PcgPlan;
 struct PcgInstruction {
@@ -551,6 +552,8 @@ struct GeneratedCreation {
         // One horizontal biome sample per Minecraft 4x4 quart, repeated vertically.
         std::array<uint8_t,256> biomes{};
         std::vector<Layer> layers;
+        // Optional transient input of the winning color mapper. Never persisted in block runs.
+        std::vector<uint32_t> baseColors;
     };
     using PaintTiles=std::unordered_map<int,std::shared_ptr<PaintTile>>;
     PaintTiles paint;
