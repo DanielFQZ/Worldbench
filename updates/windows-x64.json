@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.3.0-pre.6",
+      "tag_name": "v1.3.0-pre.7",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.6",
-      "body": "本次预览增加可编辑的快速地表材质。选中彩色节点能在原山体上看颜色，可单独调整草地、碎石和岩石，再把对应权重交给方块和散布规则。\n\n- 柏林噪波增加风格、首层与多尺度控制，更新流水侵蚀、热力风化和积雪。\n- 冲刷、沉积、碎石覆盖独立输出。底色预览与实际方块分开，导出保留游戏方块。\n- 建议先复制旧工程再构建。旧图会使用更新后的算法，结果可能改变。峰位、沉积和雪深仍有差异。\n\nWindows x64 用户可从软件内检查预览更新，或选择安装器、便携 ZIP。稳定版仍为 1.2.0。",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.7",
+      "body": "### 把调好的整座山放到新场景\n\n选中地形，用「另存为新资产」保存节点、地表材质和植被范围。可以选择是否带上局部雕刻。进入新场景后，从项目库拖入成品。修改一个实例不会自动改掉其他场景。需要共享修改时，用「应用到源资产」，再到目标实例手动还原。\n\n### 分层材质和地貌\n\n- 地形图支持自定义色带、图层增删排序和混合。命名蒙版能接入地表材质和植被散布，权重图可导出四通道 PNG。\n- 调整快速地表材质的坡面着色、冲刷响应和细节，改善流水侵蚀的斜纹及热风化的碎石分布。\n- 加入无外部资源时的红岩地貌方块预览与 Java 1.20.1 导出。\n\n旧图在重新构建时采用新版算法。建议先复制工程，尤其是没有来源记录的旧实例。地形生成位置、冲刷和高分辨率碎石仍有差异。组合范围随平移移动，旋转和缩放后请检查范围。稳定版仍为 1.2.0。\n",
       "assets": [
         {
-          "name": "Worldbench-1.3.0-pre.6-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.6/Worldbench-1.3.0-pre.6-setup.exe",
-          "size": 51947648,
-          "digest": "sha256:2089d609ac95703edf40e65aee0ace5c434a59b89906f73c0324efa1c1f13ea4"
+          "name": "Worldbench-1.3.0-pre.7-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.7/Worldbench-1.3.0-pre.7-setup.exe",
+          "size": 51986304,
+          "digest": "sha256:9ee3c539185aeeb1abaa2690397be4138cf9bc459d0375e54430d969cc2546f2"
         },
         {
-          "name": "Worldbench-1.3.0-pre.6-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.6/Worldbench-1.3.0-pre.6-win-x64.zip",
-          "size": 67436591,
-          "digest": "sha256:2532c41b5bc0d9cf1a8cb833091246782193f2cc89c163dbc12bf22742ee26cb"
+          "name": "Worldbench-1.3.0-pre.7-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.7/Worldbench-1.3.0-pre.7-win-x64.zip",
+          "size": 67494943,
+          "digest": "sha256:01f0cbea053708cd666a0a490e36b4e633c8632b9012972cbfc927638db320d2"
         }
       ]
     }
