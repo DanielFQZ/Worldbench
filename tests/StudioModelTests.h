@@ -183,6 +183,14 @@ inline void studioModelChecks() {
             fill(mask,value);quick(6);
             require(flat(1),"connected constant receives a single inclusive rank");
         }
+        for(double bottom:{0.,.2}) {
+            for(int k=0;k<w*h;++k)mask[k]=float(k<w?bottom:.8);
+            quick(6);
+            require(out[0]==0 && out[w]==1,"small tied floor and majority plateau have distinct ranks");
+        }
+        for(int k=0;k<w*h;++k)mask[k]=.2f+.3f*(k%3);
+        quick(6);
+        require(out[0]==0 && std::abs(out[1]-.5)<.01 && out[2]==1,"three plateaus span the rank interval");
         fill(mask,0);mask[mid]=.7f;
         quick(6);require(out[mid]==1 && out[mid-1]==0,"isolated fragments preserve zero background");
         for(int k=0;k<w*h;++k)mask[k]=float(k%w)/32.f;

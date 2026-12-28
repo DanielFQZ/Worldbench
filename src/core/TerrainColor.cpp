@@ -8,6 +8,7 @@
 #include <QImageReader>
 #include <QSettings>
 #include <QUuid>
+#include <algorithm>
 #include <mutex>
 
 namespace wb::terrain {
@@ -283,9 +284,11 @@ bool processRank(const Op &o,Grid &ranks,int plane,double blend) {
         if(!raw)++counts[bin(signal[k])];
     }
     if(raw)return true;
-    // A connected constant has one inclusive percentile. Separate a sparse
-    // zero background so a few bright flecks cannot paint the whole world.
-    if(counts[0]<signal.size() && counts[0]>signal.size()/2)counts[0]=0;
+    // Anchor a non-uniform process at its lowest occupied level. Excluding
+    // that entire tie keeps sparse backgrounds neutral at any coverage.
+    const auto floorBin=std::find_if(counts.begin(),counts.end(),[](unsigned n){return n!=0;});
+    if(floorBin==counts.end())return true;
+    if(*floorBin<signal.size())*floorBin=0;
     for(int i=1;i<bins;++i)counts[i]+=counts[i-1];
     const double inv=1./counts.back();
     for(int k=0;k<int(signal.size());++k) {

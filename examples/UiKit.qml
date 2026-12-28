@@ -34,6 +34,18 @@ WB.WorkbenchWindow {
         anchors.margins: WB.Theme.panelInset
         anchors.topMargin: heading.height + WB.Theme.panelGap
         spacing: WB.Theme.rowGap
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: WB.Theme.rowGap
+            Repeater {
+                model: ["scene_color","scene_quick","color_ramp","color_layers","color_blocks","road_mask","bridge_mask","river_bed"]
+                delegate: WB.NodeGlyph {
+                    required property string modelData
+                    kind: modelData
+                    ink: WB.Theme.accent
+                }
+            }
+        }
         WB.SurfaceLayerBar {
             Layout.fillWidth: true
             layerData: ({scope:"polygon",strength:.7})

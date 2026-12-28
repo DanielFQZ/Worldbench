@@ -20,6 +20,11 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                 width: 256; height: 400
                 property int forgotten: 0
                 property int trashed: 0
+                WB.NodeGlyph {
+                    objectName: "standaloneMappingGlyph"
+                    kind: "color_blocks"
+                    ink: WB.Theme.accent
+                }
                 WB.SurfaceLayerBar {
                     objectName:"standaloneSurface"
                     width:218
@@ -186,6 +191,10 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
         check(trash->isEnabled() && QMetaObject::invokeMethod(trash, "click") &&
               standalone->property("forgotten").toInt()==1 && standalone->property("trashed").toInt()==1,
               "available files have a separate delete request");
+        auto *mappingIcon=standalone->findChild<QQuickItem *>("standaloneMappingGlyph");
+        check(mappingIcon && !mappingIcon->property("outline").toString().isEmpty(),"standalone material glyph");
+        mappingIcon->setProperty("kind","bridge_mask");
+        check(!mappingIcon->property("outline").toString().isEmpty(),"standalone area glyph");
         auto *surfaceBar=standalone->findChild<QQuickItem *>("standaloneSurface");
         auto *applyLayer=standalone->findChild<QQuickItem *>("surfaceApply");
         auto *layerScope=standalone->findChild<QQuickItem *>("layerScope");
