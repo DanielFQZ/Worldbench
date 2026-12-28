@@ -15,6 +15,15 @@ int main() {
         check(!acceptsDesktopToken({4096, false, true}), "low integrity shell rejected");
         const auto own = context(GetCurrentProcess());
         check(own.valid, "actual current token readable");
+        // A private desktop used for UI regressions has no Explorer. Attach
+        // only this windowless test thread to the interactive shell desktop.
+        // This does not switch the visible desktop or change the input focus.
+        const auto original=GetThreadDesktop(GetCurrentThreadId());
+        HDESK shellDesktop=nullptr;
+        if(!GetShellWindow()) {
+            shellDesktop=OpenDesktopW(L"Default",0,FALSE,DESKTOP_READOBJECTS | DESKTOP_ENUMERATE);
+            check(shellDesktop && SetThreadDesktop(shellDesktop),"attach to shell desktop for launch checks");
+        }
         DWORD pid = 0; GetWindowThreadProcessId(GetShellWindow(), &pid);
         HANDLE shell = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
         check(shell != nullptr, "desktop shell discoverable");
@@ -22,6 +31,10 @@ int main() {
         check(acceptsDesktopToken(desktop), "actual Explorer token is medium and non elevated");
         std::wstring error;
         if (!needsDesktopLaunch(own)) check(ensureDesktopUser(error) == Result::Continue, "normal startup remains in same process");
+        if(shellDesktop) {
+            check(SetThreadDesktop(original)!=FALSE,"restore private desktop");
+            CloseDesktop(shellDesktop);
+        }
         std::cout << "PASS " << count << " startup checks; integrity=" << own.integrity << " elevated=" << own.elevated << "\n";
     } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }
