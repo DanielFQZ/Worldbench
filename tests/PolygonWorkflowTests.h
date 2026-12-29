@@ -367,7 +367,26 @@ static void polygonWorkflow(Editor &ed,QQuickWindow *window) {
                       "keyboard opens the block catalog from palette");
                 QTest::keyClick(window,Qt::Key_Escape);
                 settle();
+                check(QMetaObject::invokeMethod(group,"activated",Q_ARG(int,4)),"choose desert group");
+                settle();
+                auto *swatch=graph->findChild<QQuickItem *>("candidateColor");
+                check(swatch && palette->property("effectiveRule").toInt()==4,"desert rule follows group");
+                palette->setProperty("selected",11);
+                swatch->setProperty("text","#111111");
+                check(QMetaObject::invokeMethod(swatch,"editingFinished"),"commit gravel colour");
+                settle();
+                check(palette->property("group").toInt()==6 && palette->property("rule").toInt()==4,
+                      "desert rule preserved after customising swatch");
+                const auto desert=ed.world().creation;
+                auto *reset=graph->findChild<QQuickItem *>("resetHabitatRule");
+                check(reset && QMetaObject::invokeMethod(reset,"click"),"reset independent rule");
+                settle();
+                check(palette->property("effectiveRule").toInt()==0,"custom rule reset");
+                ed.undo();settle();
+                check(ed.world().creation==desert,"one undo restores the desert palette");
+                ed.redo();settle();ed.undo();settle();
                 graph->setVisible(false);
+                ed.undo();settle();ed.undo();settle();
                 ed.undo();settle();
                 check(ed.world().creation==beforePalette,"undo palette without changing selected polygon");
             }

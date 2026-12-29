@@ -498,6 +498,22 @@ inline void naturalModelChecks() {
         for(int z=0;z<side;++z)for(int x=0;x<side;++x)
             require(std::abs(alongX[z*side+x]-alongZ[x*side+z])<1.e-5,"talus transfer depends on axis order");
 
+        // On a long, initially planar cliff debris can enter the slope
+        // before a receiving pocket has formed. Retain all the material.
+        p={{"iterations",16},{"repose",34.},{"production",.33},{"strength",.55},
+           {"creep",0},{"depositRate",1},{"applyDisplacement",0}};
+        for(int z=0;z<side;++z)for(int x=0;x<side;++x)
+            heights[z*side+x]=float((side-1-x)/64.);
+        const SnowScale cliff{.625,.625,64,0};
+        const auto slide=solve("weather",cliff);
+        double balance=0,foot=0;
+        for(int i=0;i<side*side;++i) {
+            const double moved=(slide[i]-heights[i])*cells.weight(i);
+            balance+=moved;
+            if(i%side>side*3/4)foot+=moved;
+        }
+        require(foot>0 && std::abs(balance)<2.e-4,"steep planar slide lost its receiving slope or mass");
+
         // The catchment floor depends on relief. Adding an altitude
         // offset alone must leave the pattern of incision unchanged.
         surface(0,false);

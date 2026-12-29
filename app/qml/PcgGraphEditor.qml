@@ -240,9 +240,10 @@ Rectangle {
      if(!out)return []
      return [{block:out.block||"minecraft:stone"}].concat((out.alternatives||[]).map(e=>({block:e.block})))
  }
- function changePalette(id,group,candidates) {
+ function changePalette(id,group,candidates,rule) {
      const g=clone(),n=g.nodes.find(node=>node.id===id)
      if(!n)return
+     n.parameters.habitatRule=rule
      n.parameters.paletteGroup=group
      n.parameters.candidates=candidates
      save(g)
@@ -276,7 +277,7 @@ Rectangle {
          if (["uiX","uiY","graph","points","shapes","bitmap","definition"].includes(key)) continue
          if (kind==="scene_quick" && ["low","middle","high"].includes(key)) continue
          if (kind==="color_ramp" && key==="stops") continue
-         if (kind==="color_blocks" && ["paletteGroup","candidates"].includes(key)) continue
+         if (kind==="color_blocks" && ["paletteGroup","habitatRule","candidates"].includes(key)) continue
          if (kind==="quick_texture" && ["colorA","colorB","colorC"].includes(key)) continue
          if (kind==="palette" && (key==="stops" ||
              (n.parameters.colors===4 && (key==="colorA" || key==="colorB")))) continue

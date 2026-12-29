@@ -437,10 +437,15 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             original_mapping=ready()["creation"]["volumes"][-1]["graphId"]
             palette_graph=next(g for g in ready()["creation"]["graphs"] if g["id"]==original_mapping)
             mapper=next(n for n in palette_graph["nodes"] if n["type"]=="color_blocks")
-            mapper["parameters"].update(paletteGroup=6,metric=1,smoothRadius=1,preserveSlope=26,
+            mapper["parameters"].update(paletteGroup=6,habitatRule=4,metric=1,smoothRadius=1,preserveSlope=26,
                 candidates=[dict(block="minecraft:stone",color=0x907655),dict(block="minecraft:grass_block")])
             surface_edit("graph",palette_graph)
             palette_rev=ready()["revision"]
+            for invalid_rule in [-2,1,3,6,4.2,"4",True,None]:
+                mapper["parameters"]["habitatRule"]=invalid_rule
+                surface_edit("graph",palette_graph,True)
+                check(ready()["revision"]==palette_rev,"invalid terrain rule is atomic")
+            mapper["parameters"]["habitatRule"]=4
             mapper["parameters"]["candidates"][0]["color"]=0x1000000
             surface_edit("graph",palette_graph,True)
             check(ready()["revision"]==palette_rev,"invalid palette rejected atomically")

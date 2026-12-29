@@ -1791,7 +1791,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 double total = 0;
                                 bool snowLayers = false;
                                 const PcgInstruction *mapping=nullptr;
-                                int group=0, radius=0;
+                                int group=0, rule=0, radius=0;
+                                bool allowArtificial=false;
                                 bool rgb=false, aware=false;
                                 double preserve=32;
                                 int grassIndex=-1;
@@ -1826,6 +1827,10 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                     m.patch=cfg["patchSize"].toDouble();
                                     m.seed=uint32_t(cfg["seed"].toInt())^volume.seed;
                                     m.group=cfg["paletteGroup"].toInt();
+                                    m.rule=paletteRule(cfg);
+                                    // Legacy graphs excluded non-natural entries even with
+                                    // naturalOnly off. Opt in by picking an explicit rule.
+                                    m.allowArtificial=cfg["habitatRule"].toInt(-1)>=0 && !cfg["naturalOnly"].toBool(true);
                                     m.aware=cfg["landformAware"].toBool();
                                     m.rgb=cfg["metric"].toInt()==1;
                                     m.radius=cfg["smoothRadius"].toInt();
@@ -1989,7 +1994,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                                     }
                                                     double distance=target.distance(tone);
                                                     if(m.aware) {
-                                                        const double cost=habitatCost(m.habitatTypes[j],m.group,slope,
+                                                        const double cost=(m.allowArtificial && m.habitatTypes[j]==Habitat::Other)
+                                                            ?0.:habitatCost(m.habitatTypes[j],m.rule,slope,
                                                             sample.channels[9],sample.channels[14],sample.channels[12],
                                                             sample.channels[13],sample.channels[6],shore);
                                                         if(cost>=1)continue;

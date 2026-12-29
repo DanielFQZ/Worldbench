@@ -1532,11 +1532,13 @@ class Renderer final : public QQuickRhiItemRenderer {
     void stageScene(QRhiResourceUpdateBatch *updates) {
         m_missing.clear();
         m_allocationFailed = false;
-        // An editor commit supersedes a provisional drag. Let camera-only
-        // cutouts and continuous brush previews finish to avoid starvation.
+        // Supersede an unfinished upload on undo/redo or a final commit.
+        // Camera-only cutouts share a source revision. Let continuous brush
+        // previews finish while the user edits to avoid starving the display.
         if (m_stagingScene && (!m_requestedScene || m_requestedScene == m_scene ||
             m_stagingScene->epoch != m_requestedScene->epoch ||
-            (m_stagingScene->provisional && !m_requestedScene->provisional))) {
+            (!m_requestedScene->provisional && (m_stagingScene->provisional ||
+                (!m_editingSurface && m_stagingScene->sourceRevision!=m_requestedScene->sourceRevision))))) {
             m_stagingScene.reset();
             m_stageMeshes.clear();
         }

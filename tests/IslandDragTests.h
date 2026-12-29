@@ -1,4 +1,5 @@
 #pragma once
+#include <cmath>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QJsonDocument>
@@ -9,21 +10,40 @@ static void islandDrag(Editor &ed,QQuickWindow *window,const QString &project,co
     check(!out.isEmpty() && QDir().mkpath(out),"island evidence path");
     window->resize(1610,990);
     auto *v=window->findChild<Viewport *>("voxelViewport");
-    // A camera-only LOD refresh has its own counter. Wait for the visible
-    // frame and outstanding edit jobs, not equality with a future LOD.
+    check(v,"island viewport");
+    const auto metrics=v->renderMetrics();
+    // A provisional surface can already have the committed source revision.
+    // Wait for the exact mesh and a subsequent swap, including after undo.
+    struct Presentation {
+        std::atomic_uint64_t mesh{0},source{0};
+        std::atomic_int swaps{0};
+    };
+    const auto shown=std::make_shared<Presentation>();
+    QObject receiver;
+    QObject::connect(window,&QQuickWindow::frameSwapped,&receiver,[metrics,shown] {
+        shown->source=metrics->renderedSourceRevision.load();
+        shown->mesh=metrics->renderedMeshRevision.load();
+        ++shown->swaps;
+    },Qt::DirectConnection);
     auto idle=[&] {
-        const auto start=v->frameCounter()->load();
-        v->update();
+        const int start=shown->swaps;
+        QElapsedTimer elapsed;
+        elapsed.start();
+        qint64 cpu=-1;
         const bool ok=QTest::qWaitFor([&] {
-            return !ed.meshBusy() && !ed.commandBusy() && !ed.assetBusy() && !ed.terrainEditing()
-                && ed.scene() && v->frameCounter()->load()>start;
+            if(ed.meshBusy() || ed.commandBusy() || ed.assetBusy() || ed.terrainEditing() || !ed.scene())
+                return false;
+            if(cpu<0)cpu=elapsed.elapsed();
+            v->update();
+            const auto scene=ed.scene();
+            return !scene->provisional && shown->swaps>start &&
+                shown->mesh==scene->revision && shown->source==scene->sourceRevision &&
+                !metrics->uploadPending && !metrics->uploadFailed;
         },180000);
-        std::cout<<"settled "<<ok<<" meshBusy "<<ed.meshBusy()<<" commandBusy "<<ed.commandBusy()
-                 <<" assetBusy "<<ed.assetBusy()<<" editing "<<ed.terrainEditing()
-                 <<" source "<<(ed.scene()?ed.scene()->sourceRevision:0)<<"/"<<ed.revision()
-                 <<" mesh "<<v->renderMetrics()->renderedMeshRevision.load()<<"/"<<(ed.scene()?ed.scene()->revision:0)
-                 <<std::endl;
-        check(ok,"island scene and renderer settle");
+        std::cout<<"settled "<<ok<<" source "<<shown->source<<"/"<<ed.revision()
+                 <<" mesh "<<shown->mesh<<"/"<<(ed.scene()?ed.scene()->revision:0)
+                 <<" cpu "<<cpu<<" swap "<<elapsed.elapsed()<<std::endl;
+        check(ok,"island authoritative mesh presented");
     };
     check(v && QTest::qWaitFor([&]{return !ed.meshBusy()&&!ed.assetBusy();},30000),"island startup");
     check(ed.open(QUrl::fromLocalFile(project)),"island project opens");
@@ -45,6 +65,7 @@ static void islandDrag(Editor &ed,QQuickWindow *window,const QString &project,co
     const auto initial=current();
     const auto base=ed.world().heights.instances;
     const auto pivot=initial.pivot();
+    const bool stress=qEnvironmentVariableIsSet("WB_ISLAND_STRESS");
     std::cout<<"target "<<initial.name.toStdString()<<" "<<initial.x<<" "<<initial.z<<" "<<initial.width<<"x"<<initial.depth<<" sea "<<ed.seaLevel()<<std::endl;
     v->applyCamera({{"position",QJsonArray{pivot.x()+1520.,2440.,pivot.z()+1520.}},{"yaw",-45},{"pitch",-48}});
     QTest::qWait(1000);
@@ -59,7 +80,10 @@ static void islandDrag(Editor &ed,QQuickWindow *window,const QString &project,co
         return QPointF(p["x"].toDouble(),p["y"].toDouble());
     };
     QJsonArray results;
-    auto gesture=[&](bool vertical,bool cancel,int run) {
+    auto gesture=[&](bool vertical,bool cancel,int run,bool group=false) {
+        const bool longPath=run>=2;
+        const QString other="seam-4096-1";
+        if(group)check(ed.selectSceneNodes({other,id}) && ed.hasMultipleSelection(),"select overlapping islands");
         const QString key=(vertical?"y":"xz")+QString::number(run);
         // Capture only after the initial camera and viewport layout settle.
         QTest::qWait(200);
@@ -71,6 +95,7 @@ static void islandDrag(Editor &ed,QQuickWindow *window,const QString &project,co
                   "resource diagnostics dismissed");
             QTest::qWait(200);
         }
+        idle();
         shot(key+"-before");
         auto o=v->gizmoOverlay();
         check(o["active"].toBool() && o["axes"].toList().size()==3,"selected island handles");
@@ -85,7 +110,9 @@ static void islandDrag(Editor &ed,QQuickWindow *window,const QString &project,co
         const auto a=v->mapToScene(start).toPoint();
         const auto len=o["length"].toDouble();
         check(len>0,"island gizmo scale");
-        const auto delta=vertical?axis(1)*90./len:(axis(0)*-68.+axis(2)*-61.)/len;
+        // The main peak starts 256 blocks east of the seam. Cross it
+        // into the neighbouring 8192 region during the long XZ drags.
+        const auto delta=vertical?axis(1)*90./len:(axis(0)*(longPath?-620.:-68.)+axis(2)*-61.)/len;
         check(delta.manhattanLength()>2,"island projected drag");
         std::cout<<"begin "<<key.toStdString()<<" pixel "<<a.x()<<","<<a.y()<<" movement "<<delta.x()<<","<<delta.y()<<std::endl;
         QTest::mouseMove(window,a,1);
@@ -93,18 +120,35 @@ static void islandDrag(Editor &ed,QQuickWindow *window,const QString &project,co
         check(v->gizmoDragging() && v->gizmoOverlay()["axis"].toInt()==(vertical?1:5),"island handle captures");
         auto pos=a;
         QJsonArray delays;
-        for(int step=1;step<=12;++step) {
-            const auto b=a+(delta*(step/12.)).toPoint();
+        const int steps=longPath?120:12;
+        const auto wave=vertical?QPointF(0,-24):QPointF(0,22);
+        for(int step=1;step<=steps;++step) {
+            const double t=double(step)/steps;
+            const auto b=a+(delta*t+(longPath?std::sin(8*3.141592653589793*t):0.)*wave).toPoint();
             if(b==pos)continue;
             pos=b;
             QElapsedTimer timer;timer.start();
-            auto frame=v->frameCounter()->load();
             QTest::mouseMove(window,b,1);
-            while(v->frameCounter()->load()<=frame && timer.elapsed()<5000)QTest::qWait(1);
-            check(v->frameCounter()->load()>frame,"moving island presents");
+            const auto prev=shown->swaps.load();
+            v->update();
+            while(shown->swaps<=prev && timer.elapsed()<5000)QTest::qWait(1);
+            check(shown->swaps>prev,"moving island presents");
             delays.append(timer.nsecsElapsed()/1.e6);
         }
-        const auto changed=current();
+        auto changed=current();
+        const auto shift=v->groupMoveOffset();
+        if(group) {
+            check(changed==initial && !shift.isNull(),"group preview keeps original transforms");
+            changed.x+=qRound(shift.x());
+            changed.y+=qRound(shift.y());
+            changed.z+=qRound(shift.z());
+        }
+        if(longPath && !vertical) {
+            const auto partitions=ed.world().heights.partitions;
+            check(partitions && partitions->owner(changed.x,changed.z)>=0 &&
+                  partitions->owner(changed.x,changed.z)!=partitions->owner(initial.x,initial.z),
+                  "island crossed into an adjacent partition");
+        }
         const auto readout=v->gizmoOverlay()["readout"].toString();
         std::cout<<key.toStdString()<<" "<<readout.toStdString()<<std::endl;
         check(!readout.isEmpty() && ed.selectedNode()==id && v->gizmoDragging(),"island live readout");
@@ -118,16 +162,20 @@ static void islandDrag(Editor &ed,QQuickWindow *window,const QString &project,co
         QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,pos);
         double commit=timer.nsecsElapsed()/1.e6;
         idle();
-        check(QTest::qWaitFor([&]{
-            v->update();
-            return v->renderMetrics()->renderedSourceRevision.load()>=ed.revision();
-        },90000),"renderer presents released island");
+        check(shown->source==ed.revision(),"renderer presents released island");
         double mesh=timer.nsecsElapsed()/1.e6;
         QTest::qWait(150);
         shot(key+"-after");
         check(!v->gizmoDragging() && current()==(cancel?initial:changed),"island commit or cancel");
         auto expected=base;
-        if(!cancel) for(auto &t:expected)if(t.id==id)t=changed;
+        if(!cancel) for(auto &t:expected) {
+            if(t.id==id)t=changed;
+            if(group && t.id==other) {
+                t.x+=qRound(shift.x());
+                t.y+=qRound(shift.y());
+                t.z+=qRound(shift.z());
+            }
+        }
         check(ed.world().heights.instances==expected,"adjacent landforms unaffected");
         if(!cancel) {
             ed.undo();idle();
@@ -135,6 +183,17 @@ static void islandDrag(Editor &ed,QQuickWindow *window,const QString &project,co
             ed.redo();idle();
             check(ed.world().heights.instances==expected,"redo restores moved island");
             ed.undo();idle();
+            check(shown->source==ed.revision(),"last undo displayed");
+            shot(key+"-undo");
+            if(longPath) {
+                // Issue the next edit while replacement meshes are in flight.
+                ed.redo();
+                check(ed.world().heights.instances==expected,"quick redo pose");
+                ed.undo();
+                idle();
+                check(shown->source==ed.revision(),"quick undo supersedes redo");
+                shot(key+"-quick");
+            }
         }
         check(ed.world().heights.instances==base,"island fixture restored");
         results.append(QJsonObject{{"case",key},{"readout",readout},{"cancel",cancel},{"framesMs",delays},
@@ -148,5 +207,11 @@ static void islandDrag(Editor &ed,QQuickWindow *window,const QString &project,co
     gesture(false,false,1);
     gesture(true,true,0);
     gesture(true,false,1);
+    if(stress) {
+        gesture(false,true,2);
+        gesture(true,true,2);
+        gesture(false,false,3,true);
+        gesture(true,false,3);
+    }
     std::cout<<"PASS island playback"<<std::endl;
 }

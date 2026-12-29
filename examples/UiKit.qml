@@ -50,7 +50,12 @@ WB.WorkbenchWindow {
             id: samplePalette
             Layout.fillWidth: true
             outputBlocks: [{block:"minecraft:stone"},{block:"minecraft:grass_block"}]
-            onEdited: function(groupId,candidates) { samplePalette.custom=candidates; samplePalette.group=groupId }
+            landformAware: true
+            onEdited: function(groupId,candidates,ruleId) {
+                samplePalette.rule=ruleId
+                samplePalette.custom=candidates
+                samplePalette.group=groupId
+            }
             onAddRequested: add("minecraft:gravel")
         }
         WB.MappingPresetBar {

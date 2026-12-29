@@ -57,6 +57,7 @@
 <file alias="WorldPanel.qml">qml/WorldPanel.qml</file>
 <file alias="SurfaceLayerBar.qml">qml/Worldbench/UI/SurfaceLayerBar.qml</file>
 <file alias="MappingPresetBar.qml">qml/Worldbench/UI/MappingPresetBar.qml</file>
+<file alias="PaletteRulePicker.qml">qml/Worldbench/UI/PaletteRulePicker.qml</file>
 <file alias="BlockPaletteEditor.qml">qml/Worldbench/UI/BlockPaletteEditor.qml</file>
 <file alias="AssetLinkBar.qml">qml/Worldbench/UI/AssetLinkBar.qml</file>
 <file alias="OutlinerRow.qml">qml/Worldbench/UI/OutlinerRow.qml</file>

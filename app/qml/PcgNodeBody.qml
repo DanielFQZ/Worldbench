@@ -357,11 +357,14 @@ ColumnLayout {
         objectName:"graphBlockPalette"
         Layout.fillWidth:true
         group:body.current?.parameters.paletteGroup??0
+        rule:body.current?.parameters.habitatRule??-1
+        landformAware:body.current?.parameters.landformAware??false
+        naturalOnly:body.current?.parameters.naturalOnly??true
         groups:body.host.spec("color_blocks").palettes||[]
         custom:body.current?.parameters.candidates||[]
         outputBlocks:body.host.outputBlocks(body.nodeId)
         onAddRequested:picker.open()
-        onEdited:function(groupId,candidates){body.host.changePalette(body.nodeId,groupId,candidates)}
+        onEdited:function(groupId,candidates,ruleId){body.host.changePalette(body.nodeId,groupId,candidates,ruleId)}
        }
        ReferencePicker {
         id:picker

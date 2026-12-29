@@ -43,7 +43,15 @@ inline Habitat habitat(const QString &name) {
     if(s.contains("dirt") || s=="packed_mud" || s=="podzol")return Habitat::Soil;
     return naturalSurface(name,false)?Habitat::Rock:Habitat::Other;
 }
-inline double habitatCost(Habitat type,int group,double angle,double grass,double loose,
+// Omitted on old graphs. Only wetland and desert have special costs.
+// Once a list is edited the UI saves the effective rule separately.
+inline int paletteRule(const QJsonObject &params) {
+    const int rule=params["habitatRule"].toInt(-1);
+    if(rule>=0)return rule;
+    const int group=params["paletteGroup"].toInt();
+    return group==2 || group==4?group:0;
+}
+inline double habitatCost(Habitat type,int rule,double angle,double grass,double loose,
                           double wear,double deposit,double snow,bool shore) {
     const double cliff=std::clamp((angle-18.)/26.,0.,1.);
     const double meadow=grass*(1-cliff);
@@ -52,9 +60,9 @@ inline double habitatCost(Habitat type,int group,double angle,double grass,doubl
     case Habitat::Soil:return .018*cliff+.006*wear;
     case Habitat::Gravel:return .012*meadow+.009*(1-std::max({loose,deposit,cliff}));
     case Habitat::Rock:return .022*meadow+.006*(1-std::max(cliff,wear));
-    case Habitat::Sand:return group==4?0.:shore?.01*cliff:1.;
+    case Habitat::Sand:return rule==4?0.:shore?.01*cliff:1.;
     case Habitat::Snow:return snow>0?.0:.035;
-    case Habitat::Mud:return shore || group==2?.018*cliff:.02;
+    case Habitat::Mud:return shore || rule==2?.018*cliff:.02;
     default:return 1.;
     }
 }

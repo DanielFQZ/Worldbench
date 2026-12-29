@@ -57,7 +57,7 @@ const std::vector<NodeSpec> specs{
     {"rgb_split","拆分颜色","value",{{"channel",0}}},
     {"rgb_join","合并颜色","a,b,t",{{"a",0},{"b",0},{"t",0}}},
     {"color_blocks","颜色转方块","value,t",{{"naturalOnly",true},{"blend",.18},{"patchSize",6},{"seed",37},
-        {"paletteGroup",0},{"metric",0},{"landformAware",false},{"smoothRadius",0},{"preserveSlope",32},{"candidates",QJsonArray{}}}},
+        {"paletteGroup",0},{"habitatRule",-1},{"metric",0},{"landformAware",false},{"smoothRadius",0},{"preserveSlope",32},{"candidates",QJsonArray{}}}},
     {"scene_convexity","场景 · 凸度","",{}},
     {"scene_roughness","场景 · 粗糙度","",{}},
     {"scene_drainage","场景 · 邻域汇流","",{}},
@@ -274,6 +274,9 @@ static bool compileGraphDepth(const PcgGraph &g, PcgPlan &plan, QString &error, 
             auto integer=[&](const char *key,int max) {
                 return !p.contains(key) || (p[key].toInt(-1)>=0 && p[key].toInt()<=max);
             };
+            const int rule=p["habitatRule"].toInt(-1'000);
+            if(p.contains("habitatRule") && rule!=-1 && rule!=0 && rule!=2 && rule!=4)
+                return fail("地貌规则无效");
             if(!integer("paletteGroup",6) || !integer("metric",1) || !integer("smoothRadius",3) ||
                 (p.contains("landformAware") && !p["landformAware"].isBool()) ||
                 (p.contains("preserveSlope") && (p["preserveSlope"].toDouble(-1)<0 || p["preserveSlope"].toDouble()>90)))

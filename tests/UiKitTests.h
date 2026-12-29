@@ -30,7 +30,12 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                     objectName: "standaloneBlockPalette"
                     width: 195
                     outputBlocks: [{block:"minecraft:stone"},{block:"minecraft:grass_block"}]
-                    onEdited: function(groupId,candidates) { samplePalette.custom=candidates; samplePalette.group=groupId }
+                    landformAware: true
+                    onEdited: function(groupId,candidates,ruleId) {
+                        samplePalette.rule=ruleId
+                        samplePalette.custom=candidates
+                        samplePalette.group=groupId
+                    }
                 }
                 WB.MappingPresetBar {
                     objectName: "standaloneMapping"
@@ -219,6 +224,12 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
         check(submitted && palettePanel->property("group").toInt()==6,
               "custom colour makes an independent palette");
         check(QMetaObject::invokeMethod(removeCandidate,"click") && !removeCandidate->isEnabled(),"retain one candidate");
+        auto *habitat=standalone->findChild<QQuickItem *>("habitatRuleBox");
+        auto *resetRule=standalone->findChild<QQuickItem *>("resetHabitatRule");
+        check(habitat && resetRule && habitat->width()>20 && QMetaObject::invokeMethod(habitat,"activated",Q_ARG(int,2)) &&
+              palettePanel->property("effectiveRule").toInt()==4,"independent desert rule in narrow palette");
+        check(QMetaObject::invokeMethod(resetRule,"click") && palettePanel->property("rule").toInt()==-1 &&
+              palettePanel->property("effectiveRule").toInt()==0,"restore group defaults without clearing swatches");
         auto *mappingIcon=standalone->findChild<QQuickItem *>("standaloneMappingGlyph");
         check(mappingIcon && !mappingIcon->property("outline").toString().isEmpty(),"standalone material glyph");
         mappingIcon->setProperty("kind","bridge_mask");

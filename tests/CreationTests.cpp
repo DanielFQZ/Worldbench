@@ -5,6 +5,7 @@
 #include "core/NbtPayload.h"
 #include "core/Project.h"
 #include "core/SurfaceElevation.h"
+#include "core/BlockPalette.h"
 #include "core/SkyImage.h"
 #include "core/WorldCreation.h"
 #include "third_party/tinyexr.h"
@@ -200,6 +201,44 @@ int main(int argc, char **argv) {
             check(world.rebuildCreation(error) && world.block(-1,24,0)==Grass && world.block(0,24,0)==Grass &&
                 world.block(0,22,0)==Sand,"custom top swatches span pages and preserve depth");
             auto &params=world.creation.graphs.front().nodes.back().parameters;
+            params["landformAware"]=true;
+            QJsonObject sand{{"block","minecraft:sand"},{"color",0xff0000}};
+            QJsonObject rock{{"block","minecraft:stone"},{"color",0x0000ff}};
+            params["candidates"]=QJsonArray{sand,rock};
+            check(world.rebuildCreation(error) && world.block(0,24,0)==Stone,
+                  "legacy custom excludes inland sand");
+            params["habitatRule"]=4;
+            check(world.rebuildCreation(error) && world.block(0,24,0)==Sand,
+                  "custom desert keeps inland sand");
+            rock["color"]=0x222222;
+            params["candidates"]=QJsonArray{rock,sand};
+            check(world.rebuildCreation(error) && world.block(0,24,0)==Sand &&
+                  world.block(-1,24,0)==Sand,"editing an unrelated stone keeps sand on both pages");
+            for(int group:{1,2,3,4,5}) {
+                QJsonObject preset{{"paletteGroup",group}};
+                auto entries=paletteEntries(preset);
+                params["paletteGroup"]=group;
+                params.remove("habitatRule");
+                check(world.rebuildCreation(error),"legacy habitat");
+                const auto original=world.block(0,24,0);
+                params["paletteGroup"]=6;
+                params["candidates"]=entries;
+                params["habitatRule"]=paletteRule(preset);
+                check(world.rebuildCreation(error) && world.block(0,24,0)==original,
+                      "copying a preset to custom preserves its habitat");
+            }
+            const QJsonObject wood{{"block","minecraft:oak_planks"},{"color",0xff0000}};
+            params["candidates"]=QJsonArray{wood};
+            check(!validateCreation(world.creation,error),"reject all filtered natural list");
+            error.clear();
+            params["naturalOnly"]=false;
+            params["habitatRule"]=0;
+            params["candidates"]=QJsonArray{rock,wood};
+            check(world.rebuildCreation(error) && world.block(0,24,0)!=Stone,
+                  "explicit artificial candidate competes when natural filter is off");
+            params["naturalOnly"]=true;
+            check(world.rebuildCreation(error) && world.block(0,24,0)==Stone,
+                  "natural filter excludes artificial candidate");
             params["paletteGroup"]=5;params["landformAware"]=true;
             check(world.rebuildCreation(error),"expanded natural palette without external resources");
             params["smoothRadius"]=1.2;

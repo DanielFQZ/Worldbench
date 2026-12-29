@@ -13,14 +13,27 @@ ColumnLayout {
     readonly property var entries: group === 6 ? custom : group === 0 ? outputBlocks : groups[group] || []
     readonly property int current: Math.max(0, Math.min(selected, entries.length - 1))
     readonly property var entry: entries[current] || {}
-    signal edited(int groupId, var candidates)
+    property int rule: -1
+    property bool naturalOnly: true
+    property bool landformAware: false
+    readonly property int effectiveRule: rules.effectiveRule
+    function isNatural(id) {
+        const natural = groups[5] || []
+        const key = id.split("[")[0].split(":").pop()
+        return natural.some((e,i) => (group !== 0 || i < 21) && e.block.split(":").pop() === key)
+    }
+    readonly property int excluded: (!groups[5] || (!naturalOnly && (!landformAware || rule >= 0))) ? 0 :
+        entries.filter(e => !isNatural(e.block)).length
+    signal edited(int groupId, var candidates, int ruleId)
     signal addRequested()
     spacing: Theme.rowGap
     function choose(value) {
         if (value === group) return
         selected = 0
         const rows = custom.length ? custom : entries.length ? entries : [{block:"minecraft:stone"}]
-        edited(value, value === 6 ? rows : custom)
+        // Manual rules stay pinned. Entering the custom list freezes
+        // the source rule, even when the first edit only adds a swatch.
+        edited(value, value === 6 ? rows : custom, value === 6 ? effectiveRule : rule)
     }
     function add(id) {
         const found = entries.findIndex(e => e.block === id)
@@ -29,7 +42,7 @@ ColumnLayout {
         const rows = entries.slice()
         rows.push({block:id})
         selected = rows.length - 1
-        edited(6, rows)
+        edited(6, rows, effectiveRule)
     }
     function commitColor(value) {
         const s = value.trim().replace(/^#/, "")
@@ -42,7 +55,7 @@ ColumnLayout {
         if (remove) rows.splice(current, 1)
         else rows[current] = rgb < 0 ? {block:entry.block} : {block:entry.block, color:rgb}
         selected = Math.min(current, rows.length - 1)
-        edited(6, rows)
+        edited(6, rows, effectiveRule)
     }
     WorkbenchComboBox {
         objectName: "paletteGroupBox"
@@ -52,6 +65,24 @@ ColumnLayout {
                 qsTr("沙土与砂岩"), qsTr("综合自然地貌"), qsTr("自定义候选组")]
         currentIndex: root.group
         onActivated: i => root.choose(i)
+    }
+    PaletteRulePicker {
+        id: rules
+        Layout.fillWidth: true
+        group: root.group
+        rule: root.rule
+        visible: root.landformAware
+        onChosen: ruleId => root.edited(root.group, root.custom, ruleId)
+    }
+    Text {
+        objectName: "paletteFilterNotice"
+        visible: root.excluded > 0
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        wrapMode: Text.Wrap
+        color: Theme.secondary
+        text: root.naturalOnly ? qsTr("仅自然方块已排除 %1 项").arg(root.excluded) :
+              qsTr("旧规则排除 %1 项，选择地貌规则可启用").arg(root.excluded)
     }
     RowLayout {
         spacing: Theme.rowGap

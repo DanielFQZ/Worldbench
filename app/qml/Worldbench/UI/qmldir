@@ -43,4 +43,5 @@ OutlinerRow 1.0 OutlinerRow.qml
 AssetLinkBar 1.0 AssetLinkBar.qml
 SurfaceLayerBar 1.0 SurfaceLayerBar.qml
 MappingPresetBar 1.0 MappingPresetBar.qml
+PaletteRulePicker 1.0 PaletteRulePicker.qml
 BlockPaletteEditor 1.0 BlockPaletteEditor.qml

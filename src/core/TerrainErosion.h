@@ -133,7 +133,13 @@ inline void weather(const Op &o,const GridMetric &metric,const Grid *hard) {
                 const double gap=std::max(0.,double(mobile[k]-(*o.src)[k]))*rise;
                 // A sheltered depth of a few percent of the runout at
                 // unit grade gives this receiving face its full capacity.
-                const double receptivity=ease(grade*gap/(.0375*reach));
+                // On a sustained steep run, weathered grains may cross
+                // a planar face even before reaching a concave pocket.
+                // Grade is measured over the whole fan, so a lone steep
+                // sample does not open a route across a gentle hillside.
+                const double pocket=ease(grade*gap/(.0375*reach));
+                const double slide=ease(2.*(grade-1.));
+                const double receptivity=std::max(pocket,slide);
                 capture[k]=float(std::lerp(receptivity,1.,maturity));
             }
         }
@@ -233,7 +239,12 @@ inline void weather(const Op &o,const GridMetric &metric,const Grid *hard) {
         // barriers, resolve every intervening cell instead of jumping it.
         const double dynamicGrade=std::lerp(.86,.35,maturity)*repose;
         const double mobility=strength*std::lerp(.85,.19,maturity);
-        const int passes=std::min(duration,1+int(std::round(reach/(4.*std::max(dx,dz)))));
+        // Strides grow as the grid is refined. Giving a mature
+        // slide one pass per four samples as well would increase the
+        // physical travel distance on every subdivision.
+        const double count=reach/(4.*std::max(dx,dz));
+        const double travel=std::lerp(count,std::min(count,8.),sq(maturity));
+        const int passes=std::min(duration,1+int(std::round(travel)));
         const int startLevel=int(std::round(maturity*(levels-2)));
         for(int pass=0;pass<passes;++pass) {
             if(o.stop.load())return;
@@ -526,7 +537,15 @@ inline void sheetWash(const Op &o,const GridMetric &m,const Grid *hard,
                 const double settled=1.+.65*footprint*basin+1.5*depression
                     +.65*(local-.5)-.65*footprint*(grade-.5)*(1.-rills)
                     +rills*(1.-.65*footprint)*(3.*hollow-.65);
-                maskFactor[k]=float(std::clamp(field==6?wear:settled,.35,2.5));
+                // At fine spacing a resolved tributary can leave an
+                // imprint on a steep valley side. Estimate the bend
+                // across the narrow section, in units of feature width.
+                // Keep this optical response separate from mass balance.
+                const double bend=(supply[k]-(*o.src)[k])/width;
+                const double tributary=std::clamp(1.+(1.-footprint)*
+                    (1.5*(fine-.55)+6.*bend),.25,3.);
+                maskFactor[k]=float(std::clamp(field==6?wear:settled,.35,2.5)*
+                    (field==7?tributary:1.));
             }
             blanket[k]=float(basin);
             const double relief=(*o.src)[k]-low[k];
@@ -561,7 +580,11 @@ inline void sheetWash(const Op &o,const GridMetric &m,const Grid *hard,
             const double ridge=unit(relief*3./width);
             const double pressure=(1.-shelter*ridge)*(1.+.12*rills*unit(2.*ridge));
             const double saturation=std::max(0.,grade-.75);
-            const double sheet=drive*force*(.75-.2*shelter)*exposed*(1.-rills*.7*shielding)*pressure*
+            // Sustained steep faces shed a loose sheet faster than the
+            // rolling surface below. Rill detachment already responds
+            // to the local drop, so only boost the broad component.
+            const double slide=1.+.225*ease((grade-.9)*2.)*unit(1.-2.*rills);
+            const double sheet=slide*drive*force*(.75-.2*shelter)*exposed*(1.-rills*.7*shielding)*pressure*
                                (1.+.05*rills)/(1.+.7*saturation)*
                                (1.+turnover-basinShield*basin+slopeResponse*(.5-unit(fine)));
             // Damp single-cell grooves on gentle fine-scale slopes.
