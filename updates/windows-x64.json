@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.3.0-pre.15",
+      "tag_name": "v1.3.0-pre.16",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.15",
-      "body": "本版着重改善 Minecraft 地表的草岩过渡、近景纹理和远景层次。\n\n- 颜色转方块新增自动地貌和草甸、草岩交界、山岩、碎石坡、裸土沉积、湿岸六种组合。支持修改候选、代表色和权重，已有自然名单保持原样。\n- 修复混合从零调高一点就会替换大面积方块的问题。混合依据世界位置和候选颜色差距，调整候选顺序可以保留已有斑块。\n- 自然组合结合坡度、湿度、冲刷、沉积、碎石及资源包顶面和侧面颜色。可用地表输出指定下层和厚度，用多边形精调局部。\n\n- 调整热风化在强产石长坡的留石与坡脚堆积，减少整片碎石覆盖。\n\nWindows x64 预览版。建议先用工程副本体验，旧图首次加载会重算地表。",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.16",
+      "body": "地形实例底色默认直接传给颜色转方块。需要调整的区域仍可使用已有材质图和多边形。\n地图上的群系范围同时控制可染色方块的显示与 Java 导出。移动标记不会重选方块。\n颜色转方块支持复用工程里的调色板，也可读取 ColorToTerrain 1.19 Smooth 2.1 默认色表及配套 WorldPainter 2.22.0 工程。仅解析支持的数据格式。\n推荐先使用工程副本。外部研究材料、用户色表和游戏资源不随包提供。",
       "assets": [
         {
-          "name": "Worldbench-1.3.0-pre.15-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.15/Worldbench-1.3.0-pre.15-setup.exe",
-          "size": 52081040,
-          "digest": "sha256:17b95c89de6232a414aabff468478c7594c49bd1861ab113018d462d47a262a3"
+          "name": "Worldbench-1.3.0-pre.16-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.16/Worldbench-1.3.0-pre.16-setup.exe",
+          "size": 52105736,
+          "digest": "sha256:241a68845791fa6903b44f785b4c7b61b553078f9ceb5a9b137fd8cd73f02c71"
         },
         {
-          "name": "Worldbench-1.3.0-pre.15-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.15/Worldbench-1.3.0-pre.15-win-x64.zip",
-          "size": 67636916,
-          "digest": "sha256:d5e032c84068322a316ac9782e06c389e46509e6be8f3c02f98e813af34a5f55"
+          "name": "Worldbench-1.3.0-pre.16-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.16/Worldbench-1.3.0-pre.16-win-x64.zip",
+          "size": 67672089,
+          "digest": "sha256:677d953ec7094c348f6123b26888cc18795d3493aa81fcaaeb153b9f579a1935"
         }
       ]
     }
