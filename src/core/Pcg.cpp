@@ -277,6 +277,10 @@ static bool compileGraphDepth(const PcgGraph &g, PcgPlan &plan, QString &error, 
             const int rule=p["habitatRule"].toInt(-1'000);
             if(p.contains("habitatRule") && rule!=-1 && rule!=0 && rule!=2 && rule!=4)
                 return fail("地貌规则无效");
+            if((p.contains("legacyNatural") && !p["legacyNatural"].isBool()) ||
+               (p.contains("inheritedRule") && !p["inheritedRule"].isBool()) ||
+               (p["inheritedRule"].toBool() && rule!=2 && rule!=4))
+                return fail("地貌规则无效");
             if(!integer("paletteGroup",6) || !integer("metric",1) || !integer("smoothRadius",3) ||
                 (p.contains("landformAware") && !p["landformAware"].isBool()) ||
                 (p.contains("preserveSlope") && (p["preserveSlope"].toDouble(-1)<0 || p["preserveSlope"].toDouble()>90)))
@@ -297,7 +301,11 @@ static bool compileGraphDepth(const PcgGraph &g, PcgPlan &plan, QString &error, 
                     (row["color"].toInt(-1)<0 || row["color"].toInt()>0xffffff)))
                     return fail("候选方块重复或代表色无效");
                 names.insert(state.label());
-                if(!p["naturalOnly"].toBool(true) || naturalSurface(name,false))usable=true;
+                const auto weight=row.value("weight");
+                if(!weight.isUndefined() && (!weight.isDouble() || !std::isfinite(weight.toDouble()) ||
+                   weight.toDouble()<0 || weight.toDouble()>1e9))
+                    return fail("输出候选权重须为非负有限数值");
+                if(!p["naturalOnly"].toBool(true) || naturalSurface(name,legacyNaturalList(p)))usable=true;
             }
             if(p["paletteGroup"].toInt()==6 && !usable)return fail("当前候选组中没有可用的自然方块");
         }

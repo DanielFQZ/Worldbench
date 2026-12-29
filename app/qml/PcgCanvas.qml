@@ -227,6 +227,10 @@ Rectangle {
         }
         if (dst?.type==="quick_texture" && src?.type!=="macro")
             return to.port.endsWith("Color")===colorPort(src,from.port)
+        if (dst?.type==="output_water_depth") {
+            const depth = src?.type==="river" ? 3 : src?.type==="waterways" ? 5 : -1
+            return depth>0 && (from.port==="field"+depth || (from.port==="value" && src.parameters?.field===depth))
+        }
         if (dst?.type==="output_named_mask" && src?.type!=="macro" && colorPort(src,from.port)) return false
         return src?.type !== "quick_texture" || textureLink(from.port,dst?.type,to.port)
     }

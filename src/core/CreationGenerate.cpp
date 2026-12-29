@@ -1,3 +1,4 @@
+#include "TerrainWater.h"
 #include "StructureModel.h"
 #include "GpuPerlin.h"
 #include "MemoryBudget.h"
@@ -634,7 +635,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
     const bool repaintOnly = reuseScatter && !reuseMaterials;
     if (repaintOnly) reuseScatter = false;
     bool placingManual = false;
-    if (w.creation.volumes.empty() && w.creation.presets.empty() && w.creation.waterNodes.empty() && w.creation.roadEdges.empty())
+    const bool terrainWater=hasTerrainWater(w.heights.instances);
+    if (!terrainWater && w.creation.volumes.empty() && w.creation.presets.empty() && w.creation.waterNodes.empty() && w.creation.roadEdges.empty())
         return out;
     try {
         size_t ticks = 0;
@@ -1036,7 +1038,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                     if ((out->heights.size()&8191)==0) checkpoint(15,"复用河床高度");
                     out->heights.emplace(index,h);
                 }
-            } else if (!w.creation.waterNodes.empty()) {
+            } else if (terrainWater || !w.creation.waterNodes.empty()) {
                 out->excludedSea=closedSeaBasins(w,[&]{checkpoint(10,"检查封闭盆地");});
                 auto channels = std::make_shared<GeneratedCreation::Channels>();
                 auto &columns=channels->surface;
@@ -1094,6 +1096,16 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                     else if(random01(x,z,w.seed+937u)<style->crust*.01+(1-style->crust*.01)*cold)
                         crust.emplace(index,block("minecraft:blackstone"));
                 }
+                auto fillColumn=[&](int index,int x,int z,int bed,int top) {
+                    channels->top.emplace(index,short(top));
+                    if (top>w.seaLevel || (out->excludedSea && out->excludedSea->contains(x,z)))
+                        ++waterAreas[top-World::MinY];
+                    const QRect column(x,z,1,1);
+                    channels->bounds|=column;
+                    const int page=(x-w.originX)/64+(z-w.originZ)/64*((w.width+63)/64);
+                    channels->wetPages[page]|=column;
+                    for (int h=bed+1;h<=top;++h) put(x,h,z,Water,true,false);
+                };
                 size_t shaded=0;
                 for(auto &[index,c]:columns) {
                     const int x=w.originX+index%w.width,z=w.originZ+index/w.width;
@@ -1181,16 +1193,40 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                         }
                         continue;
                     }
-                    if (c.curtain > c.bed) {
-                        channels->top.emplace(index, short(c.curtain));
-                        if (c.curtain>w.seaLevel || (out->excludedSea && out->excludedSea->contains(x,z)))
-                            ++waterAreas[c.curtain-World::MinY];
-                        const QRect column(x,z,1,1);
-                        channels->bounds |= column;
-                        const int page = (x-w.originX)/64 + (z-w.originZ)/64 * ((w.width+63)/64);
-                        channels->wetPages[page] |= column;
-                        for (int y=c.bed+1; y<=c.curtain; ++y)
-                            put(x,y,z,Water,true,false);
+                    if (c.curtain>c.bed) fillColumn(index,x,z,c.bed,c.curtain);
+                }
+                // The graph already carved the bed. Compare its absolute water
+                // surface to the composed ground, so a fill displaces water.
+                // Explicitly drawn channels, including lava and banks, win.
+                if (terrainWater) {
+                    const QRect worldRect(w.originX,w.originZ,w.width,w.depth);
+                    for (const auto &t:w.heights.instances) {
+                        const auto depths=riverDepth(t);
+                        if (!depths) continue;
+                        const auto rect=t.bounds().toAlignedRect().adjusted(0,0,1,1).intersected(worldRect);
+                        const double rise=(t.high-t.low)*t.scaleY/100.;
+                        for (int z=rect.top();z<=rect.bottom();++z) {
+                            if ((z-rect.top())%8==0) checkpoint(16,"生成地形河流");
+                            for (int x=rect.left();x<=rect.right();++x) {
+                                if (!w.heights.allowsTerrain(t,x,z)) continue;
+                                double y,u,v,alpha;
+                                if (!t.surface(x,z,y,u,v,alpha) || alpha<=0) continue;
+                                const double depth=depths->sample(u,v)*rise*alpha;
+                                if (depth<.5) continue;
+                                const int index=w.column(x,z);
+                                if (columns.contains(index)) continue;
+                                const int bed=baseHeight(x,z);
+                                const double base=t.low+t.y+t.image->sample(u,v)*rise;
+                                const int top=std::min(World::MaxY-1,qRound(base+depth));
+                                // Do not create a wall of water where another
+                                // terrain cuts far below the source riverbed.
+                                if (top<=bed || top-bed>std::ceil(depth)+1 || bed<World::MinY) continue;
+                                if (top<=w.seaLevel && !(out->excludedSea && out->excludedSea->contains(x,z))) continue;
+                                columns.emplace(index,WaterColumn{bed,top,top});
+                                out->heights[index]=bed;
+                                fillColumn(index,x,z,bed,top);
+                            }
+                        }
                     }
                 }
                 for (int y=World::MinY;y<World::MaxY;++y)
@@ -1323,7 +1359,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
             // owner indices and reservations when only these paint tiles change.
             const bool canShare = (tiled || surfaceArea == 0) && w.generated && w.generated->procedural &&
                                   w.generated->materialRuns && w.generated->materialRuns->empty() &&
-                                   w.creation.waterNodes.empty() && w.creation.roadEdges.empty() && w.generated->roadLines.isEmpty() &&
+                                   !terrainWater && w.creation.waterNodes.empty() && w.creation.roadEdges.empty() && w.generated->roadLines.isEmpty() &&
                                   !w.generated->excludedSea && !w.generated->channels &&
                                   w.generated->procedural->heights.empty();
             bool probe = !layerEdit && canShare && !repaintOnly && localMaterials && !reuseMaterials &&
@@ -1830,7 +1866,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                     m.rule=paletteRule(cfg);
                                     // Legacy graphs excluded non-natural entries even with
                                     // naturalOnly off. Opt in by picking an explicit rule.
-                                    m.allowArtificial=cfg["habitatRule"].toInt(-1)>=0 && !cfg["naturalOnly"].toBool(true);
+                                    m.allowArtificial=explicitHabitatRule(cfg) && !cfg["naturalOnly"].toBool(true);
                                     m.aware=cfg["landformAware"].toBool();
                                     m.rgb=cfg["metric"].toInt()==1;
                                     m.radius=cfg["smoothRadius"].toInt();
@@ -1838,7 +1874,10 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                     auto entries=paletteEntries(cfg);
                                     if(m.group) {
                                         m.top.clear();
-                                        for(const QJsonValue entry:entries)m.top.push_back({entry.toObject()["block"].toString(),1});
+                                        for(const QJsonValue entry:entries) {
+                                            const auto row=entry.toObject();
+                                            m.top.push_back({row["block"].toString(),row["weight"].toDouble(1)});
+                                        }
                                     }
                                     for(int j=0;j<int(m.top.size());++j) {
                                         const auto &name=m.top[j].name;
@@ -1848,7 +1887,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                         m.colors.push_back(c);
                                         m.tones.push_back(BlockTone::match(c,m.rgb));
                                         m.habitatTypes.push_back(habitat(name));
-                                        m.natural.push_back(!cfg["naturalOnly"].toBool(true) || naturalSurface(name,m.group==0));
+                                        m.natural.push_back(!cfg["naturalOnly"].toBool(true) || naturalSurface(name,legacyNaturalList(cfg)));
                                     }
                                     if(std::none_of(m.natural.begin(),m.natural.end(),[](bool k){return k;}))
                                         throw std::runtime_error("颜色转方块没有可用的自然方块候选");

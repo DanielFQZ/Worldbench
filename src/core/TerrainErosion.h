@@ -77,6 +77,90 @@ inline void smoothCatchment(const Op &o,const Grid &src,Grid &dst,int radius,boo
     });
 }
 
+// Fracture on a sustained cliff can feed a fan far below the source.
+// The local neighbour exchange alone cancels almost everywhere along
+// a uniform incline. Integrate the released volume along each run,
+// including material crossing the break in grade onto the apron.
+inline void rockfall(const Op &o,const GridMetric &metric,const Grid *hard,const Grid *deposit,
+                     Grid &mobile,Grid &delta,double reach,double repose,double exposure,double retention) {
+    const double rise=metric.scale.rise;
+    const double dx=metric.scale.dx,dz=metric.scale.dz;
+    const double critical=std::max(1.,repose*rise);
+    if(exposure<=0 || reach<3.*std::max(dx,dz))return;
+    const auto &src=*o.src;
+    std::fill(delta.begin(),delta.end(),0.f);
+    auto scan=[&](int x,int z,int ax,int az) {
+        const int columns=ax==0?o.h:ax>0?o.w-x:x+1;
+        const int rows=az==0?o.w:az>0?o.h-z:z+1;
+        const int n=std::min(columns,rows);
+        const int off=z*o.w+x,step=az*o.w+ax;
+        const double pitch=std::hypot(ax*dx,az*dz);
+        const int span=std::max(1,int(std::round(reach/pitch)));
+        if(n<3*span)return;
+        auto idx=[&](int i){return off+i*step;};
+        auto open=[&](int i){return readAt(o.mask,idx(i),1)>0;};
+        auto grade=[&](int i){return (src[idx(i)]-src[idx(i+1)])*rise/pitch;};
+        for(int start=0;start+1<n;) {
+            if(!open(start) || !open(start+1) || grade(start)<=critical) {++start;continue;}
+            int toe=start+1;
+            while(toe+1<n && open(toe+1) && grade(toe)>critical)++toe;
+            const int first=start;
+            start=toe;
+            if(toe-first<2*span || toe+1==n || !open(toe+1) || grade(toe)>=repose*rise)continue;
+            const int top=std::max(first,toe-10*span);
+            const double slope=(src[idx(top)]-src[idx(toe)])*rise/((toe-top)*pitch);
+            const double activity=ease((toe-top-2.*span)/(3.*span))*ease((slope-critical)/.52);
+            if(activity<=0)continue;
+            int last=toe;
+            while(last+1<n && last<toe+3*span && open(last+1) && grade(last)>=-.08 && grade(last)<repose*rise)++last;
+            // A cliff ending at the border or a barrier cannot feed a fan.
+            if(last-toe<span)continue;
+            const int head=toe-span;
+            auto weight=[&](int i) {
+                const double away=(i-toe)*pitch/reach;
+                return sq(std::max(0.,1.-std::abs(away)/(away<0?1.:3.)))*
+                       metric.weight(idx(i))*unit(readAt(o.mask,idx(i),1));
+            };
+            double sum=0;
+            for(int i=head;i<=last;++i)sum+=weight(i);
+            // Reduce supply on a partially covered receiving area.
+            if(sum<=0)continue;
+            // A capped release and an apron of at least one span prevent
+            // a deep chute from piling its entire load into one sample.
+            const double depth=exposure*activity*reach/rise*unit(sum/span);
+            double total=0;
+            for(int i=top;i<head;++i) {
+                const int k=idx(i);
+                const double t=(i-top)/double(head-top);
+                const double exposed=.15+.85*std::sin(turn*.5*t);
+                const double cut=depth*exposed*unit(readAt(o.mask,k,1))*(1.-unit(readAt(hard,k)));
+                total+=cut*metric.weight(k);
+                delta[k]-=float(cut);
+            }
+            for(int i=head;i<=last;++i) {
+                const int k=idx(i);
+                delta[k]+=float((total/sum)*weight(i)/metric.weight(k)*retention*unit(readAt(deposit,k,1)));
+            }
+        }
+    };
+    for(int az=-1;az<=1;++az)for(int ax=-1;ax<=1;++ax)if(ax || az) {
+        if(az)for(int x=0;x<o.w;++x) {
+            if(o.stop.load())return;
+            scan(x,az>0?0:o.h-1,ax,az);
+        }
+        if(ax)for(int z=int(az>0);z<o.h-int(az<0);++z) {
+            if(o.stop.load())return;
+            scan(ax>0?0:o.w-1,z,ax,az);
+        }
+    }
+    for(size_t i=0;i<delta.size();++i) {
+        if((i&8191)==0 && o.stop.load())return;
+        o.out[i]+=delta[i];
+        mobile[i]+=std::max(0.f,delta[i]);
+    }
+}
+
+
 // The mobile stock is cut out of the surface. Its thickness may change
 // without changing total elevation until a neighbouring cell receives it.
 inline void weather(const Op &o,const GridMetric &metric,const Grid *hard) {
@@ -290,6 +374,16 @@ inline void weather(const Op &o,const GridMetric &metric,const Grid *hard) {
                 mobile[k]=std::max(0.f,mobile[k]+delta[k]);
             }
         }
+    }
+    // The long slide assumes compact rock. Fade its share as the
+    // volume correction approaches a quarter of the solid inventory.
+    // The ordinary slide already accounts for expansion at both ends.
+    const double compactShare=1.-ease(4.*std::abs(expansion));
+    if(runout && compactShare>0.) {
+        const double exposure=.30*compactShare*
+            unit(production*strength*std::sqrt(double(duration))*ease(duration/9.));
+        rockfall(o,metric,hard,deposit,mobile,delta,reach,repose,exposure,retention);
+        if(o.stop.load())return;
     }
     const double grain=std::max(0.,o.num("talusSize"))/rise;
     const double loss=std::max(0.,o.num("talusScour"))/rise;

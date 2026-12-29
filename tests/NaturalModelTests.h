@@ -514,6 +514,51 @@ inline void naturalModelChecks() {
         }
         require(foot>0 && std::abs(balance)<2.e-4,"steep planar slide lost its receiving slope or mass");
 
+        // Fresh debris on a continuous cliff must travel beyond the first
+        // cell at the toe, even when no local pocket feeds that cell.
+        constexpr int toe=38;
+        auto cliffWithApron=[&](bool rotate,bool sealed,double apronGrade) {
+            for(int z=0;z<side;++z)for(int x=0;x<side;++x) {
+                const int i=rotate?z:x;
+                heights[z*side+x]=float((10.+1.42*std::max(0,toe-i)-apronGrade*std::max(0,i-toe))/80.);
+                mask[z*side+x]=sealed && i==toe?0.f:1.f;
+            }
+            sample.mask=sealed?&mask:nullptr;
+            const auto result=solve("weather",SnowScale{1,1,80,0});
+            sample.mask=nullptr;
+            double net=0,release=0,fan=0;
+            for(int z=0;z<side;++z)for(int x=0;x<side;++x) {
+                const int k=z*side+x,i=rotate?z:x;
+                const double d=(result[k]-heights[k])*cells.weight(k);
+                net+=d;
+                if(i>=toe/3 && i<=2*toe/3)release-=d;
+                if(i>=toe+4)fan+=d;
+                if(sealed && i>=toe)require(result[k]==heights[k],"cliff debris crossed a closed toe");
+                require(result[k]>=heights.back() && result[k]<=heights.front(),"rockfall created an extremum");
+            }
+            require(std::abs(net)<3.e-4,"cliff-to-apron mass changed in a closed domain");
+            if(!sealed)require(fan>.1 && release>.1,"the central rock face did not feed the distal apron");
+            return result;
+        };
+        for(double grade:{0.,.18}) {
+            const auto east=cliffWithApron(false,false,grade);
+            // Crossing zero on the volume control must not switch an
+            // entire debris fan on or off.
+            for(double change:{-.0001,.0001}) {
+                p["massBalance"]=change;
+                const auto adjusted=solve("weather",SnowScale{1,1,80,0});
+                for(int k=0;k<side*side;++k)
+                    require(std::abs(adjusted[k]-east[k])<.0001,"cliff fan jumped at zero expansion");
+            }
+            p.remove("massBalance");
+            const auto south=cliffWithApron(true,false,grade);
+            for(int z=0;z<side;++z)for(int x=0;x<side;++x)
+                require(std::abs(east[z*side+x]-south[x*side+z])<1.e-5,"cliff fan depends on axis order");
+            cliffWithApron(false,true,grade);
+        }
+        std::fill(mask.begin(),mask.end(),1.f);
+
+
         // The catchment floor depends on relief. Adding an altitude
         // offset alone must leave the pattern of incision unchanged.
         surface(0,false);

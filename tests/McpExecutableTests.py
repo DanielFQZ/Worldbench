@@ -241,6 +241,10 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
                     for src,port,dst in [("river","field20","bank"),("river","value","bed"),("base","value","river")]]}
             mutate("terrain_graph",{**stage,"graph":river},error=True)
             river["connections"][0]["fromPort"]="field2"
+            river["nodes"].append(dict(id="water",type="output_water_depth",parameters={}))
+            river["connections"].append(dict(fromNode="river",fromPort="field1",toNode="water",toPort="value"))
+            mutate("terrain_graph",{**stage,"graph":river},error=True)
+            river["connections"][-1]["fromPort"]="field3"
             check(mutate("terrain_graph",{**stage,"graph":river})["pending"],"stage river bank and bed")
             river_job=mutate("terrain_graph",{"action":"build","id":terrain_id,"edge":128})
             check(wait_job(river_job)["state"]=="completed" and
@@ -446,6 +450,15 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
                 surface_edit("graph",palette_graph,True)
                 check(ready()["revision"]==palette_rev,"invalid terrain rule is atomic")
             mapper["parameters"]["habitatRule"]=4
+            for key,value in [("inheritedRule",0),("legacyNatural","yes"),("legacyNatural",None)]:
+                mapper["parameters"][key]=value
+                surface_edit("graph",palette_graph,True)
+                check(ready()["revision"]==palette_rev,"invalid palette filter rejected atomically")
+                del mapper["parameters"][key]
+            mapper["parameters"]["candidates"][0]["weight"]=-1
+            surface_edit("graph",palette_graph,True)
+            check(ready()["revision"]==palette_rev,"negative candidate weight rejected atomically")
+            del mapper["parameters"]["candidates"][0]["weight"]
             mapper["parameters"]["candidates"][0]["color"]=0x1000000
             surface_edit("graph",palette_graph,True)
             check(ready()["revision"]==palette_rev,"invalid palette rejected atomically")

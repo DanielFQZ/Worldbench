@@ -14,26 +14,37 @@ ColumnLayout {
     readonly property int current: Math.max(0, Math.min(selected, entries.length - 1))
     readonly property var entry: entries[current] || {}
     property int rule: -1
+    property bool inheritedRule: false
+    property bool legacyNatural: false
+    readonly property bool limitedList: group === 0 || (group === 6 && legacyNatural)
+    readonly property bool implicitRule: rule < 0 || inheritedRule
     property bool naturalOnly: true
     property bool landformAware: false
     readonly property int effectiveRule: rules.effectiveRule
     function isNatural(id) {
         const natural = groups[5] || []
         const key = id.split("[")[0].split(":").pop()
-        return natural.some((e,i) => (group !== 0 || i < 21) && e.block.split(":").pop() === key)
+        return natural.some((e,i) => (!limitedList || i < 21) && e.block.split(":").pop() === key)
     }
-    readonly property int excluded: (!groups[5] || (!naturalOnly && (!landformAware || rule >= 0))) ? 0 :
+    readonly property int excluded: (!groups[5] || (!naturalOnly && (!landformAware || !implicitRule))) ? 0 :
         entries.filter(e => !isNatural(e.block)).length
-    signal edited(int groupId, var candidates, int ruleId)
+    signal edited(int groupId, var candidates, int ruleId, bool inherited, bool legacy)
     signal addRequested()
     spacing: Theme.rowGap
+    function customize(rows) {
+        // Preserve the distinction between an automatic rule and user consent
+        // to include artificial blocks, even for wetland and desert costs.
+        const pin = implicitRule && effectiveRule !== 0
+        edited(6, rows, pin ? effectiveRule : rule, pin, limitedList)
+    }
     function choose(value) {
         if (value === group) return
         selected = 0
-        const rows = custom.length ? custom : entries.length ? entries : [{block:"minecraft:stone"}]
-        // Manual rules stay pinned. Entering the custom list freezes
-        // the source rule, even when the first edit only adds a swatch.
-        edited(value, value === 6 ? rows : custom, value === 6 ? effectiveRule : rule)
+        if (value === 6) {
+            customize(custom.length ? custom : entries.length ? entries : [{block:"minecraft:stone"}])
+        } else {
+            edited(value, custom, inheritedRule ? -1 : rule, false, legacyNatural)
+        }
     }
     function add(id) {
         const found = entries.findIndex(e => e.block === id)
@@ -42,7 +53,7 @@ ColumnLayout {
         const rows = entries.slice()
         rows.push({block:id})
         selected = rows.length - 1
-        edited(6, rows, effectiveRule)
+        customize(rows)
     }
     function commitColor(value) {
         const s = value.trim().replace(/^#/, "")
@@ -53,9 +64,14 @@ ColumnLayout {
         if (!entries.length || (remove && entries.length < 2)) return
         const rows = entries.slice()
         if (remove) rows.splice(current, 1)
-        else rows[current] = rgb < 0 ? {block:entry.block} : {block:entry.block, color:rgb}
+        else {
+            const row = Object.assign({}, entry)
+            if (rgb < 0) delete row.color
+            else row.color = rgb
+            rows[current] = row
+        }
         selected = Math.min(current, rows.length - 1)
-        edited(6, rows, effectiveRule)
+        customize(rows)
     }
     WorkbenchComboBox {
         objectName: "paletteGroupBox"
@@ -72,7 +88,16 @@ ColumnLayout {
         group: root.group
         rule: root.rule
         visible: root.landformAware
-        onChosen: ruleId => root.edited(root.group, root.custom, ruleId)
+        onChosen: ruleId => root.edited(root.group, root.custom, ruleId, false, root.legacyNatural)
+    }
+    WorkbenchCheckBox {
+        objectName: "paletteLegacyList"
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        visible: root.group === 6 && root.naturalOnly
+        checked: root.legacyNatural
+        text: qsTr("沿用旧版自然方块范围")
+        onClicked: root.edited(root.group, root.custom, root.rule, root.inheritedRule, checked)
     }
     Text {
         objectName: "paletteFilterNotice"

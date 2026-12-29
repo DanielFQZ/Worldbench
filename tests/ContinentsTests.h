@@ -46,7 +46,7 @@ inline bool extraPlot(const QString &type) {
     return type.startsWith("vdm_")||QStringList{
         "quick_texture","output_albedo","output_grass_weight","output_scree_weight","output_rock_weight",
         "output_wear_mask","output_deposit_mask","output_talus_mask","output_named_mask",
-        "river","river_params","coordinate","distortion","uv_remap","curve_generator","mimic","weightmap",
+        "output_water_depth","river","river_params","coordinate","distortion","uv_remap","curve_generator","mimic","weightmap",
         "bake_light","normal_map","normal_combine","split_height","select_id","select_compare","id_convert",
         "layers","split_color","pack_color","adjust_color","tint","gamma"}.contains(type);
 }
@@ -56,7 +56,22 @@ inline bool extraPlot(const QString &type) {
 // to triangulation. Colour operations feed a scalar channel before painting.
 inline void extraRecipe(Graph &r,const QString &type,const QString &source,const QString &guide,
                         QString &height,QString &highlight,int variant=0) {
-    if(type=="quick_texture" || type.startsWith("output_")) {
+    if(type=="output_water_depth") {
+        if(variant) {
+            const auto network=r.op("waterways",source,{{"area",.0006},{"width",12}});
+            r.op(type,network);
+            r.g.connections.back().fromPort="field5";
+            height=r.op("levels",network);
+            r.g.connections.back().fromPort="field1";
+            highlight=network;
+        } else {
+            height=r.op("river",source,{{"depth",4},{"width",12}});
+            r.op(type,height);
+            r.g.connections.back().fromPort="field3";
+            highlight=height;
+        }
+        return;
+    } else if(type=="quick_texture" || type.startsWith("output_")) {
         const auto erosion=r.op("erode",source,{{"iterations",2},{"strength",.6}});
         const auto scree=r.op("weather",erosion,{{"iterations",4},{"repose",25},{"production",.6}});
         height=scree;

@@ -32,6 +32,15 @@ inline bool naturalSurface(const QString &id,bool legacy) {
     const int index=blockGroup(5).indexOf(path);
     return index>=0 && (!legacy || index<21);
 }
+// An edit can copy the output list or pin a preset's costs. Neither
+// operation opts an old graph into a larger selection of blocks.
+inline bool legacyNaturalList(const QJsonObject &p) {
+    const int group=p["paletteGroup"].toInt();
+    return group==0 || (group==6 && p["legacyNatural"].toBool());
+}
+inline bool explicitHabitatRule(const QJsonObject &p) {
+    return p["habitatRule"].toInt(-1)>=0 && !p["inheritedRule"].toBool();
+}
 enum class Habitat { Rock, Soil, Grass, Sand, Snow, Mud, Gravel, Other };
 inline Habitat habitat(const QString &name) {
     const auto s=name.section('[',0,0).section(':',-1);

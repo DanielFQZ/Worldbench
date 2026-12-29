@@ -367,6 +367,11 @@ static void polygonWorkflow(Editor &ed,QQuickWindow *window) {
                       "keyboard opens the block catalog from palette");
                 QTest::keyClick(window,Qt::Key_Escape);
                 settle();
+                check(QMetaObject::invokeMethod(group,"activated",Q_ARG(int,6)),"copy alpine group");
+                settle();
+                check(palette->property("group").toInt()==6 && palette->property("rule").toInt()==-1,
+                      "selecting custom never grants artificial blocks");
+                ed.undo();settle();
                 check(QMetaObject::invokeMethod(group,"activated",Q_ARG(int,4)),"choose desert group");
                 settle();
                 auto *swatch=graph->findChild<QQuickItem *>("candidateColor");
@@ -378,6 +383,18 @@ static void polygonWorkflow(Editor &ed,QQuickWindow *window) {
                 check(palette->property("group").toInt()==6 && palette->property("rule").toInt()==4,
                       "desert rule preserved after customising swatch");
                 const auto desert=ed.world().creation;
+                check(palette->property("inheritedRule").toBool() &&
+                      QMetaObject::invokeMethod(palette,"add",Q_ARG(QVariant,QVariant("minecraft:oak_planks"))),
+                      "add wood to inherited desert palette");
+                settle();
+                check(palette->property("implicitRule").toBool() && palette->property("excluded").toInt()==1,
+                      "new wood excluded until explicit opt in");
+                auto *ruleBox=graph->findChild<QQuickItem *>("habitatRuleBox");
+                check(ruleBox && QMetaObject::invokeMethod(ruleBox,"activated",Q_ARG(int,2)),"choose same rule manually");
+                settle();
+                check(!palette->property("implicitRule").toBool(),"reselecting desert opts in");
+                ed.undo();settle();ed.undo();settle();
+                check(ed.world().creation==desert,"restore swatches and inherited rule");
                 auto *reset=graph->findChild<QQuickItem *>("resetHabitatRule");
                 check(reset && QMetaObject::invokeMethod(reset,"click"),"reset independent rule");
                 settle();

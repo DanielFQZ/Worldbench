@@ -1,3 +1,4 @@
+#include "core/TerrainWater.h"
 #include "core/SceneSurface.h"
 #include "Editor.h"
 #include "Viewport.h"
@@ -2434,7 +2435,8 @@ void Editor::endCreationTransform(bool cancel) {
 bool Editor::prepareCreation(wb::World &candidate, QString &error, bool cancellable, bool reuseMaterials, bool reuseScatter, QRect terrainDirty,
                              CreationDelta *delta, const wb::CreationState *previousLayers) {
     if (candidate.creation.volumes.empty() && candidate.creation.presets.empty() &&
-        candidate.creation.waterNodes.empty() && candidate.creation.roadNodes.empty())
+        candidate.creation.waterNodes.empty() && candidate.creation.roadNodes.empty() &&
+        !wb::hasTerrainWater(candidate.heights.instances))
         return candidate.rebuildCreation(error);
     const auto revision = m_revision;
     auto control = std::make_shared<CreationControl>();

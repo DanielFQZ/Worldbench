@@ -1,3 +1,4 @@
+#include "TerrainWater.h"
 #include "World.h"
 #include <cmath>
 
@@ -64,6 +65,10 @@ QRect terrainChangeArea(const World &world, const Command &command) {
     return affectedArea(world, command);
 }
 bool creationAffectedByTerrain(const World &world, const Command &command) {
+    if (hasTerrainWater(world.heights.instances) ||
+        (command.terrainBefore && hasTerrainWater(*command.terrainBefore)) ||
+        (command.terrainAfter && hasTerrainWater(*command.terrainAfter)))
+        return true;
     if (command.seaAfter)
         return true; // Water avoidance and shoreline materials affect generated placement.
     if (command.environmentAfter)

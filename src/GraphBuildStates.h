@@ -1,4 +1,5 @@
 #pragma once
+#include "core/TerrainWater.h"
 #include "core/Heightmap.h"
 #include "core/WorldCreation.h"
 #include <QHash>
@@ -45,6 +46,7 @@ inline bool hasRaster(const TerrainInstance &t, const QString &type,const QJsonO
     if (type == "output_albedo") return populated(t.material[6]) && populated(t.material[7]) && populated(t.material[8]);
     static const QStringList material{"output_grass_weight","output_scree_weight","output_rock_weight","output_wear_mask","output_deposit_mask","output_talus_mask"};
     if (auto k=material.indexOf(type); k>=0) return populated(t.material[size_t(k)]);
+    if (type == "output_water_depth") return populated(t.namedMasks.value(riverDepthName));
     if (type == "output_named_mask") return populated(t.namedMasks.value(params["maskName"].toString("Mask 1")));
     if (type == "output_region") return populated(t.region);
     if (type == "output_coverage") return populated(t.coverage);

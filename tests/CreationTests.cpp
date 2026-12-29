@@ -117,6 +117,54 @@ int main(int argc, char **argv) {
                       !snowy(reopened,20),"snow material survives project reload");
                 check(exportMinecraft(reopened,dir.filePath("snow-export")).ok,"snow surface exports to Java");
             }
+            {
+                auto scene=World::create(WorldOptions{64,42,-60,24,0,true});
+                TerrainInstance t;
+                t.id="stream";t.name="Brook";t.x=t.z=-16;t.width=t.depth=33;t.feather=0;
+                t.low=8;t.high=72;
+                PcgGraph g;
+                g.id=t.id;
+                g.nodes={{"base","constant",{{"value",.5}}},{"stream","river",{{"width",12},{"depth",4},{"stage",.75}}},
+                         {"bed","output_height",{}},{"bank","output_riverbank",{}}};
+                g.connections={{"base","value","stream","value"},{"stream","value","bed","value"},
+                               {"stream","field2","bank","value"}};
+                std::atomic_bool stop{false};
+                check(bakeTerrain(t,g.toJson(),error,stop,65),"bake dry bed");
+                scene.heights.instances={t};
+                scene.refreshTerrainCells();
+                check(scene.rebuildCreation(error) && scene.block(0,37,0)!=Water,"bank alone never floods");
+                g.nodes.push_back({"water","output_water_depth",{}});
+                g.connections.push_back({"stream","field1","water","value"});
+                check(!bakeTerrain(t,g.toJson(),error,stop,65),"reject mask as physical depth");
+                g.connections.back().fromPort="field3";
+                error.clear();
+                g.nodes.push_back({"bank2","output_named_mask",{{"maskName","Shore"}}});
+                g.connections.push_back({"stream","field2","bank2","value"});
+                check(bakeTerrain(t,g.toJson(),error,stop,65) && t.namedMasks.contains("Shore") &&
+                      t.namedMasks.contains("RiverDepth"),"river coexists with named masks");
+                scene.heights.instances={t};
+                scene.refreshTerrainCells();
+                check(scene.rebuildCreation(error) && scene.height(0,0)==36 &&
+                      scene.block(0,37,0)==Water && scene.block(0,39,0)==Water && scene.block(0,40,0)==Air &&
+                      scene.block(13,41,0)!=Water,"water occupies only the carved cross section");
+                const auto file=dir.filePath("river.wbench");
+                World reopened;
+                check(saveProject(file,scene,error) && loadProject(file,reopened,error) &&
+                      reopened.block(0,39,0)==Water,"terrain river survives reload without scene water nodes");
+                check(exportMinecraft(reopened,dir.filePath("river-export")).ok,"terrain river exports to Java");
+                auto fill=t;
+                fill.id="fill";fill.namedMasks.clear();fill.y=6;
+                scene.heights.instances.push_back(fill);
+                scene.refreshTerrainCells();
+                check(scene.rebuildCreation(error) && scene.block(0,39,0)!=Water &&
+                      !scene.channel(scene.column(0,0)),"higher terrain displaces water");
+                scene.heights.instances.pop_back();
+                scene.refreshTerrainCells();
+                check(scene.rebuildCreation(error) && scene.block(0,39,0)==Water,"water restored when fill removed");
+                scene.heights.instances.front().enabled=false;
+                scene.refreshTerrainCells();
+                check(scene.rebuildCreation(error) && scene.block(0,39,0)==Air,"disabling removes river water");
+            }
             auto biome=surface();
             biome.nodes.back().parameters["block"]="minecraft:grass_block";
             biome.nodes.back().parameters["biome"]=2;
@@ -239,6 +287,24 @@ int main(int argc, char **argv) {
             params["naturalOnly"]=true;
             check(world.rebuildCreation(error) && world.block(0,24,0)==Stone,
                   "natural filter excludes artificial candidate");
+            params["naturalOnly"]=false;
+            for(int rule:{-1,2,4}) {
+                params["habitatRule"]=rule;
+                params["inheritedRule"]=rule>=0;
+                check(world.rebuildCreation(error) && world.block(0,24,0)==Stone,
+                      "legacy and copied preset rules exclude artificial candidates");
+            }
+            params.remove("inheritedRule");
+            params["naturalOnly"]=true;
+            params["legacyNatural"]=true;
+            params["candidates"]=QJsonArray{QJsonObject{{"block","minecraft:calcite"},{"color",0xff0000}}};
+            check(!validateCreation(world.creation,error),"empty inherited natural list is rejected");
+            error.clear();
+            params["legacyNatural"]=false;
+            check(world.rebuildCreation(error),"expanded list allows calcite");
+            params["candidates"]=QJsonArray{rock,QJsonObject{{"block","minecraft:grass_block"},{"color",0xff0000},{"weight",0}}};
+            params["blend"]=.8;
+            check(world.rebuildCreation(error) && world.block(0,24,0)==Stone,"disabled output weight stays disabled after copy");
             params["paletteGroup"]=5;params["landformAware"]=true;
             check(world.rebuildCreation(error),"expanded natural palette without external resources");
             params["smoothRadius"]=1.2;

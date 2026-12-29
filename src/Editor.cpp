@@ -1,3 +1,4 @@
+#include "core/TerrainWater.h"
 #include "Editor.h"
 #include <unordered_set>
 #include "Viewport.h"
@@ -1181,7 +1182,8 @@ void Editor::endStroke(bool interactive) {
     }
     if (edited &&
         (!m_world.creation.volumes.empty() || !m_world.creation.presets.empty() ||
-         !m_world.creation.waterNodes.empty() || !m_world.creation.roadNodes.empty()) &&
+         !m_world.creation.waterNodes.empty() || !m_world.creation.roadNodes.empty() ||
+         wb::hasTerrainWater(m_world.heights.instances)) &&
         !dirtyCommand(c))
         return;
     pushCommand(std::move(c));
@@ -2126,7 +2128,10 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward, bool publish
         !command.deltaAfter && !command.editsAfter && !command.environmentAfter && !command.seaAfter && !command.themeAfter)
         return publish(m_world);
     if (command.creationAfter || ((!m_world.creation.volumes.empty() || !m_world.creation.presets.empty() ||
-                                  !m_world.creation.waterNodes.empty() || !m_world.creation.roadNodes.empty()) &&
+                                  !m_world.creation.waterNodes.empty() || !m_world.creation.roadNodes.empty() ||
+                                  wb::hasTerrainWater(m_world.heights.instances) ||
+                                  (command.terrainBefore && wb::hasTerrainWater(*command.terrainBefore)) ||
+                                  (command.terrainAfter && wb::hasTerrainWater(*command.terrainAfter))) &&
                                      wb::creationAffectedByTerrain(m_world, command))) {
         QString error;
         auto candidate = m_world;
@@ -2718,14 +2723,17 @@ void Editor::dirtyCreation(const std::shared_ptr<const wb::GeneratedCreation> &b
     m_meshTimer.start();
 }
 void Editor::queueEditMesh() {
-    // Coalesce synchronous samples without adding another timer interval
-    // between completed snapshots. The watcher owns any in-flight retry.
-    if (!m_meshActive && (!m_meshTimer.isActive() || m_meshTimer.interval() != 0))
-        m_meshTimer.start(0);
+    // During a large transform the leading sample starts immediately. Fold
+    // subsequent pointer positions into the next preview, without restarting
+    // its deadline. A release or cancellation always bypasses the cooldown.
+    if (m_meshActive) return;
+    if (m_meshTimer.isActive() && (m_meshTimer.interval() == 0 ||
+        (m_interactiveMesh && m_meshTimer.interval() > 8))) return;
+    m_meshTimer.start(0);
 }
 void Editor::startMesh() {
     // Keep the ordinary camera/command debounce outside edit gestures.
-    if (m_meshTimer.interval() == 0) m_meshTimer.setInterval(8);
+    if (m_meshTimer.interval() != 8) m_meshTimer.setInterval(8);
     // Resource restoration replaces the entire atlas. Avoid building a throwaway scene.
     if (m_assetsLoading && m_restoringAssets) return;
     if (m_meshActive || (m_dirty.empty() && !m_farDirty))
@@ -2747,6 +2755,14 @@ void Editor::startMesh() {
     auto old = m_scene;
     const auto serial = ++m_meshSerial;
     const bool interactive = terrainPreviewPending();
+    // Publishing every sample on a multi-kilometre footprint forces another
+    // upload, shadow and water reflection pass while the pointer is moving.
+    // Keep gizmo/outline updates at input cadence and still publish complete
+    // snapshots during a continuous drag, even when input never stops.
+    if (m_interactiveMesh && std::any_of(regions.begin(), regions.end(), [](const QRect &r) {
+            return qint64(r.width()) * r.height() >= 2048LL * 2048;
+        }))
+        m_meshTimer.start(64);
     // Use the terrain transform preview only on ordinary heightfield tiles.
     // Keep exact blocks, hole cutouts, painted cells, channels and imported
     // fluids on the normal path. Never downgrade a full scene rebuild.

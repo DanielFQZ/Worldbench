@@ -38,7 +38,7 @@ WB.WorkbenchWindow {
             Layout.fillWidth: true
             spacing: WB.Theme.rowGap
             Repeater {
-                model: ["scene_color","scene_quick","color_ramp","color_layers","color_blocks","road_mask","bridge_mask","river_bed"]
+                model: ["scene_color","scene_quick","color_ramp","color_layers","color_blocks","road_mask","bridge_mask","river_bed","output_water_depth"]
                 delegate: WB.NodeGlyph {
                     required property string modelData
                     kind: modelData
@@ -51,7 +51,9 @@ WB.WorkbenchWindow {
             Layout.fillWidth: true
             outputBlocks: [{block:"minecraft:stone"},{block:"minecraft:grass_block"}]
             landformAware: true
-            onEdited: function(groupId,candidates,ruleId) {
+            onEdited: function(groupId,candidates,ruleId,inherited,legacy) {
+                samplePalette.inheritedRule=inherited
+                samplePalette.legacyNatural=legacy
                 samplePalette.rule=ruleId
                 samplePalette.custom=candidates
                 samplePalette.group=groupId

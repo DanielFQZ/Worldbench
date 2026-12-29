@@ -1,3 +1,4 @@
+#include "TerrainWater.h"
 #include "Heightmap.h"
 #include "TerrainOps.h"
 #include "Snow.h"
@@ -137,6 +138,9 @@ QJsonArray catalog() {
         {"value"});
     add("output_rockiness","裸岩输出","输出",
         "保存裸岩权重，供地表着色或植被排除使用。可接坡度选区。",
+        {"value"});
+    add("output_water_depth","河流水深输出","输出",
+        "接河流或创建水系的水深端口，在河床上生成水方块。占用命名蒙版 RiverDepth。仅支持直立地形，场景水系优先。",
         {"value"});
     add("output_riverbank","河岸权重输出","输出",
         "保存河岸权重，供材质和散点图沿河岸铺设泥沙或植被。",
@@ -381,8 +385,8 @@ struct Raster {
             if(n.contains("parameters")&&!n["parameters"].isObject())return fail("地形节点参数必须为对象");
             auto params=n["parameters"].toObject();
             if(!terrain::validateParams(t,params,error))return false;
-            if(t=="output_named_mask") {
-                const auto name=n["parameters"].toObject().value("maskName").toString();
+            if(t=="output_named_mask" || t=="output_water_depth") {
+                const auto name=t=="output_water_depth" ? riverDepthName : n["parameters"].toObject().value("maskName").toString();
                 if(namedMasks.contains(name))return fail("同一张地形图的蒙版名称不能重复");
                 if(namedMasks.size()>=MaxNamedMasks)return fail("每张地形图最多支持 16 个命名蒙版");
                 namedMasks.insert(name,id);
@@ -413,6 +417,9 @@ struct Raster {
                 params["field"]=field;
             }
             const bool rgb=terrain::isRgb(src,params);
+            if(dst=="output_water_depth" && !((src=="river" && params["field"].toInt()==3) ||
+                                             (src=="waterways" && params["field"].toInt()==5)))
+                return fail("河流水深输出需要连接河流或创建水系的水深端口");
             const bool paint=p=="grassColor" || p=="screeColor" || p=="rockColor" || p=="gradientColor" || p=="erosionColor";
             if((dst=="output_albedo" && !rgb) ||
                (dst=="quick_texture" && rgb!=paint) ||

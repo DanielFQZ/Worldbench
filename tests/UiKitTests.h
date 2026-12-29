@@ -31,7 +31,9 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                     width: 195
                     outputBlocks: [{block:"minecraft:stone"},{block:"minecraft:grass_block"}]
                     landformAware: true
-                    onEdited: function(groupId,candidates,ruleId) {
+                    onEdited: function(groupId,candidates,ruleId,inherited,legacy) {
+                        samplePalette.inheritedRule=inherited
+                        samplePalette.legacyNatural=legacy
                         samplePalette.rule=ruleId
                         samplePalette.custom=candidates
                         samplePalette.group=groupId
@@ -223,6 +225,12 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                       << " " << warnings.join(" / ").toStdString() << std::endl;
         check(submitted && palettePanel->property("group").toInt()==6,
               "custom colour makes an independent palette");
+        auto *legacyList=standalone->findChild<QQuickItem *>("paletteLegacyList");
+        check(legacyList && legacyList->property("checked").toBool() &&
+              palettePanel->property("rule").toInt()==-1 && palettePanel->property("implicitRule").toBool(),
+              "editing output colours keeps both legacy filters");
+        check(QMetaObject::invokeMethod(legacyList,"click") && !palettePanel->property("limitedList").toBool(),
+              "explicitly extend the natural list");
         check(QMetaObject::invokeMethod(removeCandidate,"click") && !removeCandidate->isEnabled(),"retain one candidate");
         auto *habitat=standalone->findChild<QQuickItem *>("habitatRuleBox");
         auto *resetRule=standalone->findChild<QQuickItem *>("resetHabitatRule");
@@ -232,6 +240,8 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
               palettePanel->property("effectiveRule").toInt()==0,"restore group defaults without clearing swatches");
         auto *mappingIcon=standalone->findChild<QQuickItem *>("standaloneMappingGlyph");
         check(mappingIcon && !mappingIcon->property("outline").toString().isEmpty(),"standalone material glyph");
+        mappingIcon->setProperty("kind","output_water_depth");
+        check(!mappingIcon->property("outline").toString().isEmpty(),"river output glyph");
         mappingIcon->setProperty("kind","bridge_mask");
         check(!mappingIcon->property("outline").toString().isEmpty(),"standalone area glyph");
         auto *mappingPanel=standalone->findChild<QQuickItem *>("standaloneMapping");

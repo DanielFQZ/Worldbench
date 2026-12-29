@@ -1612,7 +1612,13 @@ class Renderer final : public QQuickRhiItemRenderer {
             QElapsedTimer elapsed;
             elapsed.start();
             const size_t startBytes = m_uploadBytes;
-            size_t batchLimit = UploadBatch;
+            // An exact replacement for a large gesture often spans hundreds
+            // of patches. Let fast devices transfer more before yielding, with
+            // the same time slice, memory budget and atomic presentation.
+            const bool settling = m_scene && m_scene->provisional && !m_stagingScene->provisional &&
+                !m_editingSurface && !m_navigating && m_scene->epoch == m_stagingScene->epoch &&
+                m_stageMeshes.size() >= 64;
+            size_t batchLimit = settling ? 3 * UploadBatch : UploadBatch;
 #ifdef Q_OS_WIN
             if (m_enablePresentation && !m_upcoming.empty()) batchLimit /= 2;
 #endif

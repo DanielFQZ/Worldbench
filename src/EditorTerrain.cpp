@@ -1,3 +1,4 @@
+#include "core/TerrainWater.h"
 #include "Editor.h"
 #include <QTemporaryDir>
 #include "GraphBuildStates.h"
@@ -493,7 +494,7 @@ void Editor::endTerrainEdit(bool cancel) {
     }
     const bool defer=!m_pendingStrokes.empty() || !m_world.creation.volumes.empty() ||
         !m_world.creation.presets.empty() || !m_world.creation.waterNodes.empty() ||
-        !m_world.creation.roadEdges.empty();
+        !m_world.creation.roadEdges.empty() || wb::hasTerrainWater(m_world.heights.instances);
     m_interactiveMesh = false;
     ++m_gesture;
     if (m_meshCancel)

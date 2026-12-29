@@ -119,7 +119,12 @@ static void islandDrag(Editor &ed,QQuickWindow *window,const QString &project,co
         QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,a);
         check(v->gizmoDragging() && v->gizmoOverlay()["axis"].toInt()==(vertical?1:5),"island handle captures");
         auto pos=a;
-        QJsonArray delays;
+        QJsonArray delays,frames;
+        const auto startScene=shown->mesh.load();
+        auto lastScene=startScene;
+        int liveFrames=0;
+        const int startShadows=metrics->shadowUpdates.load();
+        const int startReflections=metrics->reflectionUpdates.load();
         const int steps=longPath?120:12;
         const auto wave=vertical?QPointF(0,-24):QPointF(0,22);
         for(int step=1;step<=steps;++step) {
@@ -129,12 +134,22 @@ static void islandDrag(Editor &ed,QQuickWindow *window,const QString &project,co
             pos=b;
             QElapsedTimer timer;timer.start();
             QTest::mouseMove(window,b,1);
+            const auto mouseMs=timer.nsecsElapsed()/1.e6;
             const auto prev=shown->swaps.load();
             v->update();
             while(shown->swaps<=prev && timer.elapsed()<5000)QTest::qWait(1);
             check(shown->swaps>prev,"moving island presents");
             delays.append(timer.nsecsElapsed()/1.e6);
+            const auto frame=shown->mesh.load();
+            if(frame!=lastScene && ed.scene()->provisional)++liveFrames;
+            lastScene=frame;
+            frames.append(QJsonObject{{"eventMs",mouseMs},{"mesh",double(frame)},
+                {"submitUs",metrics->submitMicros.load()},{"gpuUs",metrics->gpuMicros.load()},
+                {"uploadKiB",metrics->uploadKiB.load()},{"residentKiB",metrics->residentKiB.load()},
+                {"shadowUpdates",metrics->shadowUpdates.load()-startShadows},
+                {"reflections",metrics->reflectionUpdates.load()-startReflections}});
         }
+        if(longPath)check(liveFrames>=2,"long drag presents live provisional meshes");
         auto changed=current();
         const auto shift=v->groupMoveOffset();
         if(group) {
@@ -164,6 +179,10 @@ static void islandDrag(Editor &ed,QQuickWindow *window,const QString &project,co
         idle();
         check(shown->source==ed.revision(),"renderer presents released island");
         double mesh=timer.nsecsElapsed()/1.e6;
+        const auto buildMs=ed.scene()->buildMilliseconds;
+        check(std::none_of(ed.scene()->farTiles.begin(),ed.scene()->farTiles.end(),
+                            [](const auto &tile){return tile.mesh->provisional;}),
+              "final island surface has no provisional patches");
         QTest::qWait(150);
         shot(key+"-after");
         check(!v->gizmoDragging() && current()==(cancel?initial:changed),"island commit or cancel");
@@ -197,12 +216,59 @@ static void islandDrag(Editor &ed,QQuickWindow *window,const QString &project,co
         }
         check(ed.world().heights.instances==base,"island fixture restored");
         results.append(QJsonObject{{"case",key},{"readout",readout},{"cancel",cancel},{"framesMs",delays},
-                                   {"commitMs",commit},{"presentMs",mesh}});
+                                   {"commitMs",commit},{"presentMs",mesh},{"buildMs",double(buildMs)},
+                                   {"presentedPreviews",liveFrames},{"frames",frames}});
         QFile f(out+"/timing.json");
         check(f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(results).toJson())>0,"island timing output");
         ed.setSelectedNode(id);
         QTest::qWait(140);
     };
+    if(qEnvironmentVariableIsSet("WB_ISLAND_BURST")) {
+        auto settings=window->findChild<QObject *>("editorSettingsDialog");
+        if(settings && settings->property("visible").toBool()) {
+            QMetaObject::invokeMethod(settings,"close");
+            QTest::qWait(250);
+        }
+        idle();
+        shot("initial");
+        auto push=[&](int offset,bool cancel){
+            auto overlay=v->gizmoOverlay();
+            check(overlay["active"].toBool(),"visible gizmo");
+            QPointF p{};
+            for(auto point:overlay["planes"].toList()[1].toMap()["points"].toList())p+=pt(point)/4;
+            auto a=v->mapToScene(p).toPoint(),b=a+QPoint(offset,offset/2);
+            std::cout<<"press "<<a.x()<<","<<a.y()<<" pending "<<ed.meshBusy()<<" source "<<ed.revision()<<std::endl;
+            QTest::mouseMove(window,a,1);
+            QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,a);
+            check(v->gizmoDragging() && v->gizmoOverlay()["axis"].toInt()==5,"immediate press");
+            QTest::mouseMove(window,b,1);
+            check(current()!=initial,"fast drag moved");
+            if(cancel)QTest::keyClick(window,Qt::Key_Escape);
+            QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,b);
+        };
+        for(int run=0;run<3;++run) {
+            push(-22,false);
+            auto first=current();
+            check(ed.meshBusy() && first!=initial,"first drag remains in flight");
+            push(12,true);
+            check(current()==first,"escape second drag");
+            push(15,false);
+            auto second=current();
+            check(second!=first,"third drag applies");
+            idle();
+            check(current()==second && shown->source==ed.revision(),"latest drag rendered");
+            shot("fast"+QString::number(run));
+            ed.undo();check(current()==first,"undo second commit");
+            ed.undo();check(current()==initial,"undo first commit");
+            ed.redo();check(current()==first,"redo first commit");
+            ed.redo();check(current()==second,"redo second commit");
+            ed.undo();ed.undo();idle();
+            check(shown->source==ed.revision() && ed.world().heights.instances==base,"no stale write to terrain");
+            shot("restored"+QString::number(run));
+        }
+        std::cout<<"PASS island playback"<<std::endl;
+        return;
+    }
     gesture(false,true,0);
     gesture(false,false,1);
     gesture(true,true,0);

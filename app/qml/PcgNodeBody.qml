@@ -358,13 +358,17 @@ ColumnLayout {
         Layout.fillWidth:true
         group:body.current?.parameters.paletteGroup??0
         rule:body.current?.parameters.habitatRule??-1
+        inheritedRule:body.current?.parameters.inheritedRule??false
+        legacyNatural:body.current?.parameters.legacyNatural??false
         landformAware:body.current?.parameters.landformAware??false
         naturalOnly:body.current?.parameters.naturalOnly??true
         groups:body.host.spec("color_blocks").palettes||[]
         custom:body.current?.parameters.candidates||[]
         outputBlocks:body.host.outputBlocks(body.nodeId)
         onAddRequested:picker.open()
-        onEdited:function(groupId,candidates,ruleId){body.host.changePalette(body.nodeId,groupId,candidates,ruleId)}
+        onEdited:function(groupId,candidates,ruleId,inherited,legacy){
+         body.host.changePalette(body.nodeId,groupId,candidates,ruleId,inherited,legacy)
+        }
        }
        ReferencePicker {
         id:picker
