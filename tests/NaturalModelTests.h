@@ -472,6 +472,49 @@ inline void naturalModelChecks() {
         }
         require(early>0 && early<late && fractional,"thermal transfer lost maturity or sub-grain heights");
 
+        // A mature talus fan must spill onto its gentler apron. Check
+        // the same physical slope after changing horizontal orientation,
+        // including half-cell areas at the rim and a closed boundary.
+        p={{"iterations",36},{"repose",30.},{"production",.7},{"strength",.6},
+           {"creep",.05},{"depositRate",1},{"applyDisplacement",0}};
+        auto apron=[&](bool transpose) {
+            for(int z=0;z<side;++z)for(int x=0;x<side;++x) {
+                const double i=transpose?z:x;
+                heights[z*side+x]=float((12.+std::max(0.,32.-i)*1.25-.19*(i-32.))/64.);
+            }
+            const auto y=solve("weather",normal);
+            double budget=0,delivered=0;
+            for(int z=0;z<side;++z)for(int x=0;x<side;++x) {
+                const int k=z*side+x;
+                const double volume=(y[k]-heights[k])*cells.weight(k);
+                budget+=volume;
+                if((transpose?z:x)>32)delivered+=volume;
+                require(y[k]>=heights.back() && y[k]<=heights.front(),"talus escaped bed extrema");
+            }
+            require(std::abs(budget)<2.e-4 && delivered>0,"mature talus failed to reach the apron conservatively");
+            return y;
+        };
+        const auto alongX=apron(false),alongZ=apron(true);
+        for(int z=0;z<side;++z)for(int x=0;x<side;++x)
+            require(std::abs(alongX[z*side+x]-alongZ[x*side+z])<1.e-5,"talus transfer depends on axis order");
+
+        // The catchment floor depends on relief. Adding an altitude
+        // offset alone must leave the pattern of incision unchanged.
+        surface(0,false);
+        p={{"featureScale",10},{"iterations",3},{"bedStrength",.3},{"strength",.5},
+           {"particleShare",0},{"soilDepth",.75},{"transport",.5},{"depositRate",.35}};
+        const auto original=solve("erode",normal);
+        for(auto &v:heights)v+=.25f;
+        const auto raised=solve("erode",normal);
+        double offsetError=0;
+        for(int k=0;k<side*side;++k)offsetError+=std::abs(raised[k]-original[k]-.25);
+        require(offsetError/(side*side)<1.e-5,"altitude offset changed catchment relief");
+        p["depositRate"]=0;
+        p["field"]=3;
+        for(float depth:solve("erode",normal))
+            require(depth==0,"dry settling film displaced pre-existing soil");
+        heights=originalCliff;
+
         // A particle footprint wider than its travel distance should not
         // subdivide the rainfall available to the smaller active scales.
         p={{"iterations",1},{"scales",1},{"pathLength",1.5},{"particleShare",1},

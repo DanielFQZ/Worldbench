@@ -223,6 +223,7 @@ class UpdateServiceTests {
 };
 #include "MarkerBenchmark.h"
 #include "PolygonWorkflowTests.h"
+#include "IslandDragTests.h"
 #include "UiKitTests.h"
 #include "MapTintTests.h"
 int main(int argc, char **argv) {
@@ -367,6 +368,11 @@ int main(int argc, char **argv) {
         if (app.arguments().contains("--ui-kit")) {
             checkUiKit(win,editor);
             std::cout<<"PASS "<<checks<<" UI kit checks"<<std::endl;
+            return 0;
+        }
+        if (app.arguments().contains("--island-drag")) {
+            const auto at=app.arguments().indexOf("--island-drag");
+            islandDrag(editor,win,app.arguments().value(at+1),app.arguments().value(at+2));
             return 0;
         }
         if (app.arguments().contains("--polygon-workflow")) {

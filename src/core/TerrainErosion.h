@@ -105,8 +105,9 @@ inline void weather(const Op &o,const GridMetric &metric,const Grid *hard) {
     const double maturity=initial>0?1.:unit(sq(production)*duration/12.);
     const double fracture=std::sqrt(maturity);
     const double reach=std::min((o.w-1)*dx,(o.h-1)*dz)/16.;
-    const bool localFans=maturity>0 && maturity<1 && strength>0 && reach>2.*std::max(dx,dz);
-    if(!o.room(size*(2+int(localFans))*sizeof(float)))return;
+    const bool runout=production>0 && duration>0 && strength>0 && initial==0 && reach>2.*std::max(dx,dz);
+    const bool localFans=runout && maturity<1;
+    if(!o.room(size*(2+int(runout))*sizeof(float)))return;
     Grid mobile(size),delta(size),capture;
     if(localFans) {
         // Fresh scree preferentially settles in a hollow at the foot of
@@ -224,25 +225,32 @@ inline void weather(const Op &o,const GridMetric &metric,const Grid *hard) {
     }
     // Fresh debris which landed above repose can run farther. Only
     // material actually delivered to a cell is available to this stage.
-    if(localFans) {
-        // Reuse the fan grid as a per-donor multiplier. The running
-        // angle is slightly below the angle at which movement starts.
+    if(runout) {
+        capture.resize(size);
+        // Reuse the fan grid as a per-donor multiplier.
+        // A mature slide carries momentum into gentler receiving slopes.
+        // Shorten the stride as it comes to rest. On masked maps with
+        // barriers, resolve every intervening cell instead of jumping it.
+        const double dynamicGrade=std::lerp(.86,.35,maturity)*repose;
+        const double mobility=strength*std::lerp(.85,.19,maturity);
         const int passes=std::min(duration,1+int(std::round(reach/(4.*std::max(dx,dz)))));
+        const int startLevel=int(std::round(maturity*(levels-2)));
         for(int pass=0;pass<passes;++pass) {
             if(o.stop.load())return;
+            const int stride=barriers?1:1<<std::max(0,startLevel-pass*levels/passes);
             bands(o.w,o.h,[&](int begin,int end){
                 for(int z=begin;z<end && !o.stop.load();++z)for(int x=0;x<o.w;++x) {
                     const int k=z*o.w+x;
                     const double available=std::min(double(mobile[k]),std::max(0.,double(o.out[k]-(*o.src)[k])));
                     if(available<=0){capture[k]=0;continue;}
                     double sum=0,best=0;
-                    metric.adjacent(x,z,[&](int b,double d){
+                    metric.adjacent(x,z,stride,[&](int b,double d){
                         if(readAt(o.mask,b,1)<=0)return;
                         const double slope=std::max(0.,(o.out[k]-o.out[b])/d);
                         sum+=slope*slope*unit(readAt(o.mask,b,1));
                         best=std::max(best,slope);
                     });
-                    const double rate=unit((best-.86*repose)*rise*4.)*strength*(1.-maturity);
+                    const double rate=unit((best-dynamicGrade)*rise*4.)*mobility;
                     capture[k]=sum>1.e-24?float(available*rate*unit(readAt(o.mask,k,1))*metric.weight(k)/sum):0.f;
                 }
             });
@@ -251,10 +259,14 @@ inline void weather(const Op &o,const GridMetric &metric,const Grid *hard) {
                 for(int z=begin;z<end && !o.stop.load();++z)for(int x=0;x<o.w;++x) {
                     const int k=z*o.w+x;
                     double change=0;
-                    metric.adjacent(x,z,[&](int b,double d){
+                    metric.adjacent(x,z,stride,[&](int b,double d){
                         const int from=o.out[k]>o.out[b]?k:b,to=from==k?b:k;
                         if(capture[from]<=0)return;
-                        const double amount=capture[from]*sq((o.out[from]-o.out[to])/d)*unit(readAt(o.mask,to,1));
+                        const double drop=o.out[from]-o.out[to];
+                        // Cap each face by one eighth of its drop. Even a
+                        // receiving pit fed by all neighbours stays bounded.
+                        const double capacity=drop*.125*std::min(metric.weight(from),metric.weight(to));
+                        const double amount=std::min(capacity,capture[from]*sq(drop/d)*unit(readAt(o.mask,to,1)));
                         change+=from==k?-amount:amount*retention*unit(readAt(deposit,k,1));
                     });
                     delta[k]=float(change/metric.weight(k));
@@ -434,7 +446,7 @@ inline double crossSlope(const Op &o,const GridMetric &m,int x,int z) {
 // shrink a full trip into a one-pixel drop. Merge the two inventories
 // after transport to preserve the per-cell bed and soil identities.
 inline void sheetWash(const Op &o,const GridMetric &m,const Grid *hard,
-                      Grid &soil,Grid &process,int duration,double feature,const Grid &waterFlux,double footprint) {
+                      Grid &soil,Grid &process,int duration,double feature,const Grid &waterFlux,double footprint,Grid &maskFactor) {
     const int field=int(o.num("field"));
     const double dx=m.scale.dx,dz=m.scale.dz,rise=m.scale.rise,pitch=std::sqrt(dx*dz);
     const auto rain=o.get("rain"),channels=o.get("water"),stock=o.get("soil");
@@ -447,9 +459,24 @@ inline void sheetWash(const Op &o,const GridMetric &m,const Grid *hard,
     const double shelter=unit(o.num("bedStrength",.75));
     if(!duration || !strength || !mix || field==1 || o.w<3 || o.h<3 || o.num("transport",1)<=0)return;
     const auto size=o.out.size();
-    Grid low(size),scratch(size),cut(size),supply(size);
+    Grid low(size),scratch(size),cut(size),supply(size),blanket(size);
+    if(field==6 || field==7)maskFactor.assign(size,1.f);
     auto radius=[&](int n,double step){return int(std::round(std::min(double(n-1),feature/step)));};
     const int rx=radius(o.w,dx),rz=radius(o.h,dz);
+    // Resolve the basin floor independently of a single rill. Measure
+    // against surrounding shoulders so shifting the base altitude has
+    // no effect. Reuse this storage for the deposited blanket below.
+    for(int pass=0;pass<2;++pass) {
+        smoothCatchment(o,pass?blanket:*o.src,scratch,6*rx,true);
+        if(o.stop.load())return;
+        smoothCatchment(o,scratch,blanket,6*rz,false);
+        if(o.stop.load())return;
+    }
+    const double slopeMix=.14*(1.-rills);
+    const double slopeResponse=.35*(1.-rills);
+    const double basinShield=.125*rills;
+    const double fill=.03+.16*rills;
+    const double turnover=.02+.04*rills;
     // Retain a second, narrower cross section for rills on the flanks
     // of a wide valley. The supply grid is free until transport begins.
     smoothCatchment(o,*o.src,scratch,std::max(1,rx/2),true);
@@ -474,13 +501,34 @@ inline void sheetWash(const Op &o,const GridMetric &m,const Grid *hard,
             if(!mask) {scratch[k]=0;continue;}
             const double water=unit(readAt(rain,k,channels?0.:1.))+unit(readAt(channels,k))*4.;
             const double soil0=initial*unit(readAt(stock,k,1));
-            auto gradient=[&](int i,int n,int step,double length){
+            auto gradient=[&](const Grid &grid,int i,int n,int step,double length){
                 const int a=int(i>0 && readAt(o.mask,k-step,1)>0);
                 const int b=int(i+1<n && readAt(o.mask,k+step,1)>0);
                 if(!a && !b)return 0.;
-                return (low[k+b*step]-low[k-a*step])*rise/((a+b)*length);
+                return (grid[k+b*step]-grid[k-a*step])*rise/((a+b)*length);
             };
-            const double grade=std::hypot(gradient(x,o.w,1,dx),gradient(z,o.h,o.w,dz));
+            const auto slope=[&](const Grid &grid) {
+                return std::hypot(gradient(grid,x,o.w,1,dx),gradient(grid,z,o.h,o.w,dz));
+            };
+            const double fine=slope(supply);
+            const double grade=std::lerp(slope(low),fine,slopeMix);
+            const double basin=std::clamp((blanket[k]-low[k])/width,-1.,1.);
+            // Record the response separately from the physical stocks.
+            // Discharge strips convex shoulders, and flat channels below a
+            // steep catchment keep a stronger imprint of their suspended load.
+            if(field==6 || field==7) {
+                const double local=slope(*o.src);
+                const double depression=(low[k]-(*o.src)[k])/width;
+                const double shoulder=(1.-footprint)*.28+.1*rills;
+                const double wear=1.-shoulder*basin+std::lerp(.25*(local-grade)-.25*(grade-.4),
+                    .5*depression+.6*(grade-.5),rills);
+                const double hollow=unit(2.*depression);
+                const double settled=1.+.65*footprint*basin+1.5*depression
+                    +.65*(local-.5)-.65*footprint*(grade-.5)*(1.-rills)
+                    +rills*(1.-.65*footprint)*(3.*hollow-.65);
+                maskFactor[k]=float(std::clamp(field==6?wear:settled,.35,2.5));
+            }
+            blanket[k]=float(basin);
             const double relief=(*o.src)[k]-low[k];
             const double localRelief=(*o.src)[k]-supply[k];
             // A thicker blanket shields the bed. Concavities retain
@@ -514,8 +562,11 @@ inline void sheetWash(const Op &o,const GridMetric &m,const Grid *hard,
             const double pressure=(1.-shelter*ridge)*(1.+.12*rills*unit(2.*ridge));
             const double saturation=std::max(0.,grade-.75);
             const double sheet=drive*force*(.75-.2*shelter)*exposed*(1.-rills*.7*shielding)*pressure*
-                               (1.+.05*rills)/(1.+.7*saturation);
-            const double rill=focus*std::min(.25*sheet,.5*pitch/rise);
+                               (1.+.05*rills)/(1.+.7*saturation)*
+                               (1.+turnover-basinShield*basin+slopeResponse*(.5-unit(fine)));
+            // Damp single-cell grooves on gentle fine-scale slopes.
+            const double channelGain=std::lerp(1.-.85*unit(1.-fine),1.,rills);
+            const double rill=channelGain*focus*std::min(.25*sheet,.5*pitch/rise);
             const double spur=std::max(0.,localRelief)*unit(1.-6.*std::abs(relief)/width);
             const double demand=std::min(sheet+rill+.5*(1.-rills)*drive*spur,force);
             const double loose=std::min(demand,soil0);
@@ -523,7 +574,7 @@ inline void sheetWash(const Op &o,const GridMetric &m,const Grid *hard,
             cut[k]=float(loose+rock);
             // Capture is greatest in deep troughs but falls gradually on
             // their flanks. A sharp break here produces diagonal bands.
-            const double depth=std::max(0.,-relief+.7*(1.-rills)*localRelief);
+            const double depth=std::max(0.,-relief+.7*(1.-rills)*localRelief+fill*basin*width);
             const double ramp=depth/(depth+(.4-.3*rills)*grade*width+1.e-12);
             scratch[k]=float(depth*ramp*drive*(1.+.35*unit((.38-grade)*4.)));
         }
@@ -538,12 +589,13 @@ inline void sheetWash(const Op &o,const GridMetric &m,const Grid *hard,
     // Retain the shallow, widespread sheet and route the rest toward
     // sheltered pockets. Prefer flat receiving faces over steep gullies.
     // Narrow rills leave less of their suspended load in those pockets.
-    const double diverted=.85-.5*rills;
-    const double escape=.001+.014*sq(rills);
-    Grid blanket(size);
+    const double diverted=.85-.39*rills;
+    const double escape=.001+.012*sq(rills);
+    const double relax=unit(4.*settling)*unit(mix*energy*3.)*sq(1.-rills);
     bands(o.w,o.h,[&](int first,int last){
         for(int z=first;z<last && !o.stop.load();++z)for(int x=0;x<o.w;++x) {
             const int k=z*o.w+x;
+            const double basin=blanket[k];
             const double space=scratch[k]*capture;
             blanket[k]=float(std::min(std::max(0.,double(supply[k])),space));
             const double depth=std::max(0.,space-cut[k]*(1.-.3*rills));
@@ -551,7 +603,7 @@ inline void sheetWash(const Op &o,const GridMetric &m,const Grid *hard,
             if(depth<=0)continue;
             const double gx=(o.at(x+1,z)-o.at(x-1,z))*rise/(2.*dx);
             const double gz=(o.at(x,z+1)-o.at(x,z-1))*rise/(2.*dz);
-            scratch[k]=float(depth/width/(1.+12.*(gx*gx+gz*gz)));
+            scratch[k]=float(depth/width/(1.+12.*(gx*gx+gz*gz))*std::exp(.5*basin));
         }
     });
     if(o.stop.load())return;
@@ -595,8 +647,49 @@ inline void sheetWash(const Op &o,const GridMetric &m,const Grid *hard,
                 process[k]=float(std::lerp(double(process[k]),stain,mix));
             }
             if(field==5)process[k]=float(std::lerp(double(process[k]),rock,mix));
+            // Fresh deposits mobilize loose soil on wet valley floors.
+            // Both dry faces and protected cells stop this exchange.
+            if(relax>0) {
+                const double water=unit(readAt(rain,k,channels?0.:1.))+unit(readAt(channels,k))*4.;
+                const double gx=(o.at(x+1,z)-o.at(x-1,z))*rise/(2.*dx);
+                const double gz=(o.at(x,z+1)-o.at(x,z-1))*rise/(2.*dz);
+                const double saturated=unit((soil[k]-soil0+mix*loose)*rise/(.6*pitch));
+                const double calm=unit(1.2-std::sqrt(gx*gx+gz*gz));
+                cut[k]=float(saturated*calm*unit(readAt(o.mask,k,1))*unit(water));
+            }
         }
     });
+    // Relax a thin film of mobile sediment. Exchange each face against
+    // an immutable bed, in volume units. Reuse low and cut as scratch.
+    for(int pass=0;pass<std::min(duration,4) && relax>0;++pass) {
+        if(o.stop.load())return;
+        bands(o.w,o.h,[&](int first,int last){
+            for(int z=first;z<last && !o.stop.load();++z)for(int x=0;x<o.w;++x) {
+                const int k=z*o.w+x;
+                if(cut[k]<=0){low[k]=0;continue;}
+                const double area=m.weight(x,z);
+                double exchanged=0;
+                m.adjacent(x,z,[&](int b,double d){
+                    if(cut[b]<=0)return;
+                    const double drop=o.out[k]-o.out[b];
+                    const int donor=drop>0?k:b;
+                    const double amount=std::min(std::abs(drop),double(soil[donor]));
+                    const double volume=amount*.125*relax*std::min(area,m.weight(b))*
+                        std::min(dx,dz)/d*std::min(cut[k],cut[b]);
+                    exchanged+=drop>0?volume:-volume;
+                });
+                low[k]=float(exchanged/area);
+            }
+        });
+        for(size_t k=0;k<size;++k) {
+            if((k&8191)==0 && o.stop.load())return;
+            const float loss=low[k];
+            o.out[k]-=loss;
+            soil[k]=std::max(0.f,soil[k]-loss);
+            if(field==2 || field==6)process[k]+=std::max(0.f,loss);
+            if(field==3 || field==7)process[k]+=std::max(0.f,-loss);
+        }
+    }
 }
 
 // Let runoff fan out on broad hills. The two opposite side shares
@@ -750,8 +843,9 @@ inline void hydraulic(const Op &o,const GridMetric &metric,const Grid *hard) {
     const double rockRate=1.-unit(o.num("bedStrength",.75));
     const double travelFactor=sheets?std::lerp(std::sqrt(carryLength),carryLength,.55*unit(2.*strength-1.)):carryLength;
     // Routing needs four grids, sediment, backfill space and soil.
-    // Sheet routing reuses five scratch grids after the basin is freed.
-    // The optional rain history and one diagnostic may live across passes.
+    // Once the basin is freed, sheet routing uses five scratch grids.
+    // Soil, runoff history, the diagnostic and a visual mask factor
+    // bring the maximum to nine grids, within the same budget.
     if(!o.room((7+int(sheets)+int(diagnostic))*size*sizeof(float)))return;
     o.out=*o.src;
     Grid soil(size,float(std::max(0.,o.num("soilDepth"))/rise));
@@ -836,7 +930,8 @@ inline void hydraulic(const Op &o,const GridMetric &metric,const Grid *hard) {
         }
     }
     basin={};
-    if(sheets)sheetWash(o,metric,hard,soil,process,duration,feature,waterFlux,footprint);
+    Grid maskFactor;
+    if(sheets)sheetWash(o,metric,hard,soil,process,duration,feature,waterFlux,footprint,maskFactor);
     if(o.stop.load())return;
     if(field==6 || field==7) {
         const double sensitivity=std::clamp(o.num("maskStrength",1),0.,16.);
@@ -888,6 +983,7 @@ inline void hydraulic(const Op &o,const GridMetric &metric,const Grid *hard) {
                         const double relief=((*o.src)[k]-shoulders[k])/reference;
                         signal*=std::clamp(1.+std::lerp(1.2,3.,sheetWeight)*relief,.4,1.8);
                         signal*=std::clamp(1.+.3*sheetWeight*(grade-.6),.5,1.6);
+                        signal*=std::clamp(1.-.18*sheetWeight*localBowl,.5,1.5);
                     }
                     // Deposition on slow, sheltered valley floors remains
                     // visible. Thin exchanges on steep rock wash through.
@@ -895,6 +991,7 @@ inline void hydraulic(const Op &o,const GridMetric &metric,const Grid *hard) {
                         const double settlingZone=1./(1.+4.*footprint*footprint*(gx*gx+gz*gz));
                         signal*=std::lerp(.18+1.35*settlingZone,1.,sq(strength));
                     }
+                    if(!maskFactor.empty())signal*=maskFactor[k];
                 }
                 // Raw exchange remains available in fields 2 and 3. Only
                 // the visual response is clipped and area sampled.

@@ -524,8 +524,8 @@ bool decodeProjectMetadata(const QJsonObject &o, World &world, QString &error, P
         if (std::any_of(w.creation.volumes.begin(), w.creation.volumes.end(),
                         [](const auto &v) { return !v.polygon.empty(); }))
             stamp = projectDigest(stamp + "/volume-polygon-v1");
-        // Old tiles cannot reconstruct the continuous colour of a mapped layer.
-        if (stamp.size()==32) cache = paintFile(projectDigest(stamp + "/surface-color-v3"));
+        // v3 classified quantisation steps as cliffs in colour-to-block maps.
+        if (stamp.size()==32) cache = paintFile(projectDigest(stamp + "/surface-color-v4"));
     }
     const size_t paletteCount=w.palette.size();
     const bool reused=restorePaint(w,cache);

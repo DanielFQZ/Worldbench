@@ -7,7 +7,7 @@ namespace wb {
 // solving the network. Fixed budgets are per frame, not per instance.
 class SurfaceMotion {
     using Vertices = std::vector<Vertex>;
-    Vertices &fills;
+    Vertices &fills, &lines;
     int reliefBudget = 4096, ribbonBudget = 2048, paintBudget = 512;
     void point(QVector3D p, QVector3D ink, float opacity) {
         fills.push_back({p.x(),p.y(),p.z(),0,1,0,ink.x(),ink.y(),ink.z(),opacity,-1,-1});
@@ -15,26 +15,60 @@ class SurfaceMotion {
     void quad(QVector3D a, QVector3D b, QVector3D c, QVector3D d, QVector3D ink, float opacity) {
         for (auto p : {a,b,c,c,b,d}) point(p,ink,opacity);
     }
-    void hill(const TerrainInstance &t, QMatrix4x4 pose, int edge) {
-        const int nx=std::min(std::max(1,t.width-1),edge);
-        const int nz=std::min(std::max(1,t.depth-1),edge);
-        reliefBudget -= nx*nz;
-        std::array<QVector3D,65> row;
-        for (int z=0;z<=nz;++z) {
-            QVector3D left, diagonal;
-            for (int x=0;x<=nx;++x) {
-                const double u=double(x)/nx, v=double(z)/nz;
+    // The full terrain remains in the scene until the next mesh arrives.
+    // A solid proxy here would intersect that scene and tint the sea. Trace
+    // only the dry boundary of the transformed samples, including mask holes.
+    void contour(const World &world,const TerrainInstance &t,const QMatrix4x4 &pose,int edge) {
+        const int nx=std::clamp(t.width-1,1,edge), nz=std::clamp(t.depth-1,1,edge);
+        reliefBudget-=nx*nz;
+        struct Sample { QVector3D p; float field=0; };
+        std::array<Sample,65> row{};
+        const float sea=float(world.seaLevel)+1.f;
+        auto segment=[&](QVector3D a,QVector3D b) {
+            const auto d=b-a;
+            if(d.lengthSquared()<1.e-8f)return;
+            const auto mid=(a+b)*.5f;
+            if(!world.visiblePartition(qFloor(mid.x()),qFloor(mid.z())))return;
+            for(auto v:{a,b})
+                lines.push_back({v.x(),v.y(),v.z(),d.x(),d.y(),d.z(),.51f,.94f,.85f,.9f,-2.f,0.f});
+        };
+        auto crossing=[](const Sample &a,const Sample &b) {
+            return a.p+(b.p-a.p)*(a.field/(a.field-b.field));
+        };
+        auto rim=[&](const Sample &a,const Sample &b) {
+            if(a.field>0 && b.field>0)segment(a.p,b.p);
+            else if(a.field>0)segment(a.p,crossing(a,b));
+            else if(b.field>0)segment(crossing(a,b),b.p);
+        };
+        auto triangle=[&](const Sample &a,const Sample &b,const Sample &c) {
+            const bool in=a.field>0;
+            if(in!=(b.field>0)) {
+                const auto p=crossing(a,b);
+                segment(p,in!=(c.field>0)?crossing(a,c):crossing(b,c));
+            } else if(in!=(c.field>0))segment(crossing(a,c),crossing(b,c));
+        };
+        for(int z=0;z<=nz;++z) {
+            Sample left{},diagonal{};
+            for(int x=0;x<=nx;++x) {
+                const double u=double(x)/nx,v=double(z)/nz;
                 const double y=t.low+(t.high-t.low)*t.image->sample(u,v)+(t.edits?t.edits->sample(u,v):0.);
                 auto p=pose.map(QVector3D(float(u*(t.width-1)),float(y),float(v*(t.depth-1))));
-                p+=QVector3D(.5f,1.08f,.5f);
-                if (z && x && (!t.mask || t.mask->sample((x-.5)/nx,(z-.5)/nz)>.01)) {
-                    const auto n=QVector3D::crossProduct(left-p,row[x]-p).normalized();
-                    const float f=.48f+.42f*std::abs(n.y())+.2f*n.x();
-                    quad(diagonal,left,row[x],p,QVector3D(.42f,.76f,.56f)*f,.66f);
+                p+=QVector3D(.5f,1.f,.5f);
+                float field=p.y()-sea;
+                if(t.mask || t.coverage) {
+                    const double weight=(t.mask?t.mask->sample(u,v):1.)*(t.coverage?t.coverage->sample(u,v):1.);
+                    field=std::min(field,float((weight-.01)*std::max(1,t.high-t.low)));
                 }
+                p.setY(std::max(sea,p.y())+1.f);
+                const Sample here{p,field};
+                if(x && z) {
+                    triangle(diagonal,left,row[x]);
+                    triangle(row[x],left,here);
+                }
+                if(x && (z==0 || z==nz))rim(left,here);
+                if(z && (x==0 || x==nx))rim(row[x],here);
                 diagonal=row[x];
-                row[x]=p;
-                left=p;
+                row[x]=left=here;
             }
         }
     }
@@ -56,7 +90,7 @@ class SurfaceMotion {
         }
     }
 public:
-    explicit SurfaceMotion(Vertices &out) : fills(out) {}
+    SurfaceMotion(Vertices &out,Vertices &strokes) : fills(out), lines(strokes) {}
     template<class Stamps>
     uint64_t brush(const World &world,const Stamps &stamps,uint64_t displayed) {
         // Overlapping stamps share a single patch. Only sample columns near
@@ -84,7 +118,7 @@ public:
     }
     bool append(const World &world,const CreationState &creation,const MeshScene &scene,const SceneMotion &motion) {
         const auto &terrains=world.heights.instances;
-        const auto before=fills.size();
+        const auto before=lines.size();
         const auto count=std::count_if(terrains.begin(),terrains.end(),[&](const auto &t){
             return !t.libraryOnly && t.enabled && motion.members.contains(t.id);
         });
@@ -97,9 +131,9 @@ public:
             QMatrix4x4 pose;
             pose.translate(motion.shift(t.id));
             pose*=t.localToWorld();
-            if (*old!=pose) hill(t,pose,edge);
+            if (*old!=pose) contour(world,t,pose,edge);
         }
-        const bool relief=fills.size()!=before;
+        const bool relief=lines.size()!=before;
         if (!scene.generated) return relief;
         const auto &source=*scene.generated;
         for (const auto &v : creation.volumes) {

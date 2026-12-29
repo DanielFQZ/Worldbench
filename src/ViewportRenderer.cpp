@@ -884,7 +884,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (m_builderActive) viewport.builderOverlayGeometry(&vertices,&fills);
         else if (m_comparePoses && !m_inspection) {
             const auto *editor=viewport.editor();
-            wb::SurfaceMotion surface(fills);
+            wb::SurfaceMotion surface(fills,vertices);
             m_previewSource=surface.brush(editor->pickWorld(),editor->recentStamps(),m_scene->sourceRevision);
             if (surface.append(editor->pickWorld(),creation,*m_scene,m_motion))
                 m_previewSource=editor->revision();

@@ -4,6 +4,7 @@
 #include "NbtPayload.h"
 #include "World.h"
 #include "SceneSurface.h"
+#include "SurfaceElevation.h"
 #include "BlockPalette.h"
 #include "TerrainColor.h"
 #include <chrono>
@@ -1670,22 +1671,26 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 n.type=="wear_mask" || n.type=="deposit_mask" || n.type=="talus_mask" ||
                                 (n.type=="output_surface" && n.parameters["snowLayers"].toBool()) ||
                                 bool(n.subgraph);});
-                        const bool useSlope = sceneFields || constrained || filterColors || std::any_of(plan.instructions.begin(),plan.instructions.end(),
+                        const bool useSlope = sceneFields || std::any_of(plan.instructions.begin(),plan.instructions.end(),
                             [](const auto &n){return n.type=="cliff" || n.type=="snowline" || n.type=="meadow" ||
                                 n.type=="slope" || n.type=="normal_y" || bool(n.subgraph);});
                         const bool useBase = std::any_of(plan.instructions.begin(),plan.instructions.end(),
                             [](const auto &n){return n.type=="base_height" || bool(n.subgraph);});
-                        auto pcgGround = [&](int x,int z) {
+                        const bool mapRelief = constrained || filterColors;
+                        auto groundColumn = [&](int x,int z) -> SurfaceElevation {
                             // Preserve pre-channel slopes on the uncarved banks.
                             // Both paint and vegetation use the resolved road grade.
-                            if(sceneFields)return height(x,z);
-                            if (!w.creation.roadEdges.empty()) {
-                                const int index=w.column(x,z);
+                            const int index=w.column(x,z);
+                            if (sceneFields || !w.creation.roadEdges.empty()) {
                                 auto it=out->heights.find(index);
-                                if (it!=out->heights.end() && !channelOwns(index)) return it->second;
+                                if (it!=out->heights.end() && (sceneFields || !channelOwns(index)))
+                                    return {double(it->second),it->second};
                             }
-                            return baseHeight(x,z);
+                            if(mapRelief)return surfaceElevation(w.heights,index);
+                            const int h=baseHeight(x,z);
+                            return {double(h),h};
                         };
+                        auto pcgGround = [&](int x,int z) {return groundColumn(x,z).block;};
                         const PcgVolumeMask volumeMask(volume);
                         auto computeSample = [&](int x, int z, auto &&ground) -> PcgSample {
                                 const int index = w.column(x,z);
@@ -1855,13 +1860,35 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                             auto rows = [&](int begin,int end) {
                                 std::vector<Hit> hits;
                                 std::vector<double> values;
-                                std::vector<int> samples((width+2)*3);
+                                // Material slope is measured on the composed surface, before
+                                // voxel rounding. Preserve the integer inputs of legacy PCG
+                                // graphs, layer cutoffs and actual surface placement.
+                                const int pad=filterColors?4:1; // radius <= 3 plus a gradient neighbour
+                                const int rowsCached=2*pad+1,pitchCached=width+2*pad;
+                                std::vector<SurfaceElevation> samples(size_t(pitchCached)*rowsCached);
+                                auto row = [&](int z) {return samples.data() + (z-begin+pad)%rowsCached*pitchCached;};
+                                auto fill = [&](int z) {
+                                    auto *p = row(z);
+                                    const int wz = std::clamp(z,w.originZ,w.originZ+w.depth-1);
+                                    for (int x=x0-pad;x<x1+pad;++x)
+                                        *p++ = groundColumn(std::clamp(x,w.originX,w.originX+w.width-1),wz);
+                                };
+                                auto column = [&](int x,int wz) {return row(wz)[x-x0+pad];};
+                                auto ground = [&](int x,int wz) {return column(x,wz).block;};
+                                auto angle = [&](int x,int z) {
+                                    auto gradient = [&](int dx,int dz) {
+                                        const int a=w.hasPartition(x-dx,z-dz), b=w.hasPartition(x+dx,z+dz);
+                                        if(!a && !b)return 0.;
+                                        return (column(x+b*dx,z+b*dz).level-column(x-a*dx,z-a*dz).level)/(a+b);
+                                    };
+                                    return std::atan(std::hypot(gradient(1,0),gradient(0,1)))*180/3.141592653589793;
+                                };
                                 std::vector<std::vector<ColorSample>> halos(paint.size());
                                 std::vector<double> neighborValues;
-                                auto smoothColor=[&](int i,int x,int z,const PcgSample &s,QRgb c,double alpha) {
+                                auto smoothColor=[&](int i,int x,int z,const PcgSample &s,double slope,QRgb c,double alpha) {
                                     const auto &m=paint[i];
                                     const int r=m.radius;
-                                    if(!r || s.slope>=m.preserve || alpha<=0)return c;
+                                    if(!r || slope>=m.preserve || alpha<=0)return c;
                                     const int pitch=width+2*r;
                                     auto &halo=halos[i];
                                     if(halo.empty())halo.resize(size_t(pitch)*(2*r+1));
@@ -1870,6 +1897,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                     auto blocked=[&](int a,int b,int h) {
                                         const int col=w.column(a,b);
                                         return h<=w.seaLevel || channelOwns(col) || out->heights.contains(col) ||
+                                               (w.heights.foundation && w.heights.foundation->heights.get(col)) ||
                                                out->geometryCells.contains(w.key(a,h,b)) || w.overrides.get(w.key(a,h,b));
                                     };
                                     if(blocked(x,z,int(s.height)))return c;
@@ -1883,7 +1911,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                             const int steps=std::max(std::abs(dx),std::abs(dz));
                                             for(int step=1;step<steps;++step) {
                                                 const int u=x+qRound(dx*double(step)/steps),v=z+qRound(dz*double(step)/steps);
-                                                if(!w.hasPartition(u,v) || blocked(u,v,pcgGround(u,v))) {crossing=true;break;}
+                                                if(!w.hasPartition(u,v) || blocked(u,v,ground(u,v)) || angle(u,v)>=m.preserve ||
+                                                   (w.heights[w.column(u,v)]!=w.heights.base(w.column(u,v)))!=edited) {crossing=true;break;}
                                             }
                                             if(crossing)continue;
                                         }
@@ -1891,10 +1920,9 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                         if(q.row!=b-w.originZ) {
                                             q={};
                                             q.row=b-w.originZ;
-                                            int h=pcgGround(a,b);
-                                            if(blocked(a,b,h))continue;
-                                            auto n=computeSample(a,b,pcgGround);
-                                            if(n.mask<=0 || n.slope>=m.preserve)continue;
+                                            if(blocked(a,b,ground(a,b)) || angle(a,b)>=m.preserve)continue;
+                                            auto n=computeSample(a,b,ground);
+                                            if(n.mask<=0)continue;
                                             if(useRegion)n.region=regionAt(w.heights.instances,a,b,volume.sourceId);
                                             if(useChannels)n.channels=terrainChannelsAt(w.heights.instances,a,b,volume.sourceId);
                                             n.terrain=&w.heights.instances;
@@ -1916,17 +1944,10 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                     }
                                     return qRgb(qRound(sum[0]/total),qRound(sum[1]/total),qRound(sum[2]/total));
                                 };
-                                auto row = [&](int z) {return samples.data() + (z-begin+1)%3*(width+2);};
-                                auto fill = [&](int z) {
-                                    auto *p = row(z);
-                                    const int wz = std::clamp(z,w.originZ,w.originZ+w.depth-1);
-                                    for (int x=x0-1;x<=x1;++x)
-                                        *p++ = pcgGround(std::clamp(x,w.originX,w.originX+w.width-1),wz);
-                                };
-                                if (useSlope) { fill(begin-1); fill(begin); }
+                                const int haloRows=useSlope || mapRelief ? pad : 0;
+                                for(int z=begin-haloRows;z<begin+haloRows;++z)fill(z);
                                 for (int z=begin; z<end; ++z) {
-                                    fill(useSlope ? z+1 : z);
-                                    auto ground = [&](int x,int wz) {return row(wz)[x-x0+1];};
+                                    fill(z+haloRows);
                                     for (int x=x0; x<x1; ++x) {
                                         if (!w.hasPartition(x,z)) continue;
                                         if (out->channels && out->heights.contains(w.column(x,z)) &&
@@ -1953,7 +1974,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                                 if(color<0)continue;
                                                 const double mask=m.mapping->t<0?1.:std::clamp(values[m.mapping->t],0.,1.);
                                                 if(mask<=0 || random01(x,z,m.seed+27)>=mask)continue;
-                                                const auto target=BlockTone::match(smoothColor(i,x,z,sample,QRgb(color),mask*sample.mask),m.rgb);
+                                                const double slope=mapRelief?angle(x,z):0.;
+                                                const auto target=BlockTone::match(smoothColor(i,x,z,sample,slope,QRgb(color),mask*sample.mask),m.rgb);
                                                 const bool shore=m.aware && (sample.height<=w.seaLevel+2 || sample.channels[4]>.2 ||
                                                     sample.bed>0 || sample.channels[13]>.65);
                                                 double nearest=1e20,total=0;
@@ -1967,7 +1989,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                                     }
                                                     double distance=target.distance(tone);
                                                     if(m.aware) {
-                                                        const double cost=habitatCost(m.habitatTypes[j],m.group,sample.slope,
+                                                        const double cost=habitatCost(m.habitatTypes[j],m.group,slope,
                                                             sample.channels[9],sample.channels[14],sample.channels[12],
                                                             sample.channels[13],sample.channels[6],shore);
                                                         if(cost>=1)continue;

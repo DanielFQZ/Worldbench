@@ -4,6 +4,7 @@
 #include "core/MinecraftExport.h"
 #include "core/NbtPayload.h"
 #include "core/Project.h"
+#include "core/SurfaceElevation.h"
 #include "core/SkyImage.h"
 #include "core/WorldCreation.h"
 #include "third_party/tinyexr.h"
@@ -204,6 +205,55 @@ int main(int argc, char **argv) {
             params["smoothRadius"]=1.2;
             check(!validateCreation(world.creation,error),"reject fractional sample radius");
             error.clear();
+        }
+        {
+            // Two overlapping instances form a 1:12 meadow across a partition
+            // boundary. A real cut in the same surface must still reject grass.
+            auto w=World::create(WorldOptions{128,42,-60,24,0,true});
+            auto split=std::make_shared<WorldPartitions>();
+            split->bounds=QRect(-64,-64,128,128);
+            split->regions={{"west",QRect(-64,-64,64,128)},{"east",QRect(0,-64,64,128)}};
+            split->stride=8;
+            for(int i=0;i<64;++i)split->owners.push_back(i%8<4?1:2);
+            w.heights.partitions=split;
+            auto mat=surface();
+            mat.nodes.push_back({"color","rgb_join",{{"a",.35},{"b",.46},{"t",.21}}});
+            mat.nodes.push_back({"map","color_blocks",{{"paletteGroup",6},{"landformAware",true},{"blend",0},
+                {"smoothRadius",3},{"preserveSlope",24},
+                {"candidates",QJsonArray{QJsonObject{{"block","minecraft:grass_block"},{"color",0x597536}},
+                                        QJsonObject{{"block","minecraft:stone"},{"color",0x787878}}}}}});
+            mat.connections.push_back({"color","value","map","value"});
+            mat.connections.push_back({"map","value","out","t"});
+            PcgVolume v;v.id="slopes";v.graphId=mat.id;v.scope="scene";
+            v.min={-64,-63,-64};v.max={64,319,64};
+            w.creation.graphs={mat};w.creation.volumes={v};
+            for(int offset:{0,3,6,9}) {
+                TerrainInstance slope;
+                slope.id="ramp";slope.x=slope.z=-64;slope.width=slope.depth=128;
+                slope.low=0;slope.high=96;slope.feather=0;
+                auto image=std::make_shared<HeightmapData>();
+                image->width=128;image->depth=2;
+                for(int i=0;i<256;++i)image->values.push_back(uint16_t(qRound(
+                    (24.+(i%128+offset)/12.+(i%128>=96?6:0))*65535/96.)));
+                slope.image=image;
+                auto second=slope;
+                second.id="upper";second.y=3;second.opacity=25;
+                w.heights.instances={slope,second};
+                check(w.rebuildCreation(error),"composed slope builds");
+                int steps=0;
+                bool matched=true;
+                for(int x=-64;x<64;++x) {
+                    const int k=w.column(x,0),h=w.heights[k];
+                    if(x>-64 && h!=w.heights[k-1])++steps;
+                    matched &= h==surfaceElevation(w.heights,k).block &&
+                        w.block(x,h,0)==(x==31 || x==32 ? Stone : Grass) && w.block(x,h-2,0)==Sand;
+                }
+                check(matched && steps>8,"sub-block offsets preserve grass across terraces and rock on cliffs");
+            }
+            w.heights.set(w.column(0,0),52);
+            check(w.rebuildCreation(error,{},false,false,QRect(0,0,1,1)) &&
+                  w.block(-1,w.height(-1,0),0)==Stone && w.block(1,w.height(1,0),0)==Stone,
+                  "a real sculpted cut updates the slopes on both sides of the page boundary");
         }
         auto graph = surface();
         {

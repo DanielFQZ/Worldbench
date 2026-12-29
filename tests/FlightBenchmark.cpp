@@ -13,9 +13,140 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include <atomic>
 #include <iostream>
 #include <kddockwidgets/Config.h>
 #include <kddockwidgets/qtquick/Platform.h>
+
+namespace {
+int countOption(const QStringList &args, const QString &key, int fallback, int maximum) {
+    const int pos = args.indexOf(key);
+    if (pos < 0) return fallback;
+    const int count = args.value(pos + 1).toInt();
+    return count > 0 && count <= maximum ? count : 0;
+}
+
+QJsonObject distribution(std::vector<double> values) {
+    if (values.empty()) return {};
+    std::sort(values.begin(), values.end());
+    // Keep the same percentile convention as the original overview runs.
+    const auto n = values.size();
+    return {{"p50",values[n / 2]}, {"p95",values[n * 95 / 100]},
+            {"p99",values[n * 99 / 100]}, {"max",values.back()}};
+}
+
+// The 2048-square intersection fixture has its fifth handle in view from this
+// camera. Gesture timings exclude screenshots and the final undo/redo check.
+int benchmarkPolygon(Editor &editor, QQuickWindow *window, Viewport *view, const QStringList &args) {
+    const int count = countOption(args, "--drag-count", 20, 1000);
+    const int steps = countOption(args, "--drag-steps", 1, 6);
+    const auto id = args.value(args.indexOf("--polygon-drag") + 1);
+    auto volume = [&] {
+        for (const auto &item : editor.world().creation.volumes)
+            if (item.id == id) return item;
+        return wb::PcgVolume{};
+    };
+    if (!count || !steps || id.isEmpty() || volume().id != id) return 30;
+    editor.setTool(-1);
+    view->setRawInput(false);
+    view->setGizmoMode(0);
+    editor.selectSceneNode(id, false);
+    view->applyCamera({{"position",QJsonArray{0,525,174}}, {"yaw",0}, {"pitch",-52}});
+    view->forceActiveFocus();
+    auto settle = [&] {
+        const auto frame = view->frameCounter()->load();
+        view->update();
+        return QTest::qWaitFor([&] {
+            return !editor.commandBusy() && !editor.assetBusy() && !editor.meshBusy() &&
+                   view->frameCounter()->load() > frame &&
+                   view->renderMetrics()->renderedMeshRevision.load() == editor.scene()->revision;
+        }, 30000);
+    };
+    if (!settle()) return 31;
+    QTest::qWait(300);
+    QJsonArray edits;
+    std::vector<double> first, commits, meshes;
+    wb::PcgVolume previous;
+    for (int k = 0; k < count; ++k) {
+        QPoint at;
+        const auto handles = view->volumePolygonOverlay().value("handles").toList();
+        for (const auto &entry : handles) {
+            const auto handle = entry.toMap();
+            if (handle["index"].toInt() == 4)
+                at = view->mapToScene({handle["x"].toDouble(),handle["y"].toDouble()}).toPoint();
+        }
+        if (at.isNull()) return 32;
+        previous = volume();
+        const auto revision = editor.revision();
+        const auto scene = editor.scene()->revision;
+        QTest::mouseMove(window, at);
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, at);
+        // Ignore queued swaps from before the first move. Read the timestamp
+        // on the render thread so the GUI polling interval is not included.
+        struct Preview {
+            QElapsedTimer clock;
+            std::atomic_int phase{0};
+            std::atomic<qint64> nanos{0};
+        };
+        auto preview = std::make_shared<Preview>();
+        QObject receiver;
+        QObject::connect(window, &QQuickWindow::beforeSynchronizing, &receiver, [preview] {
+            if (preview->phase == 1) preview->phase = 2;
+        }, Qt::DirectConnection);
+        QObject::connect(window, &QQuickWindow::frameSwapped, &receiver, [preview] {
+            if (preview->phase == 2) {
+                preview->nanos = preview->clock.nsecsElapsed();
+                preview->phase = 3;
+            }
+        }, Qt::DirectConnection);
+        QPoint to;
+        preview->clock.start();
+        for (int step = 1; step <= steps; ++step) {
+            to = at + QPoint((k % 2 ? -12 : 12) * step / steps, 0);
+            QTest::mouseMove(window, to, 0);
+            if (step == 1) {
+                if (view->volumeForDisplay(previous) == previous) return 33;
+                preview->phase = 1;
+                view->update();
+            }
+            if (step < steps) QTest::qWait(16);
+        }
+        if (!QTest::qWaitFor([&]{ return preview->phase == 3; }, 5000)) return 34;
+        first.push_back(preview->nanos / 1e6);
+        const auto moveMs = preview->clock.nsecsElapsed() / 1e6;
+        if (editor.revision() != revision || volume() != previous) return 35;
+        QElapsedTimer release;
+        release.start();
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, to);
+        const double dispatch = release.nsecsElapsed() / 1e6;
+        if (!QTest::qWaitFor([&]{ return editor.revision() == revision + 1 && !editor.commandBusy(); }, 30000))
+            return 36;
+        commits.push_back(release.nsecsElapsed() / 1e6);
+        if (!settle() || editor.scene()->revision == scene || volume() == previous) return 37;
+        meshes.push_back(release.nsecsElapsed() / 1e6);
+        const auto generated = editor.world().generated;
+        if (!generated) return 38;
+        QJsonObject edit{{"first_swap_ms",first.back()}, {"move_wait_ms",moveMs},
+                         {"release_dispatch_ms",dispatch}, {"commit_ms",commits.back()}, {"mesh_ms",meshes.back()},
+                         {"revision",double(editor.revision())}, {"scene_revision",double(editor.scene()->revision)},
+                         {"evaluated_columns",double(generated->evaluatedSurfaceColumns)},
+                         {"scatter",int(generated->scatterPoints.size())}};
+        edits.append(edit);
+        std::cout << QJsonDocument(edit).toJson(QJsonDocument::Compact).constData() << std::endl;
+    }
+    const auto last = volume();
+    editor.undo();
+    if (!settle() || volume() != previous) return 39;
+    editor.redo();
+    if (!settle() || volume() != last) return 40;
+    QJsonObject report{{"volume",id}, {"width",editor.world().width}, {"depth",editor.world().depth},
+                       {"steps",steps}, {"undo_redo",true}, {"first_swap_ms",distribution(first)},
+                       {"commit_ms",distribution(commits)}, {"mesh_ms",distribution(meshes)}, {"edits",edits}};
+    QFile out(args[2]);
+    const auto bytes = QJsonDocument(report).toJson();
+    return out.open(QIODevice::WriteOnly) && out.write(bytes) == bytes.size() ? 0 : 41;
+}
+}
 
 // Reproducible navigation workload; reports frame intervals, GUI stalls and
 // exact-area catch-up separately. Run before/after with the same project copy.
@@ -62,6 +193,8 @@ int main(int argc, char **argv) {
     const int beforeGI=v->renderMetrics()->giFrames.load();
     QJsonArray shutterFraction;
     const auto &w = editor.world();
+    if (app.arguments().contains("--polygon-drag"))
+        return benchmarkPolygon(editor, window, v, app.arguments());
     if (app.arguments().contains("--overview")) {
         editor.setTool(-1);
         int motion=-1;
@@ -112,7 +245,13 @@ int main(int argc, char **argv) {
                 return m.value("id")==target.value("id") && m.value("selected").toBool();
             })) return 20;
             v->setShowInstanceIcons(false);
-            if (!v->markerSnapshot().isEmpty() || !v->markerDelegates().isEmpty()) return 21;
+            if (!v->markerSnapshot().isEmpty() || !v->markerDelegates().isEmpty() ||
+                v->cursor().shape() == Qt::PointingHandCursor) return 21;
+            v->setShowInstanceBounds(true);
+            {
+                Viewport reopened;
+                if (!reopened.showInstanceBounds()) return 24;
+            }
             editor.setSelectedNode(initialSelection);
             v->setInstanceIconOptions(initialOptions);
             v->setShowInstanceBounds(initialBounds);
@@ -122,32 +261,58 @@ int main(int argc, char **argv) {
             if (hadSkips && v->renderMetrics()->iconTerrainSkips.load()==0) return 22;
             std::cout<<"Dense terrain hover, click, selection label, hidden state and persisted bounds passed"<<std::endl;
         }
-        auto stats=[](std::vector<double> v) {
-            std::sort(v.begin(),v.end());
-            return QJsonObject{{"p50",v[v.size()/2]},{"p95",v[v.size()*95/100]},{"max",v.back()}};
-        };
         const bool sweep=app.arguments().contains("--icon-sweep");
+        const bool compareBounds=app.arguments().contains("--bounds-sweep");
+        const int rounds=countOption(app.arguments(),"--icon-rounds",1,100);
+        const int samples=countOption(app.arguments(),"--icon-frames",96,4096);
+        if (!rounds || !samples) return 25;
         const auto options=v->instanceIconOptions();
         const int levels[]={Viewport::TerrainIcons,Viewport::VolumeIcons,options};
         const QStringList moves{"pan","turn","zoom"};
+        // Reverse the pair order on alternate laps to balance warm-up effects.
+        for(int round=0;round<rounds;++round)
         for(int run=0;run<(sweep?9:1);++run) {
         if(sweep) {
             motion=run%3;
             v->setInstanceIconOptions(levels[run/3]);
         }
-        for (bool enabled:{true,false}) {
+        for (int pair=0;pair<(compareBounds?4:2);++pair) {
+            const bool enabled=(pair+round)%2==0;
+            if (compareBounds) v->setShowInstanceBounds((pair/2+round)%2==1);
             v->setShowInstanceIcons(enabled);
             overview(0);
             QTest::qWait(700);
             auto visible=v->markerSnapshot().size();
-            QString path=prefix+(sweep?"-"+QString::number(run/3)+"-"+moves[motion]:QString{})+(enabled?"-on":"-off");
-            if (!window->grabWindow().save(path+".png"))return 13;
+            if (!enabled && visible) return 26;
+            QString path=prefix+(sweep?"-"+QString::number(run/3)+"-"+moves[motion]:QString{});
+            if (compareBounds) path += v->showInstanceBounds() ? "-bounds" : "-plain";
+            path += enabled ? "-on" : "-off";
+            if (rounds>1) path += "-r"+QString::number(round+1);
+            if (!round && !window->grabWindow().save(path+".png")) return 13;
             std::vector<double> frames,icons,calls;
             QEventLoop loop;
             QElapsedTimer elapsed;
             int n=0;
-            constexpr int warm=12,total=108;
+            constexpr int warm=12;
+            const int total=warm+samples;
             qint64 last=0;
+            // The original metric uses the GUI event loop. Also record swap
+            // times directly to expose dispatch stalls and coalesced updates.
+            struct SwapTimes {
+                QElapsedTimer timer;
+                std::vector<qint64> ticks;
+                std::atomic_int written{0};
+            };
+            auto swaps=std::make_shared<SwapTimes>();
+            swaps->ticks.resize(total);
+            swaps->timer.start();
+            QObject::connect(window,&QQuickWindow::frameSwapped,&loop,[swaps] {
+                const auto index=swaps->written.load();
+                if (index<int(swaps->ticks.size())) {
+                    swaps->ticks[index]=swaps->timer.nsecsElapsed();
+                    swaps->written=index+1;
+                }
+            },Qt::DirectConnection);
             QObject::connect(window,&QQuickWindow::frameSwapped,&loop,[&] {
                 if (n>=total) return;
                 auto now=elapsed.nsecsElapsed();
@@ -165,17 +330,28 @@ int main(int argc, char **argv) {
             elapsed.start();
             overview(-1);
             loop.exec();
-            if(frames.size()!=total-warm)return 14;
+            if(int(frames.size())!=samples || swaps->written!=total)return 14;
+            std::vector<double> intervals;
+            QJsonArray raw;
             double duration=0;
-            for(auto ms:frames)duration+=ms;
-            QJsonObject report{{"fps",1000*frames.size()/duration},{"frames",stats(frames)},{"projection",stats(icons)},{"camera",stats(calls)},
+            for (int i=0;i<samples;++i) {
+                const auto delta=swaps->ticks[warm+i]-swaps->ticks[warm+i-1];
+                intervals.push_back(delta/1e6);
+                duration+=frames[i];
+                raw.append(QJsonArray{frames[i],intervals.back(),icons[i],calls[i]});
+            }
+            QJsonObject report{{"fps",1000*frames.size()/duration},{"frames",distribution(frames)},
+                {"swap",distribution(intervals)},{"projection",distribution(icons)},{"camera",distribution(calls)},
+                {"motion",sweep?moves[motion]:"overview"},{"round",round+1},{"order",pair},
                 {"skips",v->renderMetrics()->iconTerrainSkips.load()},{"visible",int(visible)},{"width",v->width()},{"height",v->height()},{"icons",enabled},
                 {"bounds",v->showInstanceBounds()},{"samples",int(frames.size())}};
             QFile output(path+".json");
             if(!output.open(QIODevice::WriteOnly))return 15;
+            std::cout<<QJsonDocument(report).toJson(QJsonDocument::Compact).constData()<<std::endl;
+            report["columns"]=QJsonArray{"gui_ms","swap_ms","projection_ms","camera_ms"};
+            report["raw"]=raw;
             auto data=QJsonDocument(report).toJson(QJsonDocument::Compact);
-            output.write(data);
-            std::cout<<data.constData()<<std::endl;
+            if (output.write(data)!=data.size()) return 15;
         }
         }
         return 0;
