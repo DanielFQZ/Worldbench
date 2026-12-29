@@ -1868,8 +1868,10 @@ void Editor::queueInstanceTransform(wb::Command move) {
     if (m_meshActive && m_meshCancel) m_meshCancel->store(true);
     // A released terrain group already has a complete gesture snapshot.
     // Begin terrain-dependent generation before the inspector refresh.
-    // Small placement bursts retain their coalescing interval.
-    if (m_pendingStrokes.back().terrainAfter && !m_strokeCancel) {
+    // Mixed groups have a second snapshot for volumes and placements.
+    // Keep both pending until the next gesture can resume or undo them.
+    const auto &pending = m_pendingStrokes.back();
+    if (pending.terrainAfter && !pending.creationAfter && !m_strokeCancel) {
         m_strokeTimer.stop();
         startStrokeGeneration();
     } else {
