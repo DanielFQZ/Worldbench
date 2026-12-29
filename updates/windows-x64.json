@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.3.0-pre.12",
+      "tag_name": "v1.3.0-pre.13",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.12",
-      "body": "- “颜色转方块”可以单独指定通用、湿地或内陆沙地规则。现在编辑代表色、增删候选时会保留原地貌规则，可用恢复按钮回到候选组默认值。\n- 显示被自然方块限制和旧规则过滤的候选数量。旧工程保留原选择方式，关闭自然限制后可明确选择地貌规则启用人工方块。\n- 调整流水侵蚀的陡坡冲刷和窄谷沉积，热风化按实际距离控制碎石续滑。\n- 加强大地形拖动、取消和连续撤销后的显示核验。\n\n建议先用工程副本验证新的地形构建结果。发行包不含游戏或社区工程资源。",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.13",
+      "body": "Worldbench 1.3.0-pre.13 · Windows x64 预览版\n\n- 流水侵蚀调整泥沙沉降、再次搬运及冲刷和沉积蒙版。热力风化调整碎石供应、坡脚堆积及覆盖。\n- 湿度和快速材质改进地图边缘汇水。河流和创建水系可选接水深输出。仍可手工铺河道和湖泊。\n- 旧地表图微调代表色保留原有地貌筛选。修正组合地形展开后的资产状态。\n- 优化大地形拖动、跨区多选与地表多边形提交。\n\n请使用工程副本测试。重新构建会改变局部地貌和着色。高产石覆盖、山沟与沉积位置仍有差异。大地图松手后，正式网格仍可能需要数秒。\n软件内可选预览更新。安装器使用项目自签名证书。正式通道仍为 1.2.0。",
       "assets": [
         {
-          "name": "Worldbench-1.3.0-pre.12-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.12/Worldbench-1.3.0-pre.12-setup.exe",
-          "size": 52064096,
-          "digest": "sha256:a62ba03b5bc625d97183aa0a816f323c2be79700bbb60acbebfad0500c29fb88"
+          "name": "Worldbench-1.3.0-pre.13-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.13/Worldbench-1.3.0-pre.13-setup.exe",
+          "size": 52076952,
+          "digest": "sha256:c6fe1c9e35a493e975feae236cadaa0ad2d08cd487944a757b676f39c786b69e"
         },
         {
-          "name": "Worldbench-1.3.0-pre.12-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.12/Worldbench-1.3.0-pre.12-win-x64.zip",
-          "size": 67614485,
-          "digest": "sha256:b0a405551139f781c40bdaaa9da02327a541a41b7f7f0ea76986e4a59b065790"
+          "name": "Worldbench-1.3.0-pre.13-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.13/Worldbench-1.3.0-pre.13-win-x64.zip",
+          "size": 67630081,
+          "digest": "sha256:64ee952ab102fbcf054a5b08cb8c631377caf74c2c7d1d231d10972ca097ef56"
         }
       ]
     }
