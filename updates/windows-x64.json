@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.3.0-pre.11",
+      "tag_name": "v1.3.0-pre.12",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.11",
-      "body": "本次预览调整地形拖动和地表选块。\n\n- 大地形平移时用沿有效地形的细线指示位置。移除半透明绿色填充，保留变换手柄、实例名和位移量。\n- 颜色转方块的地貌约束和缓坡平滑读取方块量化前的坡度，减少草坡上的褐色台阶条纹。\n- 调整流水侵蚀的谷底沉积和热风化的碎石续滑。部分陡坡与高分辨率堆积位置仍需调整。\n- 为密集图标和大地图加入长轨迹回归，区分拖动期间及松手后的响应时间。\n\n已有项目建议使用副本重新构建后对照。资源取自本机，发布包不含游戏数据。",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.12",
+      "body": "- “颜色转方块”可以单独指定通用、湿地或内陆沙地规则。现在编辑代表色、增删候选时会保留原地貌规则，可用恢复按钮回到候选组默认值。\n- 显示被自然方块限制和旧规则过滤的候选数量。旧工程保留原选择方式，关闭自然限制后可明确选择地貌规则启用人工方块。\n- 调整流水侵蚀的陡坡冲刷和窄谷沉积，热风化按实际距离控制碎石续滑。\n- 加强大地形拖动、取消和连续撤销后的显示核验。\n\n建议先用工程副本验证新的地形构建结果。发行包不含游戏或社区工程资源。",
       "assets": [
         {
-          "name": "Worldbench-1.3.0-pre.11-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.11/Worldbench-1.3.0-pre.11-setup.exe",
-          "size": 52064696,
-          "digest": "sha256:4cc683a8c6d304757938becc45c8ed8fdf0e8b38a2902bcb351056ff44b91035"
+          "name": "Worldbench-1.3.0-pre.12-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.12/Worldbench-1.3.0-pre.12-setup.exe",
+          "size": 52064096,
+          "digest": "sha256:a62ba03b5bc625d97183aa0a816f323c2be79700bbb60acbebfad0500c29fb88"
         },
         {
-          "name": "Worldbench-1.3.0-pre.11-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.11/Worldbench-1.3.0-pre.11-win-x64.zip",
-          "size": 67611060,
-          "digest": "sha256:f1f29f50c94609c0bba5a581c0cfc4c02e38612940b41df14667f7ca2307881b"
+          "name": "Worldbench-1.3.0-pre.12-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.12/Worldbench-1.3.0-pre.12-win-x64.zip",
+          "size": 67614485,
+          "digest": "sha256:b0a405551139f781c40bdaaa9da02327a541a41b7f7f0ea76986e4a59b065790"
         }
       ]
     }
