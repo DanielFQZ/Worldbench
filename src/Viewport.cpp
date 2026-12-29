@@ -1659,7 +1659,7 @@ void Viewport::hoverMoveEvent(QHoverEvent *e) {
     }
     updateBuilderHover(e->position());
     if (m_buttons == Qt::NoButton) {
-        m_gizmoHover = hitGizmo(e->position(), gizmoOverlay());
+        m_gizmoHover = hitGizmo(e->position(), gizmoHandles());
         if (!m_builder && m_editor && m_editor->tool()==-1 && !m_editor->terrainEditing() &&
             m_gizmoHover<0 && !instanceBadgeAt(e->position()).isEmpty())
             setCursor(Qt::PointingHandCursor);

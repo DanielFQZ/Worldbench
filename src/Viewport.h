@@ -188,7 +188,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     void applyCamera(const QJsonObject &arguments);
     QJsonObject cameraState() const;
     QVariantMap gizmoOverlay() const;
-    Q_INVOKABLE bool overGizmo(QPointF p) const { return hitGizmo(p,gizmoOverlay())>=0; }
+    Q_INVOKABLE bool overGizmo(QPointF p) const { return hitGizmo(p,gizmoHandles())>=0; }
     QVariantList creationOverlay() const;
     size_t denseTargetCount() const { return m_denseTargets.size(); }
     Q_INVOKABLE QVariantList markerSnapshot() const { return creationOverlay(); }
@@ -197,7 +197,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     }
     // Invokable return values are snapshots. QML list-property indexing can
     // otherwise re-enter a C++ property reader once per element.
-    Q_INVOKABLE QVariantMap gizmoSnapshot() const { return gizmoOverlay(); }
+    Q_INVOKABLE QVariantMap gizmoSnapshot() const { return gizmoHandles(); }
     Q_INVOKABLE QVariantMap volumePolygonOverlay() const;
     const wb::PcgVolume &volumeForDisplay(const wb::PcgVolume &stored) const;
     Q_INVOKABLE QVariantMap networkSnapshot() const;
@@ -514,6 +514,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     bool m_groupMove = false, m_instanceMenuPending = false;
     QPointF m_instanceMenuStart;
     float m_instanceMenuTravel = 0;
+    QVariantMap gizmoHandles() const;
     QString instanceBadgeAt(QPointF point) const;
     QVector3D m_duplicateDelta;
     QPointF m_gizmoStart, m_gizmoScreenCenter, m_gizmoScreenAxis;

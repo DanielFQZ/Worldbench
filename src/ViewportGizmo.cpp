@@ -337,6 +337,14 @@ bool Viewport::creationGizmo(wb::TerrainInstance &t, QVector3D &anchor, QString 
     return true;
 }
 QVariantMap Viewport::gizmoOverlay() const {
+    // Preserve the complete public overlay for readers of the original
+    // property. The editor requests handles and badge delegates separately.
+    auto result = gizmoHandles();
+    if (!result.isEmpty() && !m_builder)
+        result.insert(QStringLiteral("markers"), creationOverlay());
+    return result;
+}
+QVariantMap Viewport::gizmoHandles() const {
     QVariantList axes;
     if (!m_editor || width() < 1 || height() < 1)
         return {};
@@ -555,7 +563,7 @@ bool Viewport::pressGizmo(QPointF p, bool duplicate) {
                       (m_builder && (m_builder->gestureActive() || m_builder->tool() == "pivot" ||
                                      builderControlGizmo()["active"].toBool()))))
         return false;
-    auto overlay = gizmoOverlay();
+    auto overlay = gizmoHandles();
     if(duplicate && overlay["vertical"].toBool())return false;
     const int axis = hitGizmo(p, overlay);
     if (duplicate && axis < 0) return false;
