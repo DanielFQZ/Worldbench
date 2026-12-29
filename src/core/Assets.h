@@ -16,12 +16,19 @@ struct BlockState {
     bool operator==(const BlockState &) const = default;
     QString label() const;
 };
+// Only model faces explicitly marked for tinting can respond to biome markers.
+enum class BiomeTint : uint8_t { None, Grass, Foliage, Water, Spruce, Birch, Lily, Untinted };
+struct BiomeColors {
+    int grass=-1, foliage=-1, water=-1;
+    bool swamp=false;
+};
 struct ModelFace {
     QVector3D points[4];
     QVector2D uv[4];
     QVector3D normal;
     QVector4D color{1, 1, 1, 1};
     int cull = -1;
+    BiomeTint tint=BiomeTint::None;
     bool doubleSided = false, unshaded = false;
 };
 struct BlockModel {
@@ -56,6 +63,8 @@ class AssetLibrary {
   public:
     QString version;
     QStringList sources;
+    // Indexed in World::Biomes order and resolved from the active resource sources.
+    std::vector<BiomeColors> biomeColors;
     QMap<QString, CatalogBlock> catalog;
     QImage atlas;
     QMap<QString, QImage> thumbnails;

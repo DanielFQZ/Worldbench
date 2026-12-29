@@ -46,6 +46,10 @@ WB.WorkbenchWindow {
                 }
             }
         }
+        WB.PaletteSourceBar {
+            Layout.fillWidth: true
+            sources: [{name:"Ridge",graphId:"ridge",nodeId:"palette"}]
+        }
         WB.BlockPaletteEditor {
             id: samplePalette
             group: 9

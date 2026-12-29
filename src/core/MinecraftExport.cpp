@@ -211,7 +211,7 @@ QByteArray chunk(const World &w, int cx, int cz, Body body,
     for (int z=2;z<16;z+=4)
         for (int x=2;x<16;x+=4) {
             const int wx=cx*16+x, wz=cz*16+z;
-            uint8_t id=edited?w.biomeAt(wx,wz):uint8_t(ocean?6:0);
+            uint8_t id=edited?w.baseBiomeAt(wx,wz):uint8_t(ocean?6:0);
             for (const auto *shape:markers)
                 if (shape->contains(wx,wz)) {
                     id=uint8_t(shape->biome);

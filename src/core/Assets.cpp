@@ -205,6 +205,7 @@ std::shared_ptr<const BlockModel> fallbackModel(int b, const BlockState &state) 
     for (int f = 0; f < 6; ++f) {
         ModelFace face;
         face.normal = normals[f];
+        if(b==Grass && f==2)face.tint=BiomeTint::Grass;
         face.cull = (!m->full && f == 2) ? -1 : f;
         face.color = b < BlockCount ? QVector4D(c.r, c.g, c.b, c.a) : QVector4D(1, 0.1f, 0.8f, 1);
         if (m->opticalCube == BlockModel::OpticalCube::Ice)
@@ -262,6 +263,8 @@ std::shared_ptr<AssetLibrary> AssetLibrary::load(const QStringList &paths, QStri
     const auto &bundledChinese=blockTranslations();
     QJsonObject english, chinese;
     QMap<QString, QImage> images;
+    QImage grassMap,foliageMap;
+    std::vector<QJsonObject> definitions(std::size(World::Biomes));
     qint64 budget = 0;
     int loadedEntries = 0;
     auto fail = [&](QString s) -> std::shared_ptr<AssetLibrary> {
@@ -298,6 +301,19 @@ std::shared_ptr<AssetLibrary> AssetLibrary::load(const QStringList &paths, QStri
             const auto &n = e.filePath;
             if (n == "version.json" && sourceIndex == 0 && e.size >= 0 && e.size < 65536)
                 lib->version = QJsonDocument::fromJson(zip.fileData(n)).object()["id"].toString();
+            // Read only the named vanilla climate entries. No user data packs or
+            // executable definitions are needed to interpret existing markers.
+            if (sourceIndex==0 && e.isFile && n.startsWith("data/minecraft/worldgen/biome/") &&
+                n.endsWith(".json") && e.size>0 && e.size<1024*1024) {
+                const auto id="minecraft:"+n.section('/',-1).chopped(5);
+                const auto pos=std::find(std::begin(World::Biomes),std::end(World::Biomes),id);
+                if(pos!=std::end(World::Biomes) && n.count('/')==4) {
+                    if((budget+=e.size)>256*1024*1024)return fail("资源总解压预算超过 256 MiB");
+                    const auto raw=zip.fileData(n);
+                    if(raw.size()==e.size)definitions[pos-std::begin(World::Biomes)]=QJsonDocument::fromJson(raw).object();
+                }
+                continue;
+            }
             if (!e.isFile || !n.startsWith("assets/"))
                 continue;
             const auto parts = n.split('/');
@@ -348,6 +364,12 @@ std::shared_ptr<AssetLibrary> AssetLibrary::load(const QStringList &paths, QStri
                     skip(path, n, "PNG 解码失败");
                     continue;
                 }
+                if(id=="minecraft:colormap/grass" || id=="minecraft:colormap/foliage") {
+                    if(image.size()==QSize(256,256))
+                        (id.endsWith("/grass")?grassMap:foliageMap)=image;
+                    else skip(path,n,"群系色图必须为 256 × 256");
+                    continue;
+                }
                 const int side = std::min(image.width(), image.height());
                 images[id] = image.copy(0, 0, side, side)
                                  .scaled(32, 32, Qt::IgnoreAspectRatio, Qt::FastTransformation);
@@ -378,6 +400,28 @@ std::shared_ptr<AssetLibrary> AssetLibrary::load(const QStringList &paths, QStri
     }
     if (!loadedEntries)
         return fail("压缩包中没有可用的 Minecraft 纹理/模型/方块状态或语言资源；不合法条目已跳过。");
+    for(const auto &definition:definitions) {
+        BiomeColors colors;
+        if(definition.contains("temperature") && definition.contains("downfall")) {
+            const auto effects=definition["effects"].toObject();
+            const float temperature=std::clamp(float(definition["temperature"].toDouble()),0.f,1.f);
+            const float rain=std::clamp(float(definition["downfall"].toDouble()),0.f,1.f);
+            const int u=int((1.-temperature)*255.),v=int((1.-double(temperature)*rain)*255.);
+            auto lookup=[&](const char *key,const QImage &map) {
+                const int fixed=effects[key].toInt(-1);
+                if(fixed>=0 && fixed<=0xffffff)return fixed;
+                return map.isNull()?-1:int(map.pixel(u,v)&0xffffff);
+            };
+            colors.grass=lookup("grass_color",grassMap);
+            colors.foliage=lookup("foliage_color",foliageMap);
+            colors.water=lookup("water_color",{});
+            const auto modifier=effects["grass_color_modifier"].toString();
+            colors.swamp=modifier=="swamp";
+            if(modifier=="dark_forest" && colors.grass>=0)
+                colors.grass=((colors.grass&0xfefefe)+0x28340a)>>1;
+        }
+        lib->biomeColors.push_back(colors);
+    }
     auto lang = english;
     for (auto i = bundledChinese.begin(); i != bundledChinese.end(); ++i)
         lang[i.key()] = i.value();
@@ -574,8 +618,10 @@ std::shared_ptr<const BlockModel> AssetLibrary::model(const BlockState &state) c
                         continue;
                     auto &f = basic->faces[face];
                     f.color = {1, 1, 1, b == Glass ? .65f : 1};
-                    if (b == Grass && face == 2)
+                    if (b == Grass && face == 2) {
+                        f.tint=BiomeTint::Grass;
                         f.color = {.55f, .78f, .35f, 1};
+                    }
                     for (int p = 0; p < 4; ++p)
                         f.uv[p] = {float(rect.x() + ((p == 2 || p == 3) ? 1 : 0) * rect.width()),
                                    float(rect.y() + ((p == 0 || p == 3) ? 1 : 0) * rect.height())};
@@ -671,8 +717,19 @@ std::shared_ptr<const BlockModel> AssetLibrary::model(const BlockState &state) c
                     out.color = {1, .05f, .8f, 1};
                     m->diagnostic = "部分纹理缺失";
                 }
-                if (face.contains("tintindex"))
+                if (face["tintindex"].toInt(-1)>=0) {
                     out.color = {.55f, .78f, .35f, 1};
+                    const auto &id=state.name;
+                    if(id=="minecraft:grass_block" || id=="minecraft:grass" || id=="minecraft:short_grass" ||
+                       id=="minecraft:tall_grass" || id=="minecraft:fern" || id=="minecraft:large_fern" ||
+                       id=="minecraft:potted_fern" || id=="minecraft:sugar_cane" || id=="minecraft:pink_petals")
+                        out.tint=BiomeTint::Grass;
+                    else if(id=="minecraft:spruce_leaves")out.tint=BiomeTint::Spruce;
+                    else if(id=="minecraft:birch_leaves")out.tint=BiomeTint::Birch;
+                    else if(id=="minecraft:lily_pad")out.tint=BiomeTint::Lily;
+                    else if(id=="minecraft:cherry_leaves" || id.endsWith("azalea_leaves"))out.tint=BiomeTint::Untinted;
+                    else if(id.endsWith("_leaves") || id=="minecraft:vine")out.tint=BiomeTint::Foliage;
+                }
                 if (state.name.contains("glass") && m->translucent)
                     out.color.setW(.65f);
                 auto uv = face["uv"].toArray();

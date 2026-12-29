@@ -97,6 +97,7 @@ bool World::restoreLayout(const QJsonObject &next, QString &error) {
     }
     heights.partitions = std::move(index);
     layout = next;
+    refreshBiomeMarkers();
     return true;
 }
 
@@ -108,6 +109,7 @@ bool World::applyLayout(const QJsonObject &next, QString &error) {
         if (layout.value("regions") == next.value("regions") &&
             bool(target) == bool(heights.partitions)) {
             layout = next;
+            refreshBiomeMarkers();
             return true;
         }
         auto source = heights.partitions;
@@ -117,6 +119,7 @@ bool World::applyLayout(const QJsonObject &next, QString &error) {
             // world-coordinate key and the entire derived layer.
             layout = next;
             heights.partitions = std::move(target);
+            refreshBiomeMarkers();
             return true;
         }
         if (!source && target && std::any_of(target->regions.cbegin(),target->regions.cend(),
@@ -131,6 +134,8 @@ bool World::applyLayout(const QJsonObject &next, QString &error) {
         w.originZ = w.heights.originZ = bounds.y();
         w.heights.partitions = target;
         w.layout = next;
+        w.biomeMarkers.reset();
+        w.refreshBiomeMarkers();
         w.generated.reset();
         w.bedPreview.clear();
         // Associate existing cells with the same stable owner on moves. When
@@ -159,6 +164,7 @@ bool World::applyLayout(const QJsonObject &next, QString &error) {
             // Name and editor visibility do not affect generated world data.
             layout = next;
             heights.partitions = std::move(target);
+            refreshBiomeMarkers();
             return true;
         }
         auto destination = [&](QPoint &at) {

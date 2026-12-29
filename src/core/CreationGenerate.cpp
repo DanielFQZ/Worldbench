@@ -1871,6 +1871,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 int biome;
                                 Choice under;
                                 std::vector<Choice> top;
+                                std::vector<std::vector<Choice>> mixtures;
                                 double total = 0;
                                 bool snowLayers = false;
                                 const PcgInstruction *mapping=nullptr;
@@ -1878,12 +1879,12 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 bool allowArtificial=false;
                                 bool rgb=false, aware=false;
                                 double preserve=32;
-                                int grassIndex=-1;
+                                bool tableOrder=false;
+                                double tableSmooth=.3;
                                 std::vector<Habitat> habitatTypes;
                                 std::vector<BlockTone> tones, sides;
                                 std::vector<int> order;
                                 std::vector<bool> natural;
-                                std::vector<QRgb> colors;
                                 double mix=0,patch=0;
                                 uint32_t seed=0;
                             };
@@ -1917,6 +1918,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                     m.allowArtificial=explicitHabitatRule(cfg) && !cfg["naturalOnly"].toBool(true);
                                     m.aware=cfg["landformAware"].toBool();
                                     m.rgb=cfg["metric"].toInt()==1;
+                                    m.tableOrder=m.group==6 && cfg["wpOrder"].toBool();
+                                    m.tableSmooth=cfg["wpStrength"].toDouble(.3);
                                     m.radius=cfg["smoothRadius"].toInt();
                                     m.preserve=cfg["preserveSlope"].toDouble(32);
                                     auto entries=paletteEntries(cfg);
@@ -1925,14 +1928,17 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                         for(const QJsonValue entry:entries) {
                                             const auto row=entry.toObject();
                                             m.top.push_back({row["block"].toString(),row["weight"].toDouble(1)});
+                                            auto &members=m.mixtures.emplace_back();
+                                            for(const auto entryPart:row["mixture"].toArray()) {
+                                                const auto part=entryPart.toObject();
+                                                members.push_back({part["block"].toString(),part["weight"].toDouble()});
+                                            }
                                         }
                                     }
                                     for(int j=0;j<int(m.top.size());++j) {
                                         const auto &name=m.top[j].name;
                                         const bool custom=m.group==6 && entries.at(j).toObject().contains("color");
                                         const QRgb c=custom?(0xff000000u|unsigned(entries.at(j).toObject()["color"].toInt())):surfaceTone(w,name);
-                                        if(!custom && name.section('[',0,0)=="minecraft:grass_block")m.grassIndex=j;
-                                        m.colors.push_back(c);
                                         m.tones.push_back(BlockTone::match(c,m.rgb));
                                         m.habitatTypes.push_back(habitat(name,m.rule));
                                         if(terrainPalette(m.rule) && m.aware)
@@ -1940,10 +1946,10 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                         m.order.push_back(j);
                                         m.natural.push_back(!cfg["naturalOnly"].toBool(true) || naturalSurface(name,legacyNaturalList(cfg),m.rule));
                                     }
-                                    // Preserve source slots for weight, biome and explicit colours.
-                                    // Order by identity once, never by the UI row number.
-                                    std::stable_sort(m.order.begin(),m.order.end(),[&](int a,int b){
-                                        return m.top[a].name<m.top[b].name;
+                                    // Imported tables resolve ties by row, ordinary palettes by stable identity.
+                                    if(!m.tableOrder)std::stable_sort(m.order.begin(),m.order.end(),[&](int a,int b){
+                                        if(m.top[a].name!=m.top[b].name)return m.top[a].name<m.top[b].name;
+                                        return entries.at(a).toObject()["color"].toInt(-1)<entries.at(b).toObject()["color"].toInt(-1);
                                     });
                                     if(std::none_of(m.natural.begin(),m.natural.end(),[](bool k){return k;}))
                                         throw std::runtime_error("颜色转方块没有可用的自然方块候选");
@@ -1989,7 +1995,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 auto smoothColor=[&](int i,int x,int z,const PcgSample &s,double slope,QRgb c,double alpha) {
                                     const auto &m=paint[i];
                                     const int r=m.radius;
-                                    if(!r || slope>=m.preserve || alpha<=0)return c;
+                                    const bool tableKernel=m.tableOrder && r==1;
+                                    if(!r || (tableKernel?slope>m.preserve:slope>=m.preserve) || alpha<=0)return c;
                                     const int pitch=width+2*r;
                                     auto &halo=halos[i];
                                     if(halo.empty())halo.resize(size_t(pitch)*(2*r+1));
@@ -2002,7 +2009,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                                out->geometryCells.contains(w.key(a,h,b)) || w.overrides.get(w.key(a,h,b));
                                     };
                                     if(blocked(x,z,int(s.height)))return c;
-                                    double sum[3]={double(qRed(c)),double(qGreen(c)),double(qBlue(c))},total=1;
+                                    double total=tableKernel?1.-m.tableSmooth:1.;
+                                    double sum[3]={total*qRed(c),total*qGreen(c),total*qBlue(c)};
                                     for(int dz=-r;dz<=r;++dz)for(int dx=-r;dx<=r;++dx) {
                                         if(!dx && !dz)continue;
                                         int a=x+dx,b=z+dz;
@@ -2021,7 +2029,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                         if(q.row!=b-w.originZ) {
                                             q={};
                                             q.row=b-w.originZ;
-                                            if(blocked(a,b,ground(a,b)) || angle(a,b)>=m.preserve)continue;
+                                            if(blocked(a,b,ground(a,b)) || (!tableKernel && angle(a,b)>=m.preserve))continue;
                                             auto n=computeSample(a,b,column);
                                             if(n.mask<=0)continue;
                                             if(useRegion)n.region=regionAt(w.heights.instances,a,b,volume.sourceId);
@@ -2039,10 +2047,11 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                         if(!q.color || q.edited!=edited || q.mask<=0 || std::abs(q.mask-alpha)>.075)continue;
                                         const double delta=std::max({std::abs(qRed(c)-qRed(q.color)),
                                              std::abs(qGreen(c)-qGreen(q.color)),std::abs(qBlue(c)-qBlue(q.color))});
-                                        const double weight=std::max(0.,1-delta/72.)/(1.+(dx*dx+dz*dz)/double(r*r));
+                                        const double weight=tableKernel?m.tableSmooth/8.:std::max(0.,1-delta/72.)/(1.+(dx*dx+dz*dz)/double(r*r));
                                         sum[0]+=weight*qRed(q.color);sum[1]+=weight*qGreen(q.color);sum[2]+=weight*qBlue(q.color);
                                         total+=weight;
                                     }
+                                    if(total<=0)return c;
                                     return qRgb(qRound(sum[0]/total),qRound(sum[1]/total),qRound(sum[2]/total));
                                 };
                                 const int haloRows=useSlope || mapRelief ? pad : 0;
@@ -2074,7 +2083,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                                 double color=values[instruction.t];
                                                 if(color<0)continue;
                                                 const double mask=m.mapping->t<0?1.:std::clamp(values[m.mapping->t],0.,1.);
-                                                if(mask<=0 || random01(x,z,m.seed+27)>=mask)continue;
+                                                if(m.tableOrder ? mask<128./255. : mask<=0 || random01(x,z,m.seed+27)>=mask)continue;
                                                 const double slope=useSlope?sample.slope:mapRelief?angle(x,z):0.;
                                                 const auto target=BlockTone::match(smoothColor(i,x,z,sample,slope,QRgb(color),mask*sample.mask),m.rgb);
                                                 const bool shore=m.aware && (sample.height<=w.seaLevel+2 || sample.channels[4]>.2 ||
@@ -2090,14 +2099,13 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                                 for(int j:m.order) {
                                                     if(mix)scores[j]=1e20;
                                                     if(!m.natural[j] || (m.top[j].weight<=0 && (m.group || j)))continue;
-                                                    auto tone=m.tones[j];
-                                                    if(j==m.grassIndex) {
-                                                        auto c=m.colors[j];
-                                                        QVector4D base{float(qRed(c)),float(qGreen(c)),float(qBlue(c)),1};
-                                                        const auto tint=m.biome?World::tintGrass(base,uint8_t(m.biome)):w.grassColor(base,x,z);
-                                                        tone=BlockTone::match(qRgb(qBound(0,qRound(tint.x()),255),qBound(0,qRound(tint.y()),255),qBound(0,qRound(tint.z()),255)),m.rgb);
-                                                    }
+                                                    // Range markers tint visible material only, never its identity.
+                                                    const auto &tone=m.tones[j];
                                                     double distance=target.distance(tone,m.aware && !m.rgb && !regional);
+                                                    if(m.rgb) {
+                                                        // Integer squared channel distances avoid floating-point tie drift.
+                                                        distance=std::round(distance*65025.)/65025.;
+                                                    }
                                                     if(regional) {
                                                         // Exposed sides are visible at grazing angles. Custom swatches
                                                         // describe the whole block and are never biome tinted.
@@ -2114,12 +2122,13 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                                     }
                                                     if(m.aware) {
                                                         const auto type=m.habitatTypes[j];
-                                                        double cost=(m.allowArtificial && type==Habitat::Other)
-                                                            ?0.:habitatCost(type,m.rule,slope,sample.channels[9],sample.channels[14],
+                                                        const bool localRule=regional && type!=Habitat::Snow && type!=Habitat::Sand &&
+                                                                             type!=Habitat::Other;
+                                                        const double cost=localRule?habitatAt.cost(type):
+                                                            (m.allowArtificial && type==Habitat::Other)?0.:
+                                                            habitatCost(type,m.rule,slope,sample.channels[9],sample.channels[14],
                                                                 sample.channels[12],sample.channels[13],sample.channels[6],shore);
                                                         if(cost>=1)continue;
-                                                        if(regional && type!=Habitat::Snow && type!=Habitat::Sand)
-                                                            cost=habitatAt.cost(type);
                                                         distance+=cost*(m.rgb?3.:.9);
                                                     }
                                                     if(mix)scores[j]=distance;
@@ -2179,7 +2188,16 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                     }
                                     auto &m = paint[index];
                                     const Block under=eighths?block("minecraft:snow_block"):resolve(m.under);
-                                    const Block top=!eighths?resolve(m.top[which]):eighths%8==0?under:
+                                    Choice *selected=&m.top[which];
+                                    if(!eighths && !m.mixtures.empty() && !m.mixtures[which].empty()) {
+                                        auto &members=m.mixtures[which];
+                                        double total=0;
+                                        for(auto &part:members)total+=part.weight;
+                                        double draw=random01(x,z,m.seed+317)*total;
+                                        selected=&members.back();
+                                        for(auto &part:members)if((draw-=part.weight)<0){selected=&part;break;}
+                                    }
+                                    const Block top=!eighths?resolve(*selected):eighths%8==0?under:
                                         block(QString("minecraft:snow[layers=%1]").arg(eighths%8));
                                     if (tiled) {
                                         if (++paintLayers>335544320ull) throw std::runtime_error("地表叠层超过 3.35 亿条，请减少重复输出");

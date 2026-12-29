@@ -352,6 +352,15 @@ ColumnLayout {
       visible:active
       Layout.fillWidth:true;Layout.leftMargin:body.padding;Layout.rightMargin:body.padding
       sourceComponent:ColumnLayout {
+       PaletteSourceBar {
+        Layout.fillWidth:true
+        visible:!body.host.rangePreset
+        sources:body.host.paletteSources.filter(s=>s.graphId!==body.host.graphId || s.nodeId!==body.nodeId)
+        onImportRequested:body.host.openPalette(body.nodeId)
+        onReuseRequested:function(graphId,nodeId){
+         body.host.setPalette(body.nodeId,"applyPalette",{sourceGraphId:graphId,sourceNodeId:nodeId})
+        }
+       }
        BlockPaletteEditor {
         id:palette
         objectName:"graphBlockPalette"
@@ -409,7 +418,7 @@ ColumnLayout {
        }
        Loader {
         Layout.fillWidth:!row.inlineValue; Layout.preferredWidth:row.inlineValue?104:-1
-        sourceComponent:(row.modelData==="colorA"||row.modelData==="colorB")?colorField:row.modelData==="biome"?biomeField:row.weighted?weightsField:row.material||row.modelData==="assetId"?referenceField:row.blendMode?modeField:row.choices?choiceField:row.option?toggleField:typeof row.fieldValue==="number"?numberField:
+        sourceComponent:(row.modelData==="colorA"||row.modelData==="colorB")?colorField:row.weighted?weightsField:row.material||row.modelData==="assetId"?referenceField:row.blendMode?modeField:row.choices?choiceField:row.option?toggleField:typeof row.fieldValue==="number"?numberField:
                         typeof row.fieldValue==="boolean"?toggleField:textField
        }
        Component {
@@ -428,14 +437,6 @@ ColumnLayout {
            else body.host.message=qsTr("请填写六位十六进制色值")
           }
          }
-        }
-       }
-       Component {
-        id:biomeField
-        WorkbenchComboBox {
-         objectName:"pcgBiome";model:[qsTr("保持原群系"),qsTr("森林"),qsTr("针叶林"),qsTr("桦木森林"),qsTr("草甸"),qsTr("沼泽")]
-         currentIndex:Number(row.fieldValue)
-         onActivated:body.patchParam("biome",currentIndex)
         }
        }
        Component {

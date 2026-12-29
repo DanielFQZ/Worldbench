@@ -379,9 +379,10 @@ bool appendSeaSurface(ChunkMesh &mesh, const World &w, const FarTile &tile, cons
             return isWaterBlock(w, w.block(x,level,z)) && freeLiquidTop(w, above)
                 ? level : World::MinY;
         };
-        auto quad = [&](QVector3D a,QVector3D b,QVector3D c,QVector3D d,QVector3D n,float waterDepth) {
+        auto quad = [&](QVector3D a,QVector3D b,QVector3D c,QVector3D d,QVector3D n,float waterDepth,int wx,int wz) {
+            const auto tint=w.waterVertex(color,wx,wz);
             for (auto p : {a,b,c,a,c,d})
-                mesh.water.push_back({p.x(),p.y(),p.z(),n.x(),n.y(),n.z(),color.x(),color.y(),color.z(),
+                mesh.water.push_back({p.x(),p.y(),p.z(),n.x(),n.y(),n.z(),tint.x(),tint.y(),tint.z(),
                                       std::clamp(waterDepth/64.f,0.f,1.f),-1,-1});
         };
         // Two distant lakes should not make us scan the dry land between them.
@@ -400,10 +401,11 @@ bool appendSeaSurface(ChunkMesh &mesh, const World &w, const FarTile &tile, cons
                             std::any_of(editCutouts.begin(),editCutouts.end(),[&](const QRect &a){return a.contains(x,z);});
                         const int top=skip?World::MinY:visibleTop(x,z);
                         const int bed=top==World::MinY?top:w.height(x,z);
-                        if (top!=roof || top-bed!=runDepth) {
+                        if (top!=roof || top-bed!=runDepth ||
+                            (w.biomeMarkers && roof!=World::MinY && w.markedBiomeAt(start,z)!=w.markedBiomeAt(x,z))) {
                             if (roof!=World::MinY) {
                                 const float a=float(start),b=float(x),y=liquidSurface(roof),s=float(z);
-                                quad({a,y,s},{a,y,s+1},{b,y,s+1},{b,y,s},{0,1,0},float(runDepth));
+                                quad({a,y,s},{a,y,s+1},{b,y,s+1},{b,y,s},{0,1,0},float(runDepth),start,z);
                             }
                             start=x;roof=top;runDepth=top-bed;
                         }
@@ -419,7 +421,7 @@ bool appendSeaSurface(ChunkMesh &mesh, const World &w, const FarTile &tile, cons
                             const QVector3D n(float(delta.x()),0,float(delta.y()));
                             const QVector3D mid=QVector3D(x+.5f,high,z+.5f)+.5f*n;
                             const QVector3D t(-n.z()*.5f,0,n.x()*.5f),drop(0,high-low,0);
-                            quad(mid-t,mid+t,mid+t-drop,mid-t-drop,n,high-low);
+                            quad(mid-t,mid+t,mid+t-drop,mid-t-drop,n,high-low,x,z);
                         }
                     }
                 }
@@ -442,8 +444,9 @@ bool appendSeaSurface(ChunkMesh &mesh, const World &w, const FarTile &tile, cons
         const float y = liquidSurface(w.seaLevel);
         const float x0 = float(r.x() + rect.left()), x1 = float(r.x() + rect.right() + 1);
         const float z0 = float(r.y() + rect.top()), z1 = float(r.y() + rect.bottom() + 1);
+        const auto tint=w.waterVertex(color,int(x0),int(z0));
         auto v = [&](float x, float z, float depth) {
-            return Vertex{x, y, z, 0, 1, 0, color.x(), color.y(), color.z(), depth, -1, -1};
+            return Vertex{x, y, z, 0, 1, 0, tint.x(), tint.y(), tint.z(), depth, -1, -1};
         };
         const float d00 = depthAt(rect.left(), rect.top());
         const float d10 = depthAt(rect.right() + 1, rect.top());
@@ -456,6 +459,9 @@ bool appendSeaSurface(ChunkMesh &mesh, const World &w, const FarTile &tile, cons
     // interpolates a depth gradient. Only constant-depth, coplanar quads
     // can lose their shared edge without changing any interpolated value.
     // Join across the row first, then down adjacent rows of the same span.
+    auto sameBiome=[&](int ax,int az,int bx,int bz) {
+        return !w.biomeMarkers || w.markedBiomeAt(r.x()+ax,r.y()+az)==w.markedBiomeAt(r.x()+bx,r.y()+bz);
+    };
     struct Strip { QRect rect; float depth = 0; };
     Strip row;
     std::vector<Strip> columns(width);
@@ -463,7 +469,8 @@ bool appendSeaSurface(ChunkMesh &mesh, const World &w, const FarTile &tile, cons
         if (row.rect.isEmpty()) return;
         auto &column = columns[row.rect.left()];
         if (!column.rect.isEmpty() && column.rect.bottom() + 1 == row.rect.top() &&
-            column.rect.right() == row.rect.right() && column.depth == row.depth) {
+            column.rect.right() == row.rect.right() && column.depth == row.depth &&
+            sameBiome(column.rect.x(),column.rect.y(),row.rect.x(),row.rect.y())) {
             column.rect.setBottom(row.rect.bottom());
         } else {
             if (!column.rect.isEmpty()) append(column.rect);
@@ -478,7 +485,8 @@ bool appendSeaSurface(ChunkMesh &mesh, const World &w, const FarTile &tile, cons
             flushRow();
             append(rect);
         } else if (!row.rect.isEmpty() && row.rect.right() + 1 == rect.left() && row.depth == d &&
-                   row.rect.top() == rect.top() && row.rect.bottom() == rect.bottom()) {
+                   row.rect.top() == rect.top() && row.rect.bottom() == rect.bottom() &&
+                   sameBiome(row.rect.x(),row.rect.y(),rect.x(),rect.y())) {
             row.rect.setRight(rect.right());
         } else {
             flushRow();
@@ -509,12 +517,13 @@ bool appendSeaSurface(ChunkMesh &mesh, const World &w, const FarTile &tile, cons
             }
             const int start = x++;
             const bool deep = depthAt(start, z) >= 10.f / 64.f;
-            while (x < width && (deep ? depthAt(x, z) >= 10.f / 64.f : x - start < 2) && wet(x))
+            while (x < width && (deep ? depthAt(x, z) >= 10.f / 64.f : x - start < 2) && wet(x) && sameBiome(start,z,x,z))
                 ++x;
             while (next < previous.size() && previous[next].left() < start)
                 finish(previous[next++]);
             if (next < previous.size() && previous[next].left() == start &&
-                previous[next].right() + 1 == x && (deep || previous[next].height() < 2)) {
+                previous[next].right() + 1 == x && (deep || previous[next].height() < 2) &&
+                sameBiome(start,z,start,previous[next].top())) {
                 current.push_back(previous[next++]);
                 current.back().setBottom(z);
             } else {
@@ -830,7 +839,7 @@ MeshPtr buildInteractiveSurfaceMesh(const World &w, const FarTile &tile, const S
         }();
         const auto block = overviewMaterial(w,wx,wz,h);
         auto color = in.colors.at(block);
-        if (block == Grass) color = w.grassColor(color,wx,wz);
+        color=w.tintSurface(color,block,wx,wz);
         const float px = wx + .5f + (x == 0 && left ? -.5f : x == r.width() && right ? .5f : 0.f);
         const float pz = wz + .5f + (z == 0 && top ? -.5f : z == r.height() && bottom ? .5f : 0.f);
         id = int32_t(mesh->opaque.size());
@@ -903,7 +912,7 @@ MeshPtr buildInteractiveSurfaceMesh(const World &w, const FarTile &tile, const S
                         if (w.seaExcluded(r.x()+dx,r.y()+dz)) {wet=false;break;}
             }
             if (wet) {
-                const auto c = in.colors.at(Water);
+                const auto c=w.waterVertex(in.colors.at(Water),r.x()+x,r.y()+z);
                 auto v = [&](uint32_t k) {
                     auto p = mesh->opaque[k];
                     const float terrain = p.y - 1.f;
@@ -1014,7 +1023,7 @@ MeshPtr refreshPlacementSurface(const World &w, const FarTile &tile, const Surfa
                 const int h = interior && (!w.generated || w.generated->heights.empty()) ? w.heights[column] : w.height(x, z);
                 const auto block = overviewMaterial(w,x,z,h);
                 auto c = materials.colors.at(block);
-                if (block == Grass) c = w.grassColor(c,x,z);
+                c=w.tintSurface(c,block,x,z);
                 const auto color = QColor::fromRgbF(std::clamp(c.x(), 0.f, 1.f),
                                                     std::clamp(c.y(), 0.f, 1.f),
                                                     std::clamp(c.z(), 0.f, 1.f), surfaceAlpha(w, block, x, z, h));
@@ -1162,7 +1171,7 @@ static QImage surfaceColorPage(const World &w, const FarTile &tile, const Surfac
                 }
             }
             auto c = in.colors.at(block);
-            if (block == Grass) c = w.grassColor(c,wx,wz);
+            c=w.tintSurface(c,block,wx,wz);
             // Holes/non-heightfield geometry remain a separately labelled R2
             // task. Do not make whole triangles disappear because one texel is air.
             const auto color = QColor::fromRgbF(std::clamp(c.x(), 0.f, 1.f), std::clamp(c.y(), 0.f, 1.f),

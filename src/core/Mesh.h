@@ -121,6 +121,7 @@ struct MeshScene {
     std::map<std::pair<int, int>, std::map<int, std::pair<QVector3D, QVector3D>>> editedBounds;
     std::vector<Object> objects;
     std::shared_ptr<const GeneratedCreation> generated;
+    std::shared_ptr<const BiomeMarkers> biomeMarkers;
     CreationState creation;
     QHash<QString, QMatrix4x4> terrainPoses;
     VoxelPages<uint32_t> editedCells{128, 128}, instanceCells{128, 128};

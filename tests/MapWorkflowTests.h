@@ -283,6 +283,23 @@ static void runMapWorkflow(Editor &ed,QQuickWindow *window,const QString &fixtur
         ed.undo();settle();
     }
     check(mapMarks()==spawnMoved && ed.revision()==markerRev && !ed.meshBusy(),"markers do not force remesh");
+    {
+        auto marked=ed.mapLayout();
+        auto list=marked["markers"].toList();
+        list.append(QVariantMap{{"id","tint-a"},{"kind","biome"},{"name","grove"},
+            {"biome","minecraft:cherry_grove"},
+            {"points",QVariantList{QVariantList{0,0},QVariantList{15,15}}}});
+        marked["markers"]=list;
+        auto generated=ed.world().generated;
+        check(ed.updateMapLayout(marked),"apply biome to visible columns");settle();
+        check(ed.world().biomeAt(4,4)==34 && ed.world().generated==generated &&
+              ed.revision()>markerRev,"visible marker updates mesh without rebuilding the material graph");
+        ed.undo();settle();
+        check(ed.world().markedBiomeAt(4,4)==wb::World::Unmarked,"undo biome display");
+        ed.redo();settle();
+        check(ed.world().biomeAt(4,4)==34,"redo biome display");
+        ed.undo();settle();
+    }
     // A ridge midway between two endpoints must bend the displayed outline
     // without adding vertices to the saved marker.
     const QVariantList edgeSamples{QVariantList{-30,0},QVariantList{30,0}};

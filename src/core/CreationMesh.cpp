@@ -52,9 +52,9 @@ void cellMesh(const World &w, ChunkMesh &mesh, int x, int y, int z, Block b, Sam
         count += std::size(triangles);
         if (count > maxVertices)
             throw std::runtime_error("单资产显示网格超过128MiB预算");
+        const auto c=water?w.waterVertex(face.color,x,z):w.tintFace(face.color,face.tint,x,z);
         for (int t : triangles) {
             const auto &p = face.points[t];
-            const auto &c = face.color;
             const float py = base + (cellHeight - base) * p.y();
             out.push_back({x + p.x(), y + py, z + p.z(), n.x(), n.y(), n.z(), c.x(), c.y(), c.z(), material,
                            face.uv[t].x(), face.uv[t].y()});
@@ -283,7 +283,7 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
         const auto &owners = w.generated->replayOwners;
         bool indexed = false;
         if ((!w.heights.partitions || !w.heights.partitions->sparse) &&
-            previousScene && previousScene->generated && w.creation.presets.empty() &&
+            previousScene && previousScene->biomeMarkers==w.biomeMarkers && previousScene->generated && w.creation.presets.empty() &&
             previousScene->creation.presets.empty() && w.overrides.empty() && previousScene->editedCells.empty() &&
             previousScene->assets == w.assets && w.generated->replaySource == previousScene->generated->objectIdentity &&
             previousScene->objects.size() == owners.size() &&
@@ -416,6 +416,14 @@ std::vector<MeshScene::Object> buildCreationMeshes(const World &w, uint64_t revi
             const Block b = w.generated->cells.at(key);
             shape->emplace_back(int64_t(key) - origin, b);
             dependsOnContact |= b != Water && w.models[b]->translucent;
+            if(w.biomeMarkers && (b==Water || std::any_of(w.models[b]->faces.begin(),w.models[b]->faces.end(),
+                                                            [](const auto &f){return f.tint!=BiomeTint::None;}))) {
+                int x,y,z;
+                w.decode(key,x,y,z);
+                // Distinguish only the local tint pattern. Identical trees in a
+                // single biome still share one mesh and all its detail levels.
+                shape->emplace_back(std::numeric_limits<int64_t>::min(),Block(w.markedBiomeAt(x,z)));
+            }
         }
         const bool scatter = object.ownerId != object.id;
         if (scatter && !dependsOnContact) {

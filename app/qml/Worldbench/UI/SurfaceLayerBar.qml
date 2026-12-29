@@ -12,7 +12,7 @@ ColumnLayout {
     property bool allowScene: true
     property bool quickOnly: false
     readonly property var scopes: ["polygon","scene","terrain"]
-    readonly property var presets: ["mixed","direct","recolor","brick","gravel","pine","foundation"]
+    readonly property var presets: ["direct","mixed","recolor","brick","gravel","pine","foundation"]
     property bool showPreview: false
     property string previewSource
     signal previewRequested(int mode)
@@ -117,7 +117,7 @@ ColumnLayout {
             objectName: "surfacePreset"
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            model: [qsTr("融合着色"),qsTr("实例底色"),qsTr("场景重着色"),qsTr("铺石砖"),
+            model: [qsTr("实例底色"),qsTr("融合着色"),qsTr("场景重着色"),qsTr("铺石砖"),
                     qsTr("撒碎石"),qsTr("种松树"),qsTr("建筑地基")].slice(0,bar.quickOnly?3:7)
         }
         WorkbenchButton {

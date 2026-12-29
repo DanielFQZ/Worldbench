@@ -200,6 +200,53 @@ int main(int argc, char **argv) {
             z.close();
         }
         QString error;
+        {
+            const auto climate=tmp.filePath("climate.jar");
+            QZipWriter z(climate);
+            QImage map(256,256,QImage::Format_RGB32);
+            map.fill(Qt::black);
+            map.setPixel(127,191,qRgb(60,120,180));
+            QByteArray lut;
+            QBuffer stream(&lut);
+            stream.open(QIODevice::WriteOnly);
+            map.save(&stream,"PNG");
+            z.addFile("assets/minecraft/textures/colormap/grass.png",lut);
+            z.addFile("assets/minecraft/textures/colormap/foliage.png",lut);
+            z.addFile("assets/minecraft/textures/block/grass_block_top.png",png);
+            z.addFile("data/minecraft/worldgen/biome/forest.json",
+                R"({"temperature":0.5,"downfall":0.5,"effects":{"water_color":66051}})");
+            z.addFile("data/minecraft/worldgen/biome/desert.json",
+                R"({"temperature":1.5,"downfall":0,"effects":{"grass_color":16711680,"foliage_color":65280}})");
+            z.addFile("assets/minecraft/models/block/grass_block.json",
+                R"({"textures":{"a":"minecraft:block/grass_block_top"},"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"up":{"texture":"#a","tintindex":0},"south":{"texture":"#a"},"north":{"texture":"#a","tintindex":0}}}]})");
+            z.close();
+            auto w=wb::World::create(32);
+            auto cache=tmp.filePath("climate-cache");
+            auto first=wb::AssetLibrary::loadCached({climate},error,{},cache);
+            auto cached=wb::AssetLibrary::loadCached({climate},error,{},cache);
+            check(first && cached && cached->restoredFromDiskCache && cached->biomeColors.size()>7 &&
+                cached->biomeColors[1].grass==0x3c78b4 && cached->biomeColors[1].water==66051 &&
+                cached->biomeColors[7].foliage==65280,"climate lookup uses full-resolution coordinates and survives cache");
+            w.setAssets(cached);
+            auto layout=QJsonDocument::fromJson(R"({"markers":[
+                {"id":"one","kind":"biome","name":"a","biome":"minecraft:forest","points":[[-16,-16],[-1,15]]},
+                {"id":"two","kind":"biome","name":"b","biome":"minecraft:desert","points":[[0,-16],[7,15]]}]})").object();
+            check(w.applyLayout(layout,error),"apply adjacent climate markers");
+            const QVector4D base(.55f,.78f,.35f,1);
+            const auto a=w.tintFace(base,wb::BiomeTint::Grass,-1,0);
+            const auto b=w.tintFace(base,wb::BiomeTint::Grass,0,0);
+            check(a==QVector4D(60.f/255,120.f/255,180.f/255,1) && b==QVector4D(1,0,0,1) &&
+                w.tintFace(base,wb::BiomeTint::Grass,8,0)==base &&
+                w.tintFace(base,wb::BiomeTint::Birch,-1,0)==w.tintFace(base,wb::BiomeTint::Birch,0,0) &&
+                w.tintFace(base,wb::BiomeTint::None,-1,0)==base,"grass, fixed foliage and untouched columns");
+            int sides=0,tops=0,earth=0;
+            for(const auto &face:w.models[wb::Grass]->faces) {
+                if(face.tint==wb::BiomeTint::Grass) {
+                    if(face.normal.y()>.5f)++tops;else ++sides;
+                } else if(face.tint==wb::BiomeTint::None)++earth;
+            }
+            check(sides==1 && tops==1 && earth==1,"only grass top and side overlay are tinted");
+        }
         checkOpticalVolumes({});
         {
             const auto optical = tmp.filePath("optical.jar");

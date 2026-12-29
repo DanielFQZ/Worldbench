@@ -441,6 +441,12 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             original_mapping=ready()["creation"]["volumes"][-1]["graphId"]
             palette_graph=next(g for g in ready()["creation"]["graphs"] if g["id"]==original_mapping)
             mapper=next(n for n in palette_graph["nodes"] if n["type"]=="color_blocks")
+            target=dict(graphId=original_mapping,nodeId=mapper["id"])
+            initial_rev=ready()["revision"]
+            surface_edit("importWpPalette",dict(target,script="missing.js",world="missing.world"),True)
+            check(ready()["revision"]==initial_rev,"invalid table leaves the graph intact")
+            surface_edit("applyPalette",dict(target,sourceGraphId="missing",sourceNodeId="match"),True)
+            check(ready()["revision"]==initial_rev,"unavailable palette is atomic")
             mapper["parameters"].update(paletteGroup=6,habitatRule=4,metric=1,smoothRadius=1,preserveSlope=26,
                 candidates=[dict(block="minecraft:stone",color=0x907655),dict(block="minecraft:grass_block")])
             surface_edit("graph",palette_graph)
@@ -467,6 +473,21 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             surface_edit("saveMapping",{"id":vid,"name":"MCP cliff"})
             saved_map=ready()["creation"]["graphs"][-1]
             check(saved_map["id"]!=original_mapping,"saved mapping is independent")
+            saved_mapper=next(n for n in saved_map["nodes"] if n["type"]=="color_blocks")
+            mapper["parameters"]["candidates"][0]["color"]=0x907655
+            surface_edit("graph",palette_graph)
+            surface_edit("applyPalette",dict(target,sourceGraphId=saved_map["id"],sourceNodeId=saved_mapper["id"]))
+            restored=next(g for g in ready()["creation"]["graphs"] if g["id"]==original_mapping)
+            restored_map=next(n for n in restored["nodes"] if n["id"]==target["nodeId"])
+            check(ready()["creation"]["volumes"][-1]["graphId"]==original_mapping and
+                  restored.get("connections")==palette_graph.get("connections") and
+                  restored_map["parameters"].get("paletteGroup")==saved_mapper["parameters"].get("paletteGroup"),
+                  "palette copy keeps graph and connections and restores the saved palette")
+            mutate("undo")
+            undone=next(g for g in ready()["creation"]["graphs"] if g["id"]==original_mapping)
+            check(next(n for n in undone["nodes"] if n["id"]==target["nodeId"])["parameters"]["paletteGroup"]==6,
+                  "undo restores the custom palette")
+            mutate("redo")
             surface_edit("applyMapping",{"id":vid,"graphId":"missing"},True)
             surface_edit("applyMapping",{"id":vid,"graphId":saved_map["id"]})
             new_id=ready()["creation"]["volumes"][-1]["graphId"]
@@ -476,8 +497,12 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
                 ready()
             mutate("undo")
             check(ready()["creation"]["volumes"][-1]["graphId"]==original_mapping,"mapping undo")
-            mutate("undo")
+            mutate("undo")  # Apply palette
+            mutate("undo")  # Edit target
+            check(any(g["id"]==saved_map["id"] for g in ready()["creation"]["graphs"]),"undo palette edits retains the source")
+            mutate("undo")  # Save mapping
             snapshot=ready()
+            check(all(g["id"]!=saved_map["id"] for g in snapshot["creation"]["graphs"]),"undo preset creation removes only the copy")
             check(snapshot["creation"]["volumes"][-1]["scope"]=="scene","saved scene scope")
             for invalid in [{"strength":2},{"priority":.5},{"scope":"terrain"},{"falloff":0}]:
                 surface_edit("patch",{"kind":"volumes","id":vid,"changes":invalid},True)

@@ -27,6 +27,22 @@ inline void checkMapMarkers(const QString &base, void (*test)(bool,const char *)
         ]})").object();
     test(!layout.isEmpty() && validateMapMarkers(layout,error) && w.applyLayout(layout,error),"marker scene with disjoint partitions");
     test(validateMapSpawn(w,error),"spawn rests on safe ground");
+    test(w.biomeAt(-47,-15)==34 && w.biomeAt(-20,-15)==12 &&
+         w.biomeAt(-17,15)==12 && w.markedBiomeAt(16,-16)==World::Unmarked,
+         "render and export agree on negative quarts, overlap priority and unmarked ground");
+    const auto original=w;
+    auto moved=layout;
+    auto areas=moved["markers"].toArray();
+    auto marker=areas.at(4).toObject();
+    marker["points"]=QJsonArray{QJsonArray{18,-14},QJsonArray{22,-10}};
+    areas[4]=marker;moved["markers"]=areas;
+    test(w.applyLayout(moved,error) && w.biomeAt(-47,-15)==12 && w.biomeAt(16,-16)==34 &&
+         w.biomeAt(23,-9)==34 && w.biomeAt(24,-9)==0 && original.biomeAt(-47,-15)==34,
+         "moving a marker restores the old area and does not mutate the previous snapshot");
+    areas.removeAt(4);moved["markers"]=areas;
+    test(w.applyLayout(moved,error) && w.biomeAt(16,-16)==0 &&
+         w.applyLayout(layout,error) && w.biomeAt(-47,-15)==34,
+         "removing a marker restores the original material without replacing blocks");
     int completed=0,goal=0;
     auto result=exportMinecraft(w,base+"/marked",nullptr,[&](int i,int n){completed=i;goal=n;});
     test(result.ok && result.chunks==10 && completed==10 && goal==10,"skip unowned gaps, include explicit ocean and void");

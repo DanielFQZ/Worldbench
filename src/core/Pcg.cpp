@@ -104,7 +104,6 @@ const std::vector<NodeSpec> specs{
       {"probability", false},
       {"snowLayers", false},
       {"block", "minecraft:stone"},
-      {"biome", 0},
       {"under", "minecraft:dirt"},
       {"depth", 3},
       {"baseWeight", 0.0},
@@ -277,6 +276,9 @@ static bool compileGraphDepth(const PcgGraph &g, PcgPlan &plan, QString &error, 
             const int rule=p["habitatRule"].toInt(-1'000);
             if(p.contains("habitatRule") && rule!=-1 && rule!=0 && rule!=2 && rule!=4 && !terrainPalette(rule))
                 return fail("地貌规则无效");
+            if((p.contains("wpOrder") && !p["wpOrder"].isBool()) ||
+               (p.contains("wpStrength") && (p["wpStrength"].toDouble(-1)<0 || p["wpStrength"].toDouble()>1)))
+                return fail("色表顺序或平滑强度无效");
             if((p.contains("legacyNatural") && !p["legacyNatural"].isBool()) ||
                (p.contains("inheritedRule") && !p["inheritedRule"].isBool()) ||
                (p["inheritedRule"].toBool() && rule!=2 && rule!=4 && !terrainPalette(rule)))
@@ -288,24 +290,41 @@ static bool compileGraphDepth(const PcgGraph &g, PcgPlan &plan, QString &error, 
             for(auto key:{"blend","seed","patchSize"})
                 if(p.contains(key) && !p[key].isDouble())return fail("方块映射参数需要数值");
             const auto custom=p["candidates"].toArray();
-            if((p.contains("candidates") && !p["candidates"].isArray()) || custom.size()>64 ||
-                (p["paletteGroup"].toInt()==6 && custom.isEmpty()))return fail("自定义候选组需要 1 至 64 个方块");
+            if((p.contains("candidates") && !p["candidates"].isArray()) || custom.size()>256 ||
+                (p["paletteGroup"].toInt()==6 && custom.isEmpty()))return fail("自定义候选组需要 1 至 256 个色样");
             QSet<QString> names;
             bool usable=false;
             for(const auto &entry:custom) {
-                auto row=entry.toObject();
+                const auto row=entry.toObject();
                 BlockState state;
                 auto name=row["block"].toString();
                 if(!parseCreationBlock(name,state,error))return false;
-                if(names.contains(state.label()) || (row.contains("color") &&
+                const auto sampleKey=state.label()+"/"+QString::number(row["color"].toInt(-1));
+                if((!p["wpOrder"].toBool() && names.contains(sampleKey)) || (row.contains("color") &&
                     (row["color"].toInt(-1)<0 || row["color"].toInt()>0xffffff)))
                     return fail("候选方块重复或代表色无效");
-                names.insert(state.label());
+                names.insert(sampleKey);
                 const auto weight=row.value("weight");
                 if(!weight.isUndefined() && (!weight.isDouble() || !std::isfinite(weight.toDouble()) ||
                    weight.toDouble()<0 || weight.toDouble()>1e9))
                     return fail("输出候选权重须为非负有限数值");
-                if(!p["naturalOnly"].toBool(true) || naturalSurface(name,legacyNaturalList(p),paletteRule(p)))usable=true;
+                const auto mix=row.value("mixture");
+                if(!mix.isUndefined()) {
+                    if(!mix.isArray() || mix.toArray().isEmpty() || mix.toArray().size()>32)
+                        return fail("混合材质需要 1 至 32 个方块");
+                    for(const auto part:mix.toArray()) {
+                        auto component=part.toObject();
+                        const auto id=component["block"].toString();
+                        const double share=component["weight"].toDouble(-1);
+                        BlockState member;
+                        if(!parseCreationBlock(id,member,error))return false;
+                        if(!(share>0 && share<=1e9) ||
+                           (p["naturalOnly"].toBool(true) && !naturalSurface(id,legacyNaturalList(p),paletteRule(p))))
+                            return fail("混合材质包含不允许的方块或权重");
+                    }
+                }
+                if(weight.toDouble(1)>0 && (!p["naturalOnly"].toBool(true) ||
+                   naturalSurface(name,legacyNaturalList(p),paletteRule(p))))usable=true;
             }
             if(p["paletteGroup"].toInt()==6 && !usable)return fail("当前候选组中没有可用的自然方块");
         }

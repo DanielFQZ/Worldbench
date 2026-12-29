@@ -45,4 +45,5 @@ SurfaceLayerBar 1.0 SurfaceLayerBar.qml
 MappingPresetBar 1.0 MappingPresetBar.qml
 CandidateWeightEditor 1.0 CandidateWeightEditor.qml
 PaletteRulePicker 1.0 PaletteRulePicker.qml
+PaletteSourceBar 1.0 PaletteSourceBar.qml
 BlockPaletteEditor 1.0 BlockPaletteEditor.qml

@@ -525,7 +525,7 @@ bool decodeProjectMetadata(const QJsonObject &o, World &world, QString &error, P
                         [](const auto &v) { return !v.polygon.empty(); }))
             stamp = projectDigest(stamp + "/volume-polygon-v1");
         // Earlier paint tiles used order-dependent colour mixing and old terrain rules.
-        if (stamp.size()==32) cache = paintFile(projectDigest(stamp + "/surface-color-v6"));
+        if (stamp.size()==32) cache = paintFile(projectDigest(stamp + "/surface-color-v7"));
     }
     const size_t paletteCount=w.palette.size();
     const bool reused=restorePaint(w,cache);

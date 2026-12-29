@@ -740,8 +740,11 @@ MeshPtr buildChunkMesh(const World &w, int cx, int cz, uint64_t rev, bool creati
                         color = it->second;
                         color.setW(face.color.w());
                     }
-                    if (b == Grass && face.normal.y() > .5f)
-                        color = w.grassColor(color,x,z);
+                    if(water)color=w.waterVertex(color,x,z);
+                    else if(distantPatch)color=w.tintSurface(color,b,x,z);
+                    else if(b==Grass && face.normal.y()>.5f && w.markedBiomeAt(x,z)==World::Unmarked)
+                        color=w.grassColor(color,x,z);
+                    else color=w.tintFace(color,face.tint,x,z);
                     if (!water)
                         color.setW(molten ? Vertex::ExposedLava : Vertex::material(m, face));
                     const auto n = face.unshaded ? QVector3D(0, 1, 0) : face.normal;

@@ -17,7 +17,7 @@
 #include <QUuid>
 #include <QtConcurrent>
 #include <QSettings>
-#include <QCryptographicHash>
+#include "core/WpPalette.h"
 #include <algorithm>
 #include <cmath>
 #include <type_traits>
@@ -852,6 +852,35 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
     auto next = m_previewingParameter ? *m_parameterPending : m_world.creation;
     auto d = QJsonObject::fromVariantMap(data);
     QString error;
+    if(action=="importWpPalette" || action=="applyPalette") {
+        auto *target=static_cast<wb::PcgNode *>(nullptr);
+        for(auto &graph:next.graphs)if(graph.id==d["graphId"].toString())
+            for(auto &n:graph.nodes)if(n.id==d["nodeId"].toString() && n.type=="color_blocks")target=&n;
+        if(!target){emit failure("请选择颜色转方块节点");return false;}
+        QJsonObject params;
+        if(action=="importWpPalette") {
+            auto file=[&](const char *key) {
+                const auto path=d[key].toString();
+                const QUrl url(path);
+                return url.isLocalFile()?url.toLocalFile():path;
+            };
+            if(!wb::importWpPalette(file("script"),file("world"),params,error)) {
+                emit failure(error);
+                return false;
+            }
+        } else {
+            const auto *source=wb::libraryGraph(next,d["sourceGraphId"].toString());
+            if(source)for(const auto &node:source->nodes)
+                if(node.type=="color_blocks" && node.id==d["sourceNodeId"].toString())params=node.parameters;
+            if(params.isEmpty()){emit failure("请先选择有效的方块调色板");return false;}
+        }
+        for(auto key:{"uiX","uiY"}) {
+            params.remove(key);
+            if(target->parameters.contains(key))params[key]=target->parameters.value(key);
+        }
+        target->parameters=params;
+        return commitCreation(std::move(next),"应用方块调色板");
+    }
     if(action=="saveMapping" || action=="applyMapping") {
         auto volume=std::find_if(next.volumes.begin(),next.volumes.end(),[&](const auto &v){return v.id==d["id"].toString();});
         if(volume==next.volumes.end()){emit failure("范围已移除");return false;}
@@ -943,8 +972,9 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
                 add("composite","color_layers",300,0,{{"t",.45}});
                 wire("input","composite","a");wire("relief","composite","b");
             }
-            add("match","color_blocks",600,0,{{"paletteGroup",5},{"landformAware",true},
-                {"smoothRadius",1},{"preserveSlope",32},{"metric",0},{"blend",.12},{"patchSize",8},{"seed",37}});
+            const bool direct=mode=="direct";
+            add("match","color_blocks",600,0,{{"paletteGroup",5},{"landformAware",!direct},
+                {"smoothRadius",direct?0:1},{"preserveSlope",32},{"metric",0},{"blend",direct?0.:.12},{"patchSize",8},{"seed",37}});
             wire(mode=="mixed"?"composite":mode=="direct"?"input":"relief","match");
             QJsonArray alternatives;
             for(auto block:{"grass_block","dirt","gravel","sand","sandstone","snow_block","terracotta","red_sand","red_terracotta"})
@@ -2524,16 +2554,12 @@ static QVariantMap renderFields(const wb::World &m_world, const QString &graphId
     QHash<int,QRgb> swatches;
     auto swatch=[&](int b,int x,int z){
         if(b<0 || b>=int(m_world.palette.size()))return qRgb(28,28,28);
-        if(!swatches.contains(b))swatches[b]=wb::surfaceTone(m_world,m_world.palette[b].name);
-        if(b==wb::Water)return qRgb(49,107,159);
         if(m_world.palette[b].name=="minecraft:lava")return qRgb(240,101,21);
-        if(m_world.palette[b].name=="minecraft:oak_planks")return qRgb(160,127,78);
-        if(b==wb::Grass) {
-            auto c=swatches[b];
-            auto tint=m_world.grassColor({float(qRed(c)),float(qGreen(c)),float(qBlue(c)),1},x,z);
-            return qRgb(qBound(0,qRound(tint.x()),255),qBound(0,qRound(tint.y()),255),qBound(0,qRound(tint.z()),255));
-        }
-        return swatches[b];
+        if(!swatches.contains(b))swatches[b]=b==wb::Water?qRgb(49,107,159):wb::surfaceTone(m_world,m_world.palette[b].label());
+        const auto c=swatches[b];
+        if(b!=wb::Grass && !m_world.biomeMarkers)return c;
+        const auto tint=m_world.tintSurface({qRed(c)/255.f,qGreen(c)/255.f,qBlue(c)/255.f,1},wb::Block(b),x,z);
+        return qRgb(qBound(0,qRound(tint.x()*255),255),qBound(0,qRound(tint.y()*255),255),qBound(0,qRound(tint.z()*255),255));
     };
     wb::PcgVolume volume;
     volume.min = {-32, 0, -32};

@@ -172,6 +172,7 @@ struct ImportedMap {
             [](Run r, int h) { return r.top < h; })->block;
     }
 };
+struct BiomeMarkers;
 class World {
   public:
     std::shared_ptr<const ImportedMap> imported;
@@ -181,6 +182,16 @@ class World {
     int width = 128, depth = 128, originX = -64, originZ = -64, seed = 2026, seaLevel = 12;
     HeightField heights;
     QJsonObject layout;
+    std::shared_ptr<const BiomeMarkers> biomeMarkers;
+    bool refreshBiomeMarkers();
+    static constexpr uint8_t Unmarked=255;
+    uint8_t markedBiomeAt(int x,int z) const;
+    uint8_t baseBiomeAt(int x,int z) const;
+    QVector4D tintFace(QVector4D color, BiomeTint kind, int x,int z, bool averaged=false) const;
+    QVector4D tintSurface(QVector4D color,Block block,int x,int z) const;
+    // The water pass has its own scene tint. A negative red lane carries
+    // a marked override without affecting depth or unmarked geometry.
+    QVector4D waterVertex(QVector4D color,int x,int z) const;
     // applyLayout is transactional. restoreLayout is for loading an already
     // indexed payload, whose keys are expressed in its saved bounding box.
     bool applyLayout(const QJsonObject &next, QString &error);

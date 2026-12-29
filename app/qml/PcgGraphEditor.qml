@@ -189,6 +189,7 @@ Rectangle {
  function parameterBounds(type,key) {
      if(!terrainMode && type==="color_blocks") {
          if(key==="preserveSlope")return [0,90]
+         if(key==="wpStrength")return [0,1]
          if(key==="blend")return [0,1]
          if(key==="patchSize")return [0,65536]
      }
@@ -241,11 +242,56 @@ Rectangle {
      return [{block:out.block||"minecraft:stone",weight:out.baseWeight||1}].concat(
          (out.alternatives||[]).map(e=>({block:e.block,weight:e.weight??1})))
  }
+ readonly property var paletteSources: {
+     if(terrainMode || rangePreset || !(graph?.nodes||[]).some(n=>n.type==="color_blocks"))return []
+     const graphs=(editor.pcgGraphs,editor.mappingGraphs()), result=[]
+     for(const item of graphs) {
+         const src=editor.graphData(item.id)
+         for(const node of src.nodes||[])if(node.type==="color_blocks")
+             result.push({graphId:item.id,nodeId:node.id,name:item.name+" · "+node.id})
+     }
+     return result
+ }
+ function openPalette(id) {
+     paletteScript.nodeId=id
+     paletteScript.graphId=root.graphId
+     paletteScript.currentFolder=editor.dialogFolder("wpPalette")
+     paletteScript.open()
+ }
+ function setPalette(id,op,payload) {
+     if(editor.commandBusy || !graph.id)return
+     const ok=editor.creationEdit(op,Object.assign({graphId:root.graphId,nodeId:id},payload))
+     message=ok?qsTr("已更新 · Ctrl+Z 撤销"):qsTr("修改未提交，请检查错误提示")
+     refresh()
+ }
+ FileDialog {
+     id:paletteScript
+     property string graphId
+     property string nodeId
+     title:qsTr("选择色表脚本")
+     nameFilters:["ColorToTerrain (*.js)"]
+     onAccepted:{
+         editor.rememberDialogFolder("wpPalette",selectedFile)
+         paletteWorld.currentFolder=currentFolder
+         paletteWorld.open()
+     }
+ }
+ FileDialog {
+     id:paletteWorld
+     title:qsTr("选择配套的 WorldPainter 工程")
+     nameFilters:["WorldPainter (*.world)"]
+     onAccepted:if(root.graphId===paletteScript.graphId)
+         root.setPalette(paletteScript.nodeId,"importWpPalette",{script:paletteScript.selectedFile.toString(),world:selectedFile.toString()})
+ }
  function changePalette(id,group,candidates,rule,inherited,legacy) {
      const g=clone(),n=g.nodes.find(node=>node.id===id)
      if(!n)return
      // Picking a terrain palette activates its rules and candidates in one undo step.
      if(group>=7 && group!==n.parameters.paletteGroup)n.parameters.landformAware=true
+     if(group!==6) {
+         delete n.parameters.wpOrder
+         delete n.parameters.wpStrength
+     }
      n.parameters.habitatRule=rule
      n.parameters.inheritedRule=inherited
      n.parameters.legacyNatural=legacy
@@ -280,6 +326,8 @@ Rectangle {
      }
      for (const key of Object.keys(Object.assign({},spec.parameters,n.parameters))) {
          if (["uiX","uiY","graph","points","shapes","bitmap","definition"].includes(key)) continue
+         if (kind==="output_surface" && key==="biome") continue
+         if (kind==="color_blocks" && (key==="wpOrder" || (key==="wpStrength" && (!n.parameters.wpOrder || n.parameters.smoothRadius!==1)))) continue
          if (kind==="scene_quick" && ["low","middle","high"].includes(key)) continue
          if (kind==="color_ramp" && key==="stops") continue
          if (kind==="color_blocks" && ["paletteGroup","habitatRule","inheritedRule","legacyNatural","candidates"].includes(key)) continue
@@ -293,7 +341,7 @@ Rectangle {
              kind==="rgb_split" && key==="channel"?["R","G","B"]:spec.choices?.[key]||fallback[key]
          const blendMode=kind==="combine" && key==="mode"
          const inlineValue=!choices && !blendMode &&
-             !["colorA","colorB","biome","assetId","block","under","assets","alternatives"].includes(key) &&
+             !["colorA","colorB","assetId","block","under","assets","alternatives"].includes(key) &&
              (typeof value==="number" || typeof value==="boolean")
          const label=singleLine(macro?.fields.find(f=>f.key===key)?.label || spec.labels?.[key] || labels[key] || paramName(key))
          fields[key]={label:label,value:value,choices:choices,blendMode:blendMode,inlineValue:inlineValue}
@@ -305,7 +353,7 @@ Rectangle {
     maskName:qsTr("蒙版名称"),pigmentVariation:qsTr("色调变化"),reliefDetail:qsTr("起伏细节"),
     anchorX:qsTr("噪声锚点 X（格）"),anchorZ:qsTr("噪声锚点 Z（格）"),
     wetModel:qsTr("湿度模型"),detailRadius:qsTr("起伏半径（格）"),stainStrength:qsTr("冲刷叠色强度"),
-    metric:qsTr("选色方式"),smoothRadius:qsTr("缓坡平滑"),preserveSlope:qsTr("保留原色坡角（度）"),landformAware:qsTr("限制地貌与过程"),
+    wpStrength:qsTr("邻格占比"),metric:qsTr("选色方式"),smoothRadius:qsTr("缓坡平滑"),preserveSlope:qsTr("保留原色坡角（度）"),landformAware:qsTr("限制地貌与过程"),
     naturalOnly:qsTr("仅自然方块"),stops:qsTr("颜色序列"),channel:qsTr("颜色通道"),
     moisture:qsTr("湿润度"),slopeInfluence:qsTr("坡度影响"),emphasis:qsTr("特征强调"),talusMix:qsTr("碎石混合"),
     noiseStyle:qsTr("噪声风格"),firstStyle:qsTr("首层风格"),firstAmplitude:qsTr("首层振幅"),steepness:qsTr("陡峭度"),
@@ -333,7 +381,7 @@ Rectangle {
     lineY:qsTr("雪线 Y（格）"),transition:qsTr("过渡宽度（格）"),fallDepth:qsTr("降雪深度（格）"),angleLimit:qsTr("临界角（度）"),
     adhesion:qsTr("附着力 0–1"),travel:qsTr("搬运距离（格）"),thaw:qsTr("热融（格）"),sunMelt:qsTr("日融（格）"),fullCover:qsTr("完全覆盖厚度（格）"),
     snowLine:qsTr("雪线"),thickness:qsTr("厚度"),drift:qsTr("风力"),depositRate:qsTr("沉积比例"),transport:qsTr("搬运比例"),area:qsTr("汇水面积比"),blurMode:qsTr("平滑模式"),equalizationMode:qsTr("均衡模式"),metersPerBlock:qsTr("每格米数（0 自动）"),
-    width:qsTr("海岸带宽度"),range:qsTr("保边阈值"),plateau:qsTr("平台宽度调整"),stepHeight:qsTr("级高 · 0 按级数"),radiusX:qsTr("横向半径 · 0–1"),radiusZ:qsTr("纵向半径 · 0–1"),extend:qsTr("区间外延伸"),linear:qsTr("线性过渡"),rawGradient:qsTr("原始高度差"),inset:qsTr("边界内缩比例"),mode:qsTr("合成方式"),strength:qsTr("强度"),iterations:qsTr("迭代次数 1–32"),talus:qsTr("滑坡阈值"),direction:qsTr("方向（度）"),distance:qsTr("位移距离"),seed:qsTr("随机种子"),centerX:qsTr("中心 X · 0–1"),centerZ:qsTr("中心 Z · 0–1"),warp:qsTr("扰动幅度"),steps:qsTr("阶地级数"),softness:qsTr("柔和度"),probability:qsTr("按权重渐变铺设"),altitude:qsTr("雪线高度"),windDirection:qsTr("来风角度 · 0° 西 / 90° 北"),windDrift:qsTr("迎风积雪下延（格）"),lee:qsTr("背风减雪 · 0–1"),biome:qsTr("群系染色 · 整列"),minSlope:qsTr("起始坡度"),maxSlope:qsTr("最大坡度"),a:qsTr("输入 A"),b:qsTr("输入 B"),t:qsTr("混合权重"),name:qsTr("暴露参数名"),default:qsTr("默认值"),graph:qsTr("内嵌字段子图"),value:qsTr("输入值"),threshold:qsTr("阈值"),block:qsTr("表层方块"),under:qsTr("下层方块"),depth:qsTr("材料深度（格）"),alternatives:qsTr("加权材质"),assets:qsTr("加权结构"),assetId:qsTr("散布资产"),density:qsTr("密度 0–1"),spacing:qsTr("采样格距（最小间距为一半）"),rotation:qsTr("随机朝向"),minScale:qsTr("最小整数缩放"),maxScale:qsTr("最大整数缩放"),embed:qsTr("根部埋入深度"),scale:qsTr("噪声尺度（格）"),octaves:qsTr("噪声层数"),amplitude:qsTr("幅度"),offset:qsTr("偏移"),min:qsTr("下限"),max:qsTr("上限"),feather:qsTr("过渡宽度"),inMin:qsTr("输入下限"),inMax:qsTr("输入上限"),outMin:qsTr("输出下限"),outMax:qsTr("输出上限"),exponent:qsTr("曲线指数"),radius:qsTr("半径"),points:qsTr("蒙版点 [[x,z]]")})
+    width:qsTr("海岸带宽度"),range:qsTr("保边阈值"),plateau:qsTr("平台宽度调整"),stepHeight:qsTr("级高 · 0 按级数"),radiusX:qsTr("横向半径 · 0–1"),radiusZ:qsTr("纵向半径 · 0–1"),extend:qsTr("区间外延伸"),linear:qsTr("线性过渡"),rawGradient:qsTr("原始高度差"),inset:qsTr("边界内缩比例"),mode:qsTr("合成方式"),strength:qsTr("强度"),iterations:qsTr("迭代次数 1–32"),talus:qsTr("滑坡阈值"),direction:qsTr("方向（度）"),distance:qsTr("位移距离"),seed:qsTr("随机种子"),centerX:qsTr("中心 X · 0–1"),centerZ:qsTr("中心 Z · 0–1"),warp:qsTr("扰动幅度"),steps:qsTr("阶地级数"),softness:qsTr("柔和度"),probability:qsTr("按权重渐变铺设"),altitude:qsTr("雪线高度"),windDirection:qsTr("来风角度 · 0° 西 / 90° 北"),windDrift:qsTr("迎风积雪下延（格）"),lee:qsTr("背风减雪 · 0–1"),minSlope:qsTr("起始坡度"),maxSlope:qsTr("最大坡度"),a:qsTr("输入 A"),b:qsTr("输入 B"),t:qsTr("混合权重"),name:qsTr("暴露参数名"),default:qsTr("默认值"),graph:qsTr("内嵌字段子图"),value:qsTr("输入值"),threshold:qsTr("阈值"),block:qsTr("表层方块"),under:qsTr("下层方块"),depth:qsTr("材料深度（格）"),alternatives:qsTr("加权材质"),assets:qsTr("加权结构"),assetId:qsTr("散布资产"),density:qsTr("密度 0–1"),spacing:qsTr("采样格距（最小间距为一半）"),rotation:qsTr("随机朝向"),minScale:qsTr("最小整数缩放"),maxScale:qsTr("最大整数缩放"),embed:qsTr("根部埋入深度"),scale:qsTr("噪声尺度（格）"),octaves:qsTr("噪声层数"),amplitude:qsTr("幅度"),offset:qsTr("偏移"),min:qsTr("下限"),max:qsTr("上限"),feather:qsTr("过渡宽度"),inMin:qsTr("输入下限"),inMax:qsTr("输入上限"),outMin:qsTr("输出下限"),outMax:qsTr("输出上限"),exponent:qsTr("曲线指数"),radius:qsTr("半径"),points:qsTr("蒙版点 [[x,z]]")})
  function node(id){for(let n of graph.nodes||[])if(n.id===id)return n;return null}
  ColumnLayout {
   anchors.fill:parent;spacing:0

@@ -2963,7 +2963,9 @@ void Editor::startMesh() {
                 next->buildMilliseconds = timer.elapsed();
                 return next;
             }
-            if ((old->generated == snapshot.generated || (old->generated && snapshot.generated &&
+            next->biomeMarkers=snapshot.biomeMarkers;
+            if (old->biomeMarkers==snapshot.biomeMarkers &&
+                (old->generated == snapshot.generated || (old->generated && snapshot.generated &&
                  old->generated->objectIdentity == snapshot.generated->objectIdentity)) &&
                 old->assets == snapshot.assets && old->editedCells == snapshot.overrides &&
                 old->instanceCells == snapshot.layerCells && !allFar) {

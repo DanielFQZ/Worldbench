@@ -14,7 +14,7 @@
 namespace wb {
 namespace {
 // Bump when atlas packing, parsing, bundled translations, or model semantics change.
-constexpr int CacheSchema = 2;
+constexpr int CacheSchema = 3;
 constexpr qint64 MaxMetadata = 32 * 1024 * 1024;
 constexpr qint64 MaxAtlas = 4096ll * 4096 * 4;
 constexpr qint64 HeaderBytes = 8 + 12 + 32;
@@ -81,7 +81,10 @@ bool AssetLibrary::writeCache(const QString &file, const QByteArray &key) const 
                                       {"thumbnail", i->thumbnailData}, {"options", options},
                                       {"defaults", strings(i->defaults.properties)}};
     }
+    QJsonArray tints;
+    for(const auto &b:biomeColors)tints.append(QJsonArray{b.grass,b.foliage,b.water,b.swamp});
     const auto metadata = QJsonDocument(QJsonObject{
+        {"biomeTints",tints},
         {"schema", CacheSchema}, {"key", QString::fromLatin1(key)}, {"version", version},
         {"models", objects(m_models)}, {"states", objects(m_states)}, {"uv", uv}, {"catalog", entries},
         {"warnings", QJsonArray::fromStringList(warnings)}, {"skipped", skippedEntries},
@@ -139,6 +142,14 @@ std::shared_ptr<AssetLibrary> AssetLibrary::readCache(const QString &file, const
                           QImage::Format_RGBA8888).copy();
     if (result->atlas.isNull())
         return {};
+    const auto tints=root["biomeTints"].toArray();
+    if(tints.size()>256)return {};
+    for(const auto &entry:tints) {
+        const auto row=entry.toArray();
+        if(row.size()!=4 || !row[3].isBool())return {};
+        for(int i=0;i<3;++i)if(row[i].toInt(-2)<-1 || row[i].toInt()>0xffffff)return {};
+        result->biomeColors.push_back({row[0].toInt(),row[1].toInt(),row[2].toInt(),row[3].toBool()});
+    }
     result->version = root["version"].toString();
     result->skippedEntries = root["skipped"].toInt();
     result->unsupportedEntries = root["unsupported"].toInt();

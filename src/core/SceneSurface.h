@@ -127,9 +127,18 @@ inline QRgb surfaceTone(const World &w,const QString &name,bool side=false) {
     QString path=name.section('[',0,0).section(':',-1);
     auto fallback=defaults.value(path,0x808080)|0xff000000;
     if(!w.assets || w.assets->atlas.isNull())return fallback;
-    auto found=w.assets->catalog.constFind("minecraft:"+path);
+    const auto id=name.section('[',0,0);
+    auto found=w.assets->catalog.constFind(id.contains(':')?id:"minecraft:"+path);
     if(found==w.assets->catalog.cend())return fallback;
-    auto model=w.assets->model(found->defaults);
+    auto state=found->defaults;
+    if(name.contains('[')) {
+        BlockState selected;
+        QString error;
+        if(!parseCreationBlock(name,selected,error))return fallback;
+        for(auto it=selected.properties.cbegin();it!=selected.properties.cend();++it)
+            state.properties.insert(it.key(),it.value());
+    }
+    auto model=w.assets->model(state);
     if(!model || model->fallback)return fallback;
     const auto &atlas=w.assets->atlas;
     for(const auto &f:model->faces)if(side?std::abs(f.normal.y())<.05f:f.normal.y()>.95f) {
@@ -167,11 +176,11 @@ inline QRgb columnTone(const World &w, int x, int z, int h, bool continuous, QHa
     }
     if(b<0)b=int(w.block(x,h,z));
     if(b<0 || b>=int(w.palette.size()))return qRgb(96,96,96);
-    if(!swatches.contains(b))swatches[b]=surfaceTone(w,w.palette[b].name);
+    if(!swatches.contains(b))swatches[b]=surfaceTone(w,w.palette[b].label());
     QRgb c=swatches[b];
-    if(b==Grass) {
-        auto rgb=w.grassColor({float(qRed(c)),float(qGreen(c)),float(qBlue(c)),1},x,z);
-        return qRgb(qBound(0,qRound(rgb.x()),255),qBound(0,qRound(rgb.y()),255),qBound(0,qRound(rgb.z()),255));
+    if(b==Grass || w.biomeMarkers) {
+        auto rgb=w.tintSurface({qRed(c)/255.f,qGreen(c)/255.f,qBlue(c)/255.f,1},Block(b),x,z);
+        return qRgb(qBound(0,qRound(rgb.x()*255),255),qBound(0,qRound(rgb.y()*255),255),qBound(0,qRound(rgb.z()*255),255));
     }
     return c;
 }

@@ -350,6 +350,8 @@ static void polygonWorkflow(Editor &ed,QQuickWindow *window) {
                 graph->setProperty("graphId",volume().graphId);
                 graph->setProperty("selected","match");
                 settle();
+                auto *importButton=graph->findChild<QQuickItem *>("importWpPalette");
+                check(importButton && importButton->isVisible() && importButton->isEnabled(),"palette import in the active material graph");
                 auto *palette=graph->findChild<QQuickItem *>("graphBlockPalette");
                 auto *group=graph->findChild<QQuickItem *>("paletteGroupBox");
                 auto *add=graph->findChild<QQuickItem *>("addCandidate");

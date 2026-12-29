@@ -162,8 +162,13 @@ bool Editor::setCrustThickness(int thickness,bool whole) {
 }
 void Editor::swapMapState(Entry &e,bool redo) {
     if(e.swapLayout) {
-        // A marker edit does not invalidate any terrain, preview mesh or selection.
         m_world.layout.swap(*e.swapLayout);
+        // Only a changed, visible biome footprint affects the rendered scene.
+        // Keep selection and generated material, vegetation and terrain intact.
+        if(m_world.refreshBiomeMarkers()) {
+            ++m_revision;
+            dirtyAll();
+        }
         m_state=redo?e.after:e.before;
         m_status=(redo?"":"撤销 · ")+e.command.label;
         emit mapLayoutChanged();

@@ -25,6 +25,13 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                     kind: "color_blocks"
                     ink: WB.Theme.accent
                 }
+                WB.PaletteSourceBar {
+                    width: 168
+                    objectName: "paletteSourceBar"
+                    property string reused: ""
+                    sources: [{name:"Ridge",graphId:"ridge",nodeId:"palette"}]
+                    onReuseRequested: function(graphId,nodeId) { reused=graphId+"/"+nodeId }
+                }
                 WB.BlockPaletteEditor {
                     id: samplePalette
                     objectName: "standaloneBlockPalette"
@@ -242,6 +249,11 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
               palettePanel->property("effectiveRule").toInt()==4,"independent desert rule in narrow palette");
         check(QMetaObject::invokeMethod(resetRule,"click") && palettePanel->property("rule").toInt()==-1 &&
               palettePanel->property("effectiveRule").toInt()==0,"restore group defaults without clearing swatches");
+        auto *sources=standalone->findChild<QQuickItem *>("paletteSources");
+        auto *reuseBar=standalone->findChild<QQuickItem *>("paletteSourceBar");
+        check(sources && reuseBar && QMetaObject::invokeMethod(sources,"activated",Q_ARG(int,1)) &&
+              reuseBar->property("reused").toString()=="ridge/palette" &&
+              sources->property("currentIndex").toInt()==0,"reuse an independent palette and reset selection");
         auto *groupBox=standalone->findChild<QQuickItem *>("paletteGroupBox");
         auto *weight=standalone->findChild<QQuickItem *>("candidateWeight");
         auto *resetWeight=standalone->findChild<QQuickItem *>("resetCandidateWeight");
@@ -292,7 +304,7 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
         auto *applyLayer=standalone->findChild<QQuickItem *>("surfaceApply");
         auto *layerScope=standalone->findChild<QQuickItem *>("layerScope");
         check(surfaceBar && applyLayer && layerScope && layerScope->property("currentIndex").toInt()==2 &&
-            QMetaObject::invokeMethod(applyLayer,"click") && surfaceBar->property("lastAction")=="mixed/terrain",
+            QMetaObject::invokeMethod(applyLayer,"click") && surfaceBar->property("lastAction")=="direct/terrain",
             "surface preset emits a typed action without an editor");
         surfaceBar->setScale(1.25);
         QCoreApplication::processEvents();

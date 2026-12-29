@@ -249,6 +249,19 @@ int main(int argc, char **argv) {
             check(world.rebuildCreation(error) && world.block(-1,24,0)==Grass && world.block(0,24,0)==Grass &&
                 world.block(0,22,0)==Sand,"custom top swatches span pages and preserve depth");
             auto &params=world.creation.graphs.front().nodes.back().parameters;
+            auto beforeTable=params;
+            const auto initialCreation=world.creation;
+            QJsonArray table;
+            for(int i=0;i<70;++i)table.append(QJsonObject{{"block",i?"minecraft:grass_block":"minecraft:stone"},{"color",0xff0000}});
+            params["candidates"]=table;params["wpOrder"]=true;params["metric"]=1;
+            check(world.rebuildCreation(error) && world.block(0,24,0)==Stone,"ordered palette preserves all 70 rows and first tied sample");
+            table.prepend(QJsonObject{{"block","minecraft:grass_block"},{"color",0xff0000}});
+            params["candidates"]=table;
+            check(world.rebuildCreation(error) && world.block(-1,24,0)==Grass,"palette row order controls RGB ties");
+            params["wpStrength"]=1.1;
+            check(!validateCreation(world.creation,error),"invalid smoothing rejected");
+            error.clear();params=beforeTable;
+            check(world.creation==initialCreation,"table diagnostics leave original graph intact");
             params["landformAware"]=true;
             QJsonObject sand{{"block","minecraft:sand"},{"color",0xff0000}};
             QJsonObject rock{{"block","minecraft:stone"},{"color",0x0000ff}};

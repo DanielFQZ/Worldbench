@@ -478,7 +478,13 @@ struct Renderer {
                                             ? color(hit.point + n * .015f, reflected, 1)
                                             : sky(reflected);
                 water = mix(water, mul(reflection, rgb(e.waterReflectionColor)), fresnel);
-                shaded = mix(water, rgb(e.waterSurfaceColor), .12f);
+                auto waterTint=rgb(e.waterSurfaceColor);
+                if(world.biomeMarkers) {
+                    const auto p=hit.point-hit.normal*.001f;
+                    waterTint=world.tintFace(QVector4D(waterTint,1),BiomeTint::Water,
+                                             int(std::floor(p.x())),int(std::floor(p.z()))).toVector3D();
+                }
+                shaded = mix(water, waterTint, .12f);
                 const float depth = under.valid ? std::max(0.f, hit.point.y() - under.point.y()) : 200.f;
                 const float foam = (1 - smooth(0, float(std::max(1, e.waterFoamWidth)), depth)) *
                                    e.waterFoamStrength / 100.f;

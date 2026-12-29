@@ -1,5 +1,6 @@
 #include "World.h"
 #include "LiquidSurface.h"
+#include "MapMarkerData.h"
 #include "WorldPartitions.inc"
 #include <algorithm>
 #include <array>
@@ -177,7 +178,69 @@ Block World::brushBlock(int x,int y,int z,int h) const {
     }
     return terrainBlock(x,y,z,h);
 }
-uint8_t World::biomeAt(int x, int z) const {
+// Cache one byte per horizontal Java quart. World snapshots share the
+// immutable result. Unmarked cells retain the imported or legacy base.
+struct BiomeMarkers {
+    int left=0,top=0,stride=0;
+    std::vector<uint8_t> cells;
+    QJsonArray shapes;
+};
+bool World::refreshBiomeMarkers() {
+    QJsonArray shapes;
+    for(const auto &value:layout.value("markers").toArray()) {
+        const auto m=value.toObject();
+        if(m.value("kind")=="biome")
+            shapes.append(QJsonArray{m.value("biome"),m.value("points"),m.value("priority").toInt()});
+    }
+    auto previous=biomeMarkers;
+    if(shapes.isEmpty()) {
+        biomeMarkers.reset();
+        return bool(previous);
+    }
+    const int x0=floorDiv(originX,4), z0=floorDiv(originZ,4);
+    const int stride=floorDiv(originX+width-1,4)-x0+1;
+    const size_t count=size_t(stride)*(floorDiv(originZ+depth-1,4)-z0+1);
+    if(previous && previous->left==x0 && previous->top==z0 && previous->stride==stride &&
+       previous->cells.size()==count && previous->shapes==shapes)return false;
+    mapdata::Markers parsed;
+    QString error;
+    if(!parsed.parse(layout,error))return false;
+    auto index=std::make_shared<BiomeMarkers>();
+    index->shapes=std::move(shapes);
+    index->left=x0;index->top=z0;index->stride=stride;
+    index->cells.assign(count,Unmarked);
+    const QRect extent(originX-2,originZ-2,width+4,depth+4);
+    bool active=false;
+    for(const auto &shape:parsed.biomes) {
+        const QRect r=extent.intersected(shape.bounds);
+        if(r.isEmpty())continue;
+        for(int z=std::max(z0,floorDiv(r.top()+1,4));z<=std::min(floorDiv(originZ+depth-1,4),floorDiv(r.bottom()-2,4));++z)
+            for(int x=std::max(x0,floorDiv(r.left()+1,4));x<=std::min(x0+stride-1,floorDiv(r.right()-2,4));++x) {
+                const int wx=4*x+2,wz=4*z+2;
+                if(shape.contains(wx,wz) && hasPartition(std::clamp(wx,originX,originX+width-1),std::clamp(wz,originZ,originZ+depth-1))) {
+                    index->cells[(z-z0)*stride+x-x0]=uint8_t(shape.biome);
+                    active=true;
+                }
+            }
+    }
+    if(!active)index.reset();
+    if(previous && index && previous->stride==stride && previous->left==x0 && previous->top==z0 &&
+       previous->cells==index->cells)return false;
+    biomeMarkers=index;
+    return bool(previous) || bool(index);
+}
+uint8_t World::markedBiomeAt(int x,int z) const {
+    if(!biomeMarkers || !contains(x,0,z))return Unmarked;
+    const auto &m=*biomeMarkers;
+    const int col=floorDiv(x,4)-m.left,row=floorDiv(z,4)-m.top;
+    if(col<0 || col>=m.stride || row<0 || size_t(row)*m.stride+col>=m.cells.size())return Unmarked;
+    return m.cells[size_t(row)*m.stride+col];
+}
+uint8_t World::biomeAt(int x,int z) const {
+    auto id=markedBiomeAt(x,z);
+    return id==Unmarked?baseBiomeAt(x,z):id;
+}
+uint8_t World::baseBiomeAt(int x, int z) const {
     if (!contains(x,0,z)) return 0;
     x=std::clamp(floorDiv(x,4)*4+2-originX,0,width-1);
     z=std::clamp(floorDiv(z,4)*4+2-originZ,0,depth-1);
@@ -197,7 +260,57 @@ int World::columnTop(int x,int z,int h) const {
     return std::clamp(h+imported->columns[i].top-(*heights.dense)[i],h,MaxY-1);
 }
 QVector4D World::grassColor(QVector4D color,int x,int z) const {
-    return tintGrass(color,biomeAt(x,z));
+    if(markedBiomeAt(x,z)==Unmarked)return tintGrass(color,baseBiomeAt(x,z));
+    return tintFace(color,BiomeTint::Grass,x,z,true);
+}
+QVector4D World::tintFace(QVector4D color,BiomeTint kind,int x,int z,bool averaged) const {
+    if(kind==BiomeTint::None || !biomeMarkers)return color;
+    const auto id=markedBiomeAt(x,z);
+    if(id==Unmarked)return color;
+    const BiomeColors palette=assets && id<assets->biomeColors.size()?assets->biomeColors[id]:BiomeColors{};
+    int rgb=-1;
+    switch(kind) {
+    case BiomeTint::Grass:
+        rgb=palette.grass;
+        if(palette.swamp) {
+            // Two low-frequency swatches with world-space continuity.
+            const double field=std::sin(x*.021+std::cos(z*.019))+std::sin(z*.026-std::cos(x*.014));
+            rgb=field<-.45?0x4c763c:0x6a7039;
+        }
+        if(rgb<0)return tintGrass(color,id);
+        break;
+    case BiomeTint::Foliage:rgb=palette.foliage;break;
+    case BiomeTint::Spruce:rgb=0x619961;break;
+    case BiomeTint::Birch:rgb=0x80a755;break;
+    case BiomeTint::Lily:rgb=0x208030;break;
+    case BiomeTint::Water:rgb=palette.water;break;
+    case BiomeTint::Untinted:rgb=0xffffff;break;
+    default:break;
+    }
+    if(rgb<0)return color;
+    const QVector4D tint(qRed(rgb)/255.f,qGreen(rgb)/255.f,qBlue(rgb)/255.f,color.w());
+    if(!averaged || kind==BiomeTint::Water)return tint;
+    // Surface pages already include the neutral atlas multiplier.
+    const auto base=QVector4D(.55f,.78f,.35f,1);
+    return QVector4D(color.toVector3D()*tint.toVector3D()/base.toVector3D(),color.w());
+}
+QVector4D World::tintSurface(QVector4D color,Block block,int x,int z) const {
+    if(block==Water)return tintFace(color,BiomeTint::Water,x,z,true);
+    if(!biomeMarkers)return block==Grass?grassColor(color,x,z):color;
+    const auto &model=*models[block];
+    auto face=std::max_element(model.faces.begin(),model.faces.end(),[](const auto &a,const auto &b) {
+        return a.normal.y()<b.normal.y();
+    });
+    if(face==model.faces.end())return color;
+    if(block==Grass && (face->tint==BiomeTint::Grass || !assets))return grassColor(color,x,z);
+    return tintFace(color,face->tint,x,z,true);
+}
+QVector4D World::waterVertex(QVector4D color,int x,int z) const {
+    const auto id=markedBiomeAt(x,z);
+    if(id==Unmarked || !assets || id>=assets->biomeColors.size() || assets->biomeColors[id].water<0)return color;
+    auto result=tintFace(color,BiomeTint::Water,x,z);
+    result.setX(-1.f-result.x());
+    return result;
 }
 QVector4D World::tintGrass(QVector4D color,uint8_t id) {
     // Relative to the default atlas tint. Resource packs retain texture detail.

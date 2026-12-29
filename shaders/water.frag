@@ -109,7 +109,8 @@ void main(){
 #endif
     float depth=clamp(baseColor.a,0.0,1.0);
     // A thin colored interface; the scene below already contains path-length fog.
-    vec3 tint=u.waterTint.rgb;
+    // Only marked water carries an explicit biome swatch.
+    vec3 tint=baseColor.r<0.0 ? vec3(-baseColor.r-1.0,baseColor.gb) : u.waterTint.rgb;
     vec3 col=tint*.9;
     if(u.sunColor.w>.5){
         vec3 ambient=mix(u.groundColor.rgb,u.skyColor.rgb,.8)*u.skyColor.w;

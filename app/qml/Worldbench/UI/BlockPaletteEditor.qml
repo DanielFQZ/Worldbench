@@ -51,7 +51,7 @@ ColumnLayout {
     function add(id) {
         const found = entries.findIndex(e => e.block === id)
         if (found >= 0) { selected = found; return }
-        if (!id || entries.length >= 64) return
+        if (!id || entries.length >= 256) return
         const rows = entries.slice()
         rows.push({block:id})
         selected = rows.length - 1
@@ -126,7 +126,8 @@ ColumnLayout {
             objectName: "paletteCandidateBox"
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            model: root.entries.map(e => e.block.replace("minecraft:", ""))
+            model: root.entries.map((e,i) => (i+1) + " · " + e.block.replace("minecraft:", "") +
+                    (e.color === undefined ? "" : " #" + Number(e.color).toString(16).padStart(6,"0").toUpperCase()))
             currentIndex: root.entries.length ? root.current : -1
             onActivated: i => root.selected = i
         }
@@ -134,7 +135,7 @@ ColumnLayout {
             objectName: "addCandidate"
             glyph: "partitionAdd"
             hint: qsTr("添加候选方块")
-            enabled: root.entries.length < 64
+            enabled: root.entries.length < 256
             focusPolicy: Qt.StrongFocus
             onClicked: root.addRequested()
         }

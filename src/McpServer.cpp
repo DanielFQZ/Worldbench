@@ -60,6 +60,8 @@ QJsonArray toolList() {
         "name for save_as, bundle=true captures the instance ranges, include_edits=true includes source brush data "
         "or false keeps local edits on restore, confirm=true for legacy publish or discarding local changes). "
         "Inspect world_info.terrain_instances[].asset for status and ranges. "
+        "edit(operation=importWpPalette,data={graphId,nodeId,script,world}) imports a supported local table without executing it. "
+        "edit(operation=applyPalette,data={graphId,nodeId,sourceGraphId,sourceNodeId}) copies only the palette and preserves all wiring. "
         "edit(operation=saveMapping,data={id:volumeId,name}) saves the entire connected color-to-block graph as a reusable project material. "
         "edit(operation=applyMapping,data={id:volumeId,graphId}) applies an independent copy while retaining the selected area. "
         "edit(operation=surfacePreset,data={preset:direct/recolor/mixed/brick/gravel/pine/foundation, "
