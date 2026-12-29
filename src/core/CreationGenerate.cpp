@@ -1712,7 +1712,10 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 n.type=="slope" || n.type=="normal_y" || bool(n.subgraph);});
                         const bool useBase = std::any_of(plan.instructions.begin(),plan.instructions.end(),
                             [](const auto &n){return n.type=="base_height" || bool(n.subgraph);});
-                        const bool mapRelief = constrained || filterColors;
+                        const bool mapRelief = constrained || filterColors || (useSlope &&
+                            std::any_of(plan.instructions.begin(),plan.instructions.end(),[](const auto &n){
+                                return n.op==PcgInstruction::Op::ColorBlocks;
+                            }));
                         auto groundColumn = [&](int x,int z) -> SurfaceElevation {
                             // Preserve pre-channel slopes on the uncarved banks.
                             // Both paint and vegetation use the resolved road grade.
@@ -1726,11 +1729,11 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                             const int h=baseHeight(x,z);
                             return {double(h),h};
                         };
-                        auto pcgGround = [&](int x,int z) {return groundColumn(x,z).block;};
                         const PcgVolumeMask volumeMask(volume);
-                        auto computeSample = [&](int x, int z, auto &&ground) -> PcgSample {
+                        auto computeSample = [&](int x, int z, auto &&column) -> PcgSample {
                                 const int index = w.column(x,z);
-                                const int h = ground(x,z);
+                                const auto center = column(x,z);
+                                const int h = center.block;
                                 const auto local = inverse.map(QVector3D(x + .5f, h, z + .5f));
                                 double mask = layerMask(w,volume,volumeMask,local,x,z);
                                 if (mask <= 0)
@@ -1745,18 +1748,11 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 PcgSample sample{double(x), double(z), double(h), useBase ? double(w.heights.base(index)) : 0.,
                                      0., local.x() - .5 - volume.min.x(), local.z() - .5 - volume.min.z(),
                                      mask, volume.seed, 1, nullptr};
-                                if (useSlope && !sceneFields) {
-                                    sample.gradientX = (ground(std::min(x+1,w.originX+w.width-1),z) -
-                                                        ground(std::max(x-1,w.originX),z))*.5;
-                                    sample.gradientZ = (ground(x,std::min(z+1,w.originZ+w.depth-1)) -
-                                                        ground(x,std::max(z-1,w.originZ)))*.5;
-                                    sample.slope = std::atan(std::hypot(sample.gradientX,sample.gradientZ))*180/3.141592653589793;
+                                if (useSlope) {
+                                    sampleRelief(w,sample,x,z,center.level,column,mapRelief,sceneFields);
                                 }
                                 if(useColor)sampleAlbedo(w,sample,volume.sourceId);
                                 if(sceneFields) {
-                                    auto at=[&](int dx,int dz){return ground(std::clamp(x+dx,w.originX,w.originX+w.width-1),
-                                                                         std::clamp(z+dz,w.originZ,w.originZ+w.depth-1));};
-                                    sceneRelief(sample,at(-1,0),at(1,0),at(0,-1),at(0,1));
                                     if(useWet)sample.sceneMoisture=(*sceneFieldsCache.wet)[index];
                                     if(useQuick)sample.quickMoisture=(*sceneFieldsCache.quick)[index];
                                     if(useRank)sample.processRank=(*sceneFieldsCache.rank)[index];
@@ -1965,7 +1961,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                             q={};
                                             q.row=b-w.originZ;
                                             if(blocked(a,b,ground(a,b)) || angle(a,b)>=m.preserve)continue;
-                                            auto n=computeSample(a,b,ground);
+                                            auto n=computeSample(a,b,column);
                                             if(n.mask<=0)continue;
                                             if(useRegion)n.region=regionAt(w.heights.instances,a,b,volume.sourceId);
                                             if(useChannels)n.channels=terrainChannelsAt(w.heights.instances,a,b,volume.sourceId);
@@ -1996,7 +1992,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                         if (!w.hasPartition(x,z)) continue;
                                         if (out->channels && out->heights.contains(w.column(x,z)) &&
                                             channelOwns(w.column(x,z))) continue;
-                                        auto sample = computeSample(x,z,ground);
+                                        auto sample = computeSample(x,z,column);
                                         if (sample.mask <= 0) continue;
                                         if (useRegion) sample.region=regionAt(w.heights.instances,x,z,volume.sourceId);
                                         if (useChannels) sample.channels=terrainChannelsAt(w.heights.instances,x,z,volume.sourceId);
@@ -2018,7 +2014,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                                 if(color<0)continue;
                                                 const double mask=m.mapping->t<0?1.:std::clamp(values[m.mapping->t],0.,1.);
                                                 if(mask<=0 || random01(x,z,m.seed+27)>=mask)continue;
-                                                const double slope=mapRelief?angle(x,z):0.;
+                                                const double slope=useSlope?sample.slope:mapRelief?angle(x,z):0.;
                                                 const auto target=BlockTone::match(smoothColor(i,x,z,sample,slope,QRgb(color),mask*sample.mask),m.rgb);
                                                 const bool shore=m.aware && (sample.height<=w.seaLevel+2 || sample.channels[4]>.2 ||
                                                     sample.bed>0 || sample.channels[13]>.65);
@@ -2031,14 +2027,14 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                                         const auto tint=m.biome?World::tintGrass(base,uint8_t(m.biome)):w.grassColor(base,x,z);
                                                         tone=BlockTone::match(qRgb(qBound(0,qRound(tint.x()),255),qBound(0,qRound(tint.y()),255),qBound(0,qRound(tint.z()),255)),m.rgb);
                                                     }
-                                                    double distance=target.distance(tone);
+                                                    double distance=target.distance(tone,m.aware && !m.rgb);
                                                     if(m.aware) {
                                                         const double cost=(m.allowArtificial && m.habitatTypes[j]==Habitat::Other)
                                                             ?0.:habitatCost(m.habitatTypes[j],m.rule,slope,
                                                             sample.channels[9],sample.channels[14],sample.channels[12],
                                                             sample.channels[13],sample.channels[6],shore);
                                                         if(cost>=1)continue;
-                                                        distance+=cost*(m.rgb?3.:1.);
+                                                        distance+=cost*(m.rgb?3.:.9);
                                                     }
                                                     if(m.mix<=0) {
                                                         if(distance<nearest){nearest=distance;which=j;}
@@ -2202,7 +2198,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 const auto oldSample = sampleCache->find(index);
                                 const bool reuse = !scatterDirty.contains(x,z) && oldSample != sampleCache->end();
                                 if (!reuse) ++out->sampledScatterColumns;
-                                auto sample = reuse ? oldSample->second : computeSample(x,z,pcgGround);
+                                auto sample = reuse ? oldSample->second : computeSample(x,z,groundColumn);
                                 if (phase == 1 && (oldSample != sampleCache->end() || cachedSamples < 200000)) {
                                     if (oldSample == sampleCache->end()) ++cachedSamples;
                                     (*sampleCache)[index] = sample;

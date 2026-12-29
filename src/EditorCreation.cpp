@@ -1,5 +1,6 @@
 #include "core/TerrainWater.h"
 #include "core/SceneSurface.h"
+#include "core/SurfaceElevation.h"
 #include "Editor.h"
 #include "Viewport.h"
 #include <QBuffer>
@@ -2542,7 +2543,9 @@ static QVariantMap renderFields(const wb::World &m_world, const QString &graphId
             volume = v;
             break;
         }
-    // Use the same integer column fields as the authoritative generator.
+    const bool mapped=std::any_of(plan.instructions.begin(),plan.instructions.end(),[](const auto &n) {
+        return n.op==wb::PcgInstruction::Op::ColorBlocks;
+    });
     auto without = m_world.heights;
     const bool bound = !volume.sourceId.isEmpty();
     bool sourceEnabled = !bound;
@@ -2552,10 +2555,17 @@ static QVariantMap renderFields(const wb::World &m_world, const QString &graphId
                 sourceEnabled = source.enabled && !source.libraryOnly;
                 source.enabled = false;
             }
-    auto terrainHeight = [&](int x, int z) {
-        x = std::clamp(x, m_world.originX, m_world.originX + m_world.width - 1);
-        z = std::clamp(z, m_world.originZ, m_world.originZ + m_world.depth - 1);
-        return int(m_world.heights[m_world.column(x, z)]);
+    auto elevation = [&](int x, int z) -> wb::SurfaceElevation {
+        const int k=m_world.column(x,z);
+        if(mapped) {
+            if(m_world.generated) {
+                const auto it=m_world.generated->heights.find(k);
+                if(it!=m_world.generated->heights.end())return {double(it->second),it->second};
+            }
+            return wb::surfaceElevation(m_world.heights,k);
+        }
+        const int y=m_world.heights[k];
+        return {double(y),y};
     };
     const auto footprint = wb::layerBounds(m_world,volume);
     const auto inverse = volume.orientation().inverted();
@@ -2576,18 +2586,14 @@ static QVariantMap renderFields(const wb::World &m_world, const QString &graphId
             if (bound && volume.contributionOnly && volume.scope!="terrain")
                 mask *=
                     std::clamp(double(std::abs(int(m_world.heights[column]) - int(without[column]))), 0., 1.);
-            const double dx=(terrainHeight(wx+1,wz)-terrainHeight(wx-1,wz))*.5;
-            const double dz=(terrainHeight(wx,wz+1)-terrainHeight(wx,wz-1))*.5;
-            const double slope=std::atan(std::hypot(dx,dz))*180/3.141592653589793;
             wb::PcgSample preview{double(wx), double(wz), double(h), double(m_world.heights.base(column)),
-                                     slope, local.x() - .5 - volume.min.x(), local.z() - .5 - volume.min.z(),
+                                     0., local.x() - .5 - volume.min.x(), local.z() - .5 - volume.min.z(),
                                      mask, volume.seed, 1, &volume.overrides,
                                      wb::regionAt(m_world.heights.instances,wx,wz,volume.sourceId),
-                                     wb::terrainChannelsAt(m_world.heights.instances,wx,wz,volume.sourceId),dx,dz,
+                                     wb::terrainChannelsAt(m_world.heights.instances,wx,wz,volume.sourceId),0.,0.,
                                      &m_world.heights.instances,&volume.sourceId};
             wb::sampleAlbedo(m_world,preview,volume.sourceId);
-            wb::sceneRelief(preview,terrainHeight(wx-1,wz),terrainHeight(wx+1,wz),
-                            terrainHeight(wx,wz-1),terrainHeight(wx,wz+1));
+            wb::sampleRelief(m_world,preview,wx,wz,mapped?elevation(wx,wz).level:double(h),elevation,mapped,true);
             plan.evaluateValues(preview, values);
             for(auto &field:fields) {
                 if(field.index<0) {

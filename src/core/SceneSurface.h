@@ -49,15 +49,34 @@ inline void sampleAlbedo(const World &w,PcgSample &s,const QString &source) {
     }
     if(coverage>0)s.albedo=qRgb(qRound(255*color[0]/coverage),qRound(255*color[1]/coverage),qRound(255*color[2]/coverage));
 }
-inline void sceneRelief(PcgSample &s,int left,int right,int back,int front) {
-    const double h=s.height;
+inline void sceneRelief(PcgSample &s,double h,double left,double right,double back,double front,bool features) {
     s.gradientX=(right-left)*.5;
     s.gradientZ=(front-back)*.5;
     s.slope=std::atan(std::hypot(s.gradientX,s.gradientZ))*57.295779513;
+    if(!features)return;
     double x=h-(left+right)*.5,z=h-(front+back)*.5;
     s.curvature=std::tanh((x+z)*.5);
     s.roughness=std::tanh(std::hypot(x,z)*.5);
     s.drainage=(std::max(0.,-x)+std::max(0.,-z))/(2+std::abs(x)+std::abs(z));
+}
+template<class Column>
+inline void sampleRelief(const World &w,PcgSample &sample,int x,int z,double level,
+                         Column &&column,bool continuous,bool sceneFields) {
+    // Evaluate slope and colour on the same surface. Extrapolate
+    // a missing neighbour from the local tangent at map edges.
+    auto axis=[&](int dx,int dz) {
+        auto at=[&](int d) {
+            return column(std::clamp(x+d*dx,w.originX,w.originX+w.width-1),
+                          std::clamp(z+d*dz,w.originZ,w.originZ+w.depth-1)).level;
+        };
+        const bool a=!continuous || w.hasPartition(x-dx,z-dz);
+        const bool b=!continuous || w.hasPartition(x+dx,z+dz);
+        const double lo=a?at(-1):level, hi=b?at(1):level;
+        return std::pair{a?lo:2*level-hi,b?hi:2*level-lo};
+    };
+    const auto [left,right]=axis(1,0);
+    const auto [back,front]=axis(0,1);
+    sceneRelief(sample,level,left,right,back,front,sceneFields);
 }
 // Euclidean distance in OKLab. Cache candidate conversions before processing a strip.
 struct BlockTone {
@@ -81,8 +100,17 @@ struct BlockTone {
     static BlockTone match(QRgb color,bool rgb) {
         return rgb?BlockTone{qRed(color)/255.,qGreen(color)/255.,qBlue(color)/255.}:from(color);
     }
-    double distance(const BlockTone &o) const {
-        return (l-o.l)*(l-o.l)+(a-o.a)*(a-o.a)+(b-o.b)*(b-o.b);
+    double distance(const BlockTone &o,bool terrain=false) const {
+        // A shaded or sunlit material can have the same hue at very
+        // different lightnesses. Keep plain nearest-colour matching exact.
+        const double dl=l-o.l,da=a-o.a,db=b-o.b;
+        if(!terrain)return dl*dl+da*da+db*db;
+        // A muted swatch loses hue information. Discount the luminance
+        // component and penalize lost chroma and rotation independently.
+        const double saturation=a*a+b*b;
+        const double loss=std::max(0.,std::sqrt(saturation)-std::sqrt(o.a*o.a+o.b*o.b));
+        const double cross=a*o.b-b*o.a;
+        return .72*dl*dl+da*da+db*db+1.75*loss*loss+cross*cross/(.001+saturation);
     }
 };
 inline QRgb surfaceTone(const World &w,const QString &name) {

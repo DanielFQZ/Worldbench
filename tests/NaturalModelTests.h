@@ -570,6 +570,54 @@ inline void naturalModelChecks() {
         std::fill(mask.begin(),mask.end(),1.f);
 
 
+        // More production on a sustained cliff should leave a loose
+        // layer on the exposed source and a distinct fan below the toe.
+        // Neither the layer nor its coverage may depend on displacement.
+        p={{"iterations",36},{"repose",30},{"production",.63},{"massBalance",.2},
+           {"talusSize",.08},{"talusScour",.04},{"applyDisplacement",1}};
+        for(int z=0;z<side;++z)for(int x=0;x<side;++x)
+            heights[z*side+x]=float((8.+1.43*std::max(0,toe-x)-.18*std::max(0,x-toe))/80.);
+        const SnowScale apronScale{1,1,80,0};
+        const auto terrain=solve("weather",apronScale);
+        p["field"]=1;
+        const auto layer=solve("weather",apronScale);
+        p["field"]=3;
+        const auto visible=solve("weather",apronScale);
+        p["applyDisplacement"]=0;
+        require(visible==solve("weather",apronScale),"talus coverage moved with the height toggle");
+        p["field"]=1;
+        require(layer==solve("weather",apronScale),"talus thickness moved with the height toggle");
+        int looseFace=0,looseApron=0;
+        for(int i=0;i<side*side;++i) {
+            require(layer[i]>=0 && visible[i]>=0 && visible[i]<=1,"invalid mobile layer or coverage");
+            if(i%side<toe-4 && terrain[i]<heights[i] && visible[i]>.5f)++looseFace;
+            if(i%side>toe+4 && terrain[i]>heights[i] && visible[i]>.5f)++looseApron;
+        }
+        require(looseFace>side && looseApron>side,"debris did not survive at both ends of the slide");
+
+        // With an open wet deposit, sum the gross exchange independently
+        // at each scale. Each returned load appears in both channels.
+        surface(0,false);
+        p={{"iterations",3},{"featureScale",14},{"soilDepth",.8},{"transport",.75},
+           {"depositRate",.3},{"soilScour",.7},{"particleShare",0},{"strength",.72}};
+        for(int levels:{1,3}) {
+            p["scales"]=levels;
+            p["field"]=0;
+            const auto changed=solve("erode",normal);
+            p["field"]=2;
+            const auto lifted=solve("erode",normal);
+            p["field"]=3;
+            const auto landed=solve("erode",normal);
+            double recycled=0;
+            for(int i=0;i<side*side;++i) {
+                require(lifted[i]>=0 && landed[i]>=0,"negative gross exchange");
+                require(std::abs(changed[i]-heights[i]+lifted[i]-landed[i])<1.e-6,
+                        "sediment recirculation changed the volume ledger");
+                recycled+=std::min(lifted[i],landed[i]);
+            }
+            require(recycled>0,"wet regolith was not recycled");
+        }
+
         // The catchment floor depends on relief. Adding an altitude
         // offset alone must leave the pattern of incision unchanged.
         surface(0,false);

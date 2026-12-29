@@ -355,6 +355,29 @@ int main(int argc, char **argv) {
                 }
                 check(matched && steps>8,"sub-block offsets preserve grass across terraces and rock on cliffs");
             }
+            // Drive the colour itself from slope. A rounded step would
+            // select stone even when palette filtering sees a gentle ramp.
+            auto &mapped = w.creation.graphs.front();
+            for(auto &n:mapped.nodes) {
+                if(n.id=="color") {
+                    n.type="color_ramp";
+                    n.parameters={{"stops",QJsonArray{QJsonArray{0,0x597536},QJsonArray{.4,0x597536},
+                                                       QJsonArray{.6,0x787878},QJsonArray{1,0x787878}}}};
+                }
+                if(n.id=="map") {
+                    n.parameters["landformAware"]=false;
+                    n.parameters["smoothRadius"]=0;
+                }
+            }
+            mapped.nodes.push_back({"angle","slope",{}});
+            mapped.nodes.push_back({"unit","remap",{{"inMin",0},{"inMax",32},{"outMin",0},{"outMax",1}}});
+            mapped.connections.push_back({"angle","value","unit","value"});
+            mapped.connections.push_back({"unit","value","color","value"});
+            check(w.rebuildCreation(error),"slope-driven palette without habitat costs builds");
+            bool aligned=true;
+            for(int x=-64;x<64;++x)
+                aligned &= w.block(x,w.height(x,0),0)==(x==31 || x==32 ? Stone : Grass);
+            check(aligned,"slope-driven target colour follows continuous relief across partitions");
             w.heights.set(w.column(0,0),52);
             check(w.rebuildCreation(error,{},false,false,QRect(0,0,1,1)) &&
                   w.block(-1,w.height(-1,0),0)==Stone && w.block(1,w.height(1,0),0)==Stone,
