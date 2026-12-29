@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.3.0-pre.14",
+      "tag_name": "v1.3.0-pre.15",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.14",
-      "body": "本版集中改善山坡碎石、冲刷和沉积，以及地形颜色转换成方块后的表现。\n\n- 调整流水侵蚀中泥沙反复搬运的计算，分别记录冲刷、沉积累计量和材质用蒙版。\n- 调整热风化在强产石坡面和坡脚的堆积范围。部分长坡仍会铺出过多碎石。\n- 地表按连续山坡计算坡度，减少方块台阶改变着色的情况。开启地貌约束时，感知选色增加对色度和色相的考虑。原有自然方块名单保持有效。\n- 更新地表缓存。旧工程首次重开会重新计算地表，部分方块与之前不同。建议用副本体验。\n\n这是 Windows x64 预览版。可从软件内选择预览更新。参考对照、游戏资源和测试工程不随包分发。",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.15",
+      "body": "本版着重改善 Minecraft 地表的草岩过渡、近景纹理和远景层次。\n\n- 颜色转方块新增自动地貌和草甸、草岩交界、山岩、碎石坡、裸土沉积、湿岸六种组合。支持修改候选、代表色和权重，已有自然名单保持原样。\n- 修复混合从零调高一点就会替换大面积方块的问题。混合依据世界位置和候选颜色差距，调整候选顺序可以保留已有斑块。\n- 自然组合结合坡度、湿度、冲刷、沉积、碎石及资源包顶面和侧面颜色。可用地表输出指定下层和厚度，用多边形精调局部。\n\n- 调整热风化在强产石长坡的留石与坡脚堆积，减少整片碎石覆盖。\n\nWindows x64 预览版。建议先用工程副本体验，旧图首次加载会重算地表。",
       "assets": [
         {
-          "name": "Worldbench-1.3.0-pre.14-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.14/Worldbench-1.3.0-pre.14-setup.exe",
-          "size": 52077432,
-          "digest": "sha256:771e3d23fe45aa121e715897b880ef704da337a870f91f2c615fdaa273646933"
+          "name": "Worldbench-1.3.0-pre.15-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.15/Worldbench-1.3.0-pre.15-setup.exe",
+          "size": 52081040,
+          "digest": "sha256:17b95c89de6232a414aabff468478c7594c49bd1861ab113018d462d47a262a3"
         },
         {
-          "name": "Worldbench-1.3.0-pre.14-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.14/Worldbench-1.3.0-pre.14-win-x64.zip",
-          "size": 67631809,
-          "digest": "sha256:8089d0aa94d98d9631d7de21f5d12bcabab0dfa8f1157ab2bda8ddb60f01900e"
+          "name": "Worldbench-1.3.0-pre.15-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.15/Worldbench-1.3.0-pre.15-win-x64.zip",
+          "size": 67636916,
+          "digest": "sha256:d5e032c84068322a316ac9782e06c389e46509e6be8f3c02f98e813af34a5f55"
         }
       ]
     }
