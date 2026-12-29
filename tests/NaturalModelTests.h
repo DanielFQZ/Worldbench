@@ -337,6 +337,12 @@ inline void naturalModelChecks() {
         p["applyDisplacement"]=1;
         require(solve("weather",normal)==coverage && *std::max_element(coverage.begin(),coverage.end())>0,
                 "talus mask depends on height displacement");
+        p["field"]=1;
+        const auto linearTalus=solve("weather",normal);
+        for(int i=0;i<side*side;++i) {
+            require(linearTalus[i]>=0 && (linearTalus[i]>0)==(coverage[i]>0),
+                    "linear talus and visible debris support disagree");
+        }
         p["field"]=0;
         const auto scoured=solve("weather",normal);
         require(scoured!=expanded,"grain size and scour did not affect the deposit");
@@ -382,6 +388,11 @@ inline void naturalModelChecks() {
         require(*std::max_element(quiet.begin(),quiet.end())==0,"deposit mask gain ignored");
         p["field"]=0;
         require(solve("erode",normal)==bed,"mask gain changed the bed");
+        p["field"]=2;
+        require(solve("erode",normal)==cut,"mask gain changed cumulative excavation");
+        p["field"]=3;
+        require(solve("erode",normal)==fill,"mask gain changed cumulative deposition");
+        p["field"]=0;
         p["soilScour"]=-1;
         const auto recycled=solve("erode",normal);
         double returned=0;

@@ -220,8 +220,15 @@ double metersPerBlock(const Op &o) {
 // Process water only when all descending inflows have arrived. Equal
 // elevations do not exchange water, so no arbitrary ordering breaks ties.
 bool soilWater(const Op &o,const Grid *rain,const Grid *water,bool embedded) {
-    const size_t count=o.out.size();
-    if(!o.room(count*(sizeof(int)+sizeof(uint8_t))))return false;
+    // A dry apron lets runoff leave a lateral edge and return farther
+    // downhill. Only the original terrain receives rain. Keep the physical
+    // sample pitch unchanged, including on non-square heightfields.
+    constexpr int margin=8;
+    const int width=o.w+2*margin,height=o.h+2*margin;
+    const size_t count=size_t(width)*height;
+    if(!o.room(count*(sizeof(int)+sizeof(uint8_t)+sizeof(float))))return false;
+    Grid runoff(count,0.f);
+    auto index=[&](int x,int z){return (z+margin)*width+x+margin;};
     const double focus=embedded?0:unit(o.num("convergence"));
     const double moisture=unit(o.num("moisture",.22));
     const double diagonal=std::hypot(o.dx,o.dz);
@@ -233,40 +240,51 @@ bool soilWater(const Op &o,const Grid *rain,const Grid *water,bool embedded) {
     const double wetScale=std::exp(1.)*rainRate*contour/8000.;
     const double dx=o.dx*(embedded && o.w>1?1.-1./o.w:1.);
     const double dz=o.dz*(embedded && o.h>1?1.-1./o.h:1.);
-    const auto &heights=*o.src;
     std::vector<uint8_t> upstream(count);
     std::vector<int> queue;
     queue.reserve(count);
     auto neighbors=[&](int k,auto fn) {
-        const int x=k%o.w,z=k/o.w;
-        for(int j=std::max(0,z-1);j<=std::min(o.h-1,z+1);++j)
-            for(int i=std::max(0,x-1);i<=std::min(o.w-1,x+1);++i)
-                fn(j*o.w+i,i==x?o.dz:j==z?o.dx:diagonal);
+        const int x=k%width-margin,z=k/width-margin;
+        const double center=o.at(x,z);
+        for(int j=-1;j<=1;++j)
+            for(int i=-1;i<=1;++i) {
+                if(!i && !j)continue;
+                fn(k+j*width+i,center-o.at(x+i,z+j),!i?o.dz:!j?o.dx:diagonal);
+            }
     };
-    for(int k=0;k<int(count);++k) {
-        if(!(k%4096) && o.stop.load())return false;
-        neighbors(k,[&](int i,double) {upstream[k]+=heights[i]>heights[k];});
-        if(!upstream[k])queue.push_back(k);
-        const double f=unit(readAt(rain,k,1.));
-        o.out[k]=float(wbcolor::precipitation(embedded?std::lerp(.03,1.,f):f));
+    // The outer ring is an absorbing outlet. It cannot contribute inflow.
+    for(int z=1-margin;z<o.h+margin-1;++z) {
+        if(o.stop.load())return false;
+        for(int x=1-margin;x<o.w+margin-1;++x) {
+            const int k=index(x,z);
+            neighbors(k,[&](int i,double drop,double) {
+                if(drop<0 && i>=width && i<int(count)-width && i%width && i%width!=width-1)++upstream[k];
+            });
+            if(!upstream[k])queue.push_back(k);
+            if(x>=0 && z>=0 && x<o.w && z<o.h) {
+                const double f=unit(readAt(rain,z*o.w+x,1.));
+                runoff[k]=float(wbcolor::precipitation(embedded?std::lerp(.03,1.,f):f));
+            }
+        }
     }
     for(size_t next=0;next<queue.size();++next) {
         if(!(next%4096) && o.stop.load())return false;
         const int k=queue[next];
         int receivers[8],n=0;
         double shares[8],total=0;
-        neighbors(k,[&](int i,double spacing) {
-            if(heights[i]>=heights[k])return;
-            const double d=(double(heights[k])-heights[i])*8000./(scale*spacing);
+        neighbors(k,[&](int i,double drop,double spacing) {
+            if(drop<=0)return;
+            const double d=drop*8000./(scale*spacing);
             receivers[n]=i;
             shares[n]=d*std::lerp(1.,sq(d),focus);
             total+=shares[n++];
         });
         if(n) {
-            const double factor=o.out[k]/std::max(1.e-40,total);
+            const double factor=runoff[k]/std::max(1.e-40,total);
             for(int j=0;j<n;++j) {
                 const int i=receivers[j];
-                o.out[i]+=float(factor*shares[j]);
+                if(!upstream[i])continue;
+                runoff[i]+=float(factor*shares[j]);
                 if(!--upstream[i])queue.push_back(i);
             }
         }
@@ -280,7 +298,7 @@ bool soilWater(const Op &o,const Grid *rain,const Grid *water,bool embedded) {
         const double gx=(o.at(x+1,z)-o.at(x-1,z))/spanX;
         const double gz=(o.at(x,z+1)-o.at(x,z-1))/spanZ;
         const double grade=std::hypot(gx,gz)*std::abs(o.rise);
-        return wbcolor::saturation(wetScale*o.out[k],std::max(grade,.0000125));
+        return wbcolor::saturation(wetScale*runoff[index(x,z)],std::max(grade,.0000125));
     },false);
     return !o.stop.load();
 }

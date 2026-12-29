@@ -411,10 +411,10 @@ Editor::Editor(QObject *parent)
     });
     m_meshTimer.setSingleShot(true);
     m_surfaceProgressTimer.setInterval(150);
-    connect(&m_surfaceProgressTimer, &QTimer::timeout, this, [this] {
-        if (m_stroke || m_interactiveMesh || !m_pendingStrokes.empty()) emit meshStatusChanged();
-        else emit changed();
-    });
+    // Only mesh counters change while the worker is running. A full change
+    // notification here used to rebuild the asset shelf and scene tree every
+    // 150 ms while moving large selections, delaying the worker completion.
+    connect(&m_surfaceProgressTimer, &QTimer::timeout, this, &Editor::meshStatusChanged);
     m_meshTimer.setInterval(8);
     connect(&m_meshTimer, &QTimer::timeout, this, &Editor::startMesh);
     connect(&m_meshWatcher, &QFutureWatcherBase::finished, this, [this] {
@@ -3190,9 +3190,9 @@ void Editor::startMesh() {
             return next;
         }
     }));
-    if (m_streamingJob || m_interactiveMesh || !m_pendingStrokes.empty()) emit meshStatusChanged();
-    else if (m_stroke) emit placementChanged();
-    else emit changed();
+    // The originating command already notified its data changes. Dispatching
+    // the mesh job only changes its progress and busy state.
+    emit meshStatusChanged();
 }
 void Editor::exportWorld(const QUrl &parent, const QString &name, bool selectedArea) {
     if (exportBusy() || assetBusy())

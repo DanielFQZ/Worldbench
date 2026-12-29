@@ -82,7 +82,8 @@ inline void smoothCatchment(const Op &o,const Grid &src,Grid &dst,int radius,boo
 // a uniform incline. Integrate the released volume along each run,
 // including material crossing the break in grade onto the apron.
 inline void rockfall(const Op &o,const GridMetric &metric,const Grid *hard,const Grid *deposit,
-                     Grid &mobile,Grid &delta,double reach,double repose,double exposure,double retention) {
+                     Grid &mobile,Grid &delta,double reach,double repose,double exposure,double retention,
+                     double duration,double dilation) {
     const double rise=metric.scale.rise;
     const double dx=metric.scale.dx,dz=metric.scale.dz;
     const double critical=std::max(1.,repose*rise);
@@ -109,16 +110,26 @@ inline void rockfall(const Op &o,const GridMetric &metric,const Grid *hard,const
             if(toe-first<2*span || toe+1==n || !open(toe+1) || grade(toe)>=repose*rise)continue;
             const int top=std::max(first,toe-10*span);
             const double slope=(src[idx(top)]-src[idx(toe)])*rise/((toe-top)*pitch);
-            const double activity=ease((toe-top-2.*span)/(3.*span))*ease((slope-critical)/.52);
+            // Compensate a diagonal for the shorter domain available
+            // along oblique runs ending at the sides of the grid.
+            const double bearing=ax && az?1.12:1.;
+            const double activity=bearing*ease((toe-top-2.*span)/(3.*span))*ease((slope-critical)/.52);
             if(activity<=0)continue;
+            const double slopeFoot=unit(std::max(0.,grade(toe))/std::max(.01,repose*rise));
+            const double momentum=unit(std::sqrt(duration)/5.);
+            const double glide=1.3+3.48*momentum+3.*sq(slopeFoot)+16.*dilation;
             int last=toe;
-            while(last+1<n && last<toe+3*span && open(last+1) && grade(last)>=-.08 && grade(last)<repose*rise)++last;
+            while(last+1<n && last<toe+glide*span && open(last+1) &&
+                  grade(last)>=-.08 && grade(last)<repose*rise)++last;
             // A cliff ending at the border or a barrier cannot feed a fan.
             if(last-toe<span)continue;
-            const int head=toe-span;
+            // Keep at least one source even on short, strongly dilating
+            // slopes. The receiving wedge must stay inside the open run.
+            const int head=std::max(top+1,toe-int(std::round(span*(1.+7.*dilation))));
             auto weight=[&](int i) {
                 const double away=(i-toe)*pitch/reach;
-                return sq(std::max(0.,1.-std::abs(away)/(away<0?1.:3.)))*
+                const double shape=away<0?1.5:std::max(1.25,2.55-2.*dilation-.65*sq(slopeFoot));
+                return std::pow(unit(1.-std::abs(away)/(away<0?1.+7.*dilation:glide)),shape)*
                        metric.weight(idx(i))*unit(readAt(o.mask,idx(i),1));
             };
             double sum=0;
@@ -128,14 +139,17 @@ inline void rockfall(const Op &o,const GridMetric &metric,const Grid *hard,const
             // A capped release and an apron of at least one span prevent
             // a deep chute from piling its entire load into one sample.
             const double depth=exposure*activity*reach/rise*unit(sum/span);
+            const double release=std::max(.5,1.-dilation);
             double total=0;
             for(int i=top;i<head;++i) {
                 const int k=idx(i);
                 const double t=(i-top)/double(head-top);
+                // Intense fracture lays a broader apron back up the lower
+                // face. A steep cliff and a short-lived slip stay local.
                 const double exposed=.15+.85*std::sin(turn*.5*t);
                 const double cut=depth*exposed*unit(readAt(o.mask,k,1))*(1.-unit(readAt(hard,k)));
                 total+=cut*metric.weight(k);
-                delta[k]-=float(cut);
+                delta[k]-=float(cut*release);
             }
             for(int i=head;i<=last;++i) {
                 const int k=idx(i);
@@ -375,15 +389,62 @@ inline void weather(const Op &o,const GridMetric &metric,const Grid *hard) {
             }
         }
     }
-    // The long slide assumes compact rock. Fade its share as the
-    // volume correction approaches a quarter of the solid inventory.
-    // The ordinary slide already accounts for expansion at both ends.
-    const double compactShare=1.-ease(4.*std::abs(expansion));
-    if(runout && compactShare>0.) {
-        const double exposure=.30*compactShare*
-            unit(production*strength*std::sqrt(double(duration))*ease(duration/9.));
-        rockfall(o,metric,hard,deposit,mobile,delta,reach,repose,exposure,retention);
+    // Resolve the loose layer separately from bedrock. After a slide
+    // the change in surface need not equal the depth of loose material.
+    // Only net arrivals can initiate this second, shallow flow. Carry
+    // the remainder as fractured substrate on a still-exposed face.
+    if(runout) {
+        const double looseness=unit(std::max(0.,porosity)*5.)*ease((production-.3)/.35);
+        const double exposure=std::min(1.75,.30*production*strength*
+            std::sqrt(double(duration))*ease(duration/9.)*(1.+1.35*looseness));
+        rockfall(o,metric,hard,deposit,mobile,delta,reach,repose,exposure,retention,
+                 duration,.65*looseness*std::max(0.,porosity));
         if(o.stop.load())return;
+        // The fan storage now holds the immobile bed. A fraction of the
+        // exposed stock stays loose even when its source was lowered.
+        const double fines=.026*sq(maturity);
+        for(size_t i=0;i<size;++i) {
+            if((i&16383)==0 && o.stop.load())return;
+            const double net=std::max(0.,double(o.out[i]-(*o.src)[i]));
+            const double settled=std::min(double(mobile[i]),net);
+            mobile[i]=float(std::lerp(settled,double(mobile[i]),fines));
+            capture[i]=o.out[i]-mobile[i];
+        }
+        // Face fluxes are paired, area weighted and bounded separately
+        // by the donor inventory and half the surface drop. No second
+        // angle threshold is needed for grains already in motion.
+        const int relax=std::min(4,(duration+3)/4);
+        const double mobility=.15*strength;
+        for(int pass=0;pass<relax;++pass) {
+            bands(o.w,o.h,[&](int first,int last){
+                for(int z=first;z<last && !o.stop.load();++z)for(int x=0;x<o.w;++x) {
+                    const int k=z*o.w+x;
+                    const double area=metric.weight(x,z);
+                    double change=0;
+                    auto exchange=[&](int b,double pitch) {
+                        const double drop=double(capture[k])-capture[b]+double(mobile[k])-mobile[b];
+                        const bool donor=drop>0;
+                        const double available=mobile[donor?k:b];
+                        if(available<=0 || drop==0)return;
+                        const double flow=mobility*std::min(available,.5*std::abs(drop))*
+                            std::min(area,metric.weight(b))*std::min(dx,dz)/pitch*
+                            unit(readAt(o.mask,k,1))*unit(readAt(o.mask,b,1));
+                        change+=donor?-flow:flow*retention*unit(readAt(deposit,k,1));
+                    };
+                    if(x)exchange(k-1,dx);
+                    if(x+1<o.w)exchange(k+1,dx);
+                    if(z)exchange(k-o.w,dz);
+                    if(z+1<o.h)exchange(k+o.w,dz);
+                    delta[k]=float(change/area);
+                }
+            });
+            if(o.stop.load())return;
+            for(size_t i=0;i<size;++i) {
+                if((i&16383)==0 && o.stop.load())return;
+                mobile[i]=std::max(0.f,mobile[i]+delta[i]);
+                o.out[i]+=delta[i];
+            }
+        }
     }
     const double grain=std::max(0.,o.num("talusSize"))/rise;
     const double loss=std::max(0.,o.num("talusScour"))/rise;
@@ -393,7 +454,7 @@ inline void weather(const Op &o,const GridMetric &metric,const Grid *hard) {
     // Split expansion between the fractured face and the new deposit.
     // Initial loose stock and compaction affect only the receiving bed.
     const double sourceShare=production>0 && expansion>0?.5*retention:0.;
-    if(field==3 || expansion!=0 || (field==0 && displaced && (grain>0 || loss>0))) {
+    if(field==3 || expansion!=0 || ((field==1 || (field==0 && displaced)) && (grain>0 || loss>0))) {
         for(size_t k=0;k<size;++k) {
             if((k&8191)==0 && o.stop.load())return;
             const double change=double(o.out[k]-(*o.src)[k]);
@@ -404,17 +465,17 @@ inline void weather(const Op &o,const GridMetric &metric,const Grid *hard) {
             const double swelling=added*expansion*(1.-sourceShare);
             const double heave=std::max(0.,-change)*sourceShare*expansion;
             mobile[k]+=float(swelling);
-            const double surface=std::min(double(mobile[k]),added+swelling+stockDepth);
+            const double surface=runout?double(mobile[k]):std::min(double(mobile[k]),added+swelling+stockDepth);
             const double retained=std::max(0.,surface-loss);
             const double threshold=grain>0?grain:.1*std::sqrt(dx*dz)/rise;
+            // The linear thickness is the same layer used to draw
+            // stones. A Poisson footprint converts it to covered area.
+            const double packed=grain>0?retained*retained/(retained+.5*grain):retained;
             if(field==3) {
-                // Mature fans retain fines inside the surface even where
-                // weathering subsequently cuts into the same cell.
-                const double occupied=std::lerp(surface,double(mobile[k]),.025*sq(maturity));
-                o.out[k]=float(ease((occupied-loss)/threshold));
+                o.out[k]=float(-std::expm1(-packed/std::max(1.e-12,.23*threshold)));
+            } else if(field==1 && runout) {
+                mobile[k]=float(packed);
             } else if(field==0) {
-                // Resolve sub-grain coverage continuously to avoid contour steps.
-                const double packed=grain>0?retained*retained/(retained+.5*grain):retained;
                 const double removed=displaced?std::min(added+swelling,surface-packed):0.;
                 o.out[k]+=float(swelling+heave-removed);
             }
@@ -497,10 +558,15 @@ inline void parcels(const Op &o,const GridMetric &m,Grid &soil,Grid &process,
                                     tx<0 || tz<0 || tx>o.w-1 || tz>o.h-1;
                 const double fall=terminal?0.:std::max(0.,advance*(gx*ux+gz*uz)/(weight*speed));
                 energy=.5*energy+fall;
+                // Crossing the same footprint twice increases residence
+                // time but provides no second fresh bed to cut. Settle a
+                // share of the suspended load back into that footprint.
+                const bool local=!terminal && int(tx/r)==int(x/r) && int(tz/r)==int(z/r);
                 const double capacity=terminal?0.:strength*discharge*energy/scales;
-                const double demand=std::min(std::max(0.,capacity-load)/weight,fall*.2);
+                const double rest=local?unit(transport*advance/pitch):0.;
+                const double demand=(1.-rest)*std::min(std::max(0.,capacity-load)/weight,fall*.2);
                 const double excess=std::max(0.,load-capacity);
-                const double settleVolume=settle*(excess+(load-excess)*(1.-transport));
+                const double settleVolume=settle*(excess+(load-excess)*(1.-transport*(1.-rest)));
                 if(demand>0 || settleVolume>0)footprint(x,z,[&](int k,double w,double a){
                     const double coverage=unit(readAt(o.mask,k,1))*w;
                     const double take=demand*coverage;
@@ -677,7 +743,14 @@ inline void sheetWash(const Op &o,const GridMetric &m,const Grid *hard,
             // Sustained steep faces shed a loose sheet faster than the
             // rolling surface below. Rill detachment already responds
             // to the local drop, so only boost the broad component.
-            const double slide=1.+.225*ease((grade-.9)*2.)*unit(1.-2.*rills);
+            // A shallow stream that meets the same cell repeatedly
+            // loses some suspension capacity before the next incision.
+            // Estimate its residence from the resolved world gradient.
+            const double gx=gradient(supply,x,o.w,1,dx),gz=gradient(supply,z,o.h,o.w,dz);
+            const double residence=1.-std::max(std::abs(gx),std::abs(gz))/std::max(1.e-9,fine);
+            const double steady=unit(1.-8.*std::abs(relief)/width)*unit(1.-4.*std::abs(fine-grade));
+            const double residenceGain=1.+residence*steady*(1.-rills)*(.95*ease(capacity*2.5));
+            const double slide=residenceGain*(1.+.225*ease((grade-.9)*2.)*unit(1.-2.*rills));
             const double sheet=slide*drive*force*(.75-.2*shelter)*exposed*(1.-rills*.7*shielding)*pressure*
                                (1.+.05*rills)/(1.+.7*saturation)*
                                (1.+turnover-basinShield*basin+slopeResponse*(.5-unit(fine)));
@@ -926,6 +999,71 @@ inline bool bedOrder(const Op &o,const GridMetric &m,Drainage &d) {
     return false;
 }
 
+// Re-entrain part of an alluvial deposit at successively finer pitches.
+// Work in volumes so that material leaving an endpoint can only cover
+// half the depth of a full neighbouring cell. Each pass reads one frozen
+// surface. Traversing the graph in a different order leaves the bed intact.
+inline void reworkSediment(const Op &o,const GridMetric &m,Grid &soil,Grid &process,
+                            const Grid &flux,double feature,double transport,double strength,int duration) {
+    const double dx=m.scale.dx,dz=m.scale.dz,rise=m.scale.rise;
+    const int field=int(o.num("field"));
+    if(flux.empty() || duration<1 || transport<=0 || strength<=0)return;
+    const double scour=unit(o.num("soilScour",.75));
+    // Never move a pre-existing layer in a wash with settling disabled.
+    // Limit the sum of eight per-face transfers to less than one stock.
+    const double rate=.12*strength*transport*scour*unit(4.*o.num("depositRate",.25));
+    if(rate==0)return;
+    const int levels=std::clamp(int(o.num("scales",3)),1,5);
+    int stride=1;
+    while(stride<1<<(levels-1) && 4.*stride*std::max(dx,dz)<=feature)stride*=2;
+    // A protected strip must intercept the flow even on the coarsest
+    // level. Use local steps throughout whenever there is a cutout.
+    if(o.mask)stride=1;
+    Grid take(soil.size()),give(soil.size()),path(soil.size());
+    bands(o.w,o.h,[&](int first,int last){
+        for(int z=first;z<last && !o.stop.load();++z)for(int x=0;x<o.w;++x) {
+            const int k=z*m.w+x;
+            path[k]=float(unit(double(flux[k]))*(.5+.5*unit(.5+crossSlope(o,m,x,z))));
+        }
+    });
+    for(;stride;stride/=2) {
+        if(o.stop.load())return;
+        bands(o.w,o.h,[&](int begin,int end) {
+            for(int z=begin;z<end && !o.stop.load();++z)for(int x=0;x<o.w;++x) {
+                const int k=z*m.w+x;
+                const double area=m.weight(x,z);
+                double removed=0,stored=0;
+                m.adjacent(x,z,stride,[&](int b,double d){
+                    const int from=o.out[k]>o.out[b]?k:b;
+                    const int to=from==k?b:k;
+                    if(soil[from]<=0 || flux[from]<=0)return;
+                    const double fall=o.out[from]-o.out[to];
+                    if(fall<=0)return;
+                    const double load=std::min(double(soil[from]),fall*.5);
+                    const double gradient=fall*rise/d;
+                    const double contact=path[from]*unit(gradient*3.);
+                    const double amount=rate*contact*load*std::min(area,m.weight(b))*
+                        unit(readAt(o.mask,k,1))*unit(readAt(o.mask,b,1));
+                    if(from==k)removed+=amount;
+                    else stored+=amount;
+                });
+                take[k]=float(removed/area);
+                give[k]=float(stored/area);
+            }
+        });
+        if(o.stop.load())return;
+        for(size_t k=0;k<soil.size();++k) {
+            if((k&16383)==0 && o.stop.load())return;
+            const float change=give[k]-take[k];
+            soil[k]+=change;
+            o.out[k]+=change;
+            if(field==2 || field==6)process[k]+=take[k];
+            if(field==3 || field==7)process[k]+=give[k];
+        }
+    }
+}
+
+
 // One storm per iteration. A parcel can cross the entire catchment within
 // a storm.
 // Loose soil, carried sediment and cumulative exchange are distinct stocks.
@@ -1048,12 +1186,19 @@ inline void hydraulic(const Op &o,const GridMetric &metric,const Grid *hard) {
     }
     basin={};
     Grid maskFactor;
-    if(sheets)sheetWash(o,metric,hard,soil,process,duration,feature,waterFlux,footprint,maskFactor);
+    if(sheets) {
+        sheetWash(o,metric,hard,soil,process,duration,feature,waterFlux,footprint,maskFactor);
+        if(o.stop.load())return;
+        reworkSediment(o,metric,soil,process,waterFlux,feature,transport,strength,duration);
+    }
     if(o.stop.load())return;
     if(field==6 || field==7) {
         const double sensitivity=std::clamp(o.num("maskStrength",1),0.,16.);
         const double reference=std::max(pitch,feature)/rise;
-        const double gain=field==6?.51/std::max(.55,strength):1.22;
+        // Saturation belongs only to the optical fields. Physical
+        // excavation and sediment remain linear throughout the solve.
+        const double gain=field==6?.51/std::max(.55,strength):
+            1.22*std::lerp(1.,.58,ease((strength-.5)/.4));
         // A shoulder stripped at the width of the feature remains exposed
         // even when runoff has left it behind. Measure that relief before
         // converting accumulated material to a visual mask.

@@ -53,19 +53,35 @@ int benchmarkPolygon(Editor &editor, QQuickWindow *window, Viewport *view, const
     editor.selectSceneNode(id, false);
     view->applyCamera({{"position",QJsonArray{0,525,174}}, {"yaw",0}, {"pitch",-52}});
     view->forceActiveFocus();
-    auto settle = [&] {
-        const auto frame = view->frameCounter()->load();
+    struct Display {
+        std::atomic_uint64_t mesh{0},source{0};
+        std::atomic_int swaps{0};
+    };
+    auto shown = std::make_shared<Display>();
+    const auto metrics = view->renderMetrics();
+    QObject connections;
+    QObject::connect(window, &QQuickWindow::frameSwapped, &connections, [shown,metrics] {
+        shown->mesh = metrics->renderedMeshRevision.load();
+        shown->source = metrics->renderedSourceRevision.load();
+        ++shown->swaps;
+    }, Qt::DirectConnection);
+    auto settle = [&](QElapsedTimer *timer = nullptr, double *cpu = nullptr) {
+        const int start = shown->swaps;
         view->update();
         return QTest::qWaitFor([&] {
-            return !editor.commandBusy() && !editor.assetBusy() && !editor.meshBusy() &&
-                   view->frameCounter()->load() > frame &&
-                   view->renderMetrics()->renderedMeshRevision.load() == editor.scene()->revision;
+            if (editor.commandBusy() || editor.assetBusy() || editor.meshBusy() || !editor.scene() ||
+                editor.scene()->provisional) return false;
+            if (cpu && *cpu < 0) *cpu = timer->nsecsElapsed() / 1e6;
+            view->update();
+            return shown->swaps > start && shown->mesh == editor.scene()->revision &&
+                   shown->source == editor.scene()->sourceRevision &&
+                   !metrics->uploadPending && !metrics->uploadFailed;
         }, 30000);
     };
     if (!settle()) return 31;
     QTest::qWait(300);
     QJsonArray edits;
-    std::vector<double> first, commits, meshes;
+    std::vector<double> first, commits, meshes, cpuReady;
     wb::PcgVolume previous;
     for (int k = 0; k < count; ++k) {
         QPoint at;
@@ -122,13 +138,20 @@ int benchmarkPolygon(Editor &editor, QQuickWindow *window, Viewport *view, const
         if (!QTest::qWaitFor([&]{ return editor.revision() == revision + 1 && !editor.commandBusy(); }, 30000))
             return 36;
         commits.push_back(release.nsecsElapsed() / 1e6);
-        if (!settle() || editor.scene()->revision == scene || volume() == previous) return 37;
+        double cpu = -1;
+        if (!settle(&release, &cpu) || editor.scene()->revision == scene ||
+            shown->source != editor.revision() || volume() == previous) return 37;
+        cpuReady.push_back(cpu);
         meshes.push_back(release.nsecsElapsed() / 1e6);
         const auto generated = editor.world().generated;
         if (!generated) return 38;
         QJsonObject edit{{"first_swap_ms",first.back()}, {"move_wait_ms",moveMs},
                          {"release_dispatch_ms",dispatch}, {"commit_ms",commits.back()}, {"mesh_ms",meshes.back()},
                          {"revision",double(editor.revision())}, {"scene_revision",double(editor.scene()->revision)},
+                         {"cpu_ready_ms",cpu},{"build_ms",double(editor.scene()->buildMilliseconds)},
+                         {"generation_ms",editor.lastPlacementGenerationMs()},
+                         {"present_ms",meshes.back()}, {"swapped_mesh",double(shown->mesh.load())},
+                         {"swapped_source",double(shown->source.load())},
                          {"evaluated_columns",double(generated->evaluatedSurfaceColumns)},
                          {"scatter",int(generated->scatterPoints.size())}};
         edits.append(edit);
@@ -141,7 +164,8 @@ int benchmarkPolygon(Editor &editor, QQuickWindow *window, Viewport *view, const
     if (!settle() || volume() != last) return 40;
     QJsonObject report{{"volume",id}, {"width",editor.world().width}, {"depth",editor.world().depth},
                        {"steps",steps}, {"undo_redo",true}, {"first_swap_ms",distribution(first)},
-                       {"commit_ms",distribution(commits)}, {"mesh_ms",distribution(meshes)}, {"edits",edits}};
+                       {"commit_ms",distribution(commits)}, {"cpu_ready_ms",distribution(cpuReady)},
+                       {"mesh_ms",distribution(meshes)}, {"present_ms",distribution(meshes)}, {"edits",edits}};
     QFile out(args[2]);
     const auto bytes = QJsonDocument(report).toJson();
     return out.open(QIODevice::WriteOnly) && out.write(bytes) == bytes.size() ? 0 : 41;

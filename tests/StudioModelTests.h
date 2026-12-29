@@ -165,6 +165,17 @@ inline void studioModelChecks() {
         require(colorFields("moisture",op,bitmapCacheGeneration()) && out[0]>wet[0] && out[mid]>wet[mid],
                 "endpoint spacing and boundary slopes differ between drainage modes");
         const double baseWet=out[mid];
+        // A uniform slope loses some runoff along its lateral boundary,
+        // receives part of it back farther downhill and stays symmetric.
+        require(out[w/2]<baseWet && out[w/2]>out[0] &&
+                std::abs(out[w/2]-out[(h-1)*w+w/2])<1.e-6,
+                "lateral runoff on a long rectangular slope");
+        const auto drainage=out;
+        for(int z=0;z<h;++z)std::reverse(a.begin()+z*w,a.begin()+(z+1)*w);
+        colorFields("moisture",op,bitmapCacheGeneration());
+        for(int k=0;k<w*h;++k)
+            require(std::abs(out[k]-drainage[k/w*w+w-1-k%w])<1.e-5,"rain follows mirrored slopes");
+        for(int z=0;z<h;++z)std::reverse(a.begin()+z*w,a.begin()+(z+1)*w);
         p["metersPerBlock"]=20;
         colorFields("moisture",op,bitmapCacheGeneration());
         require(out[mid]<baseWet,"physical catchment area changes with sample scale");

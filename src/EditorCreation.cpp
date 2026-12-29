@@ -1866,7 +1866,15 @@ void Editor::queueInstanceTransform(wb::Command move) {
     ++m_revision;
     m_rejectStaleMeshes = true;
     if (m_meshActive && m_meshCancel) m_meshCancel->store(true);
-    m_strokeTimer.start();
+    // A released terrain group already has a complete gesture snapshot.
+    // Begin terrain-dependent generation before the inspector refresh.
+    // Small placement bursts retain their coalescing interval.
+    if (m_pendingStrokes.back().terrainAfter && !m_strokeCancel) {
+        m_strokeTimer.stop();
+        startStrokeGeneration();
+    } else {
+        m_strokeTimer.start();
+    }
     emit changed();
 }
 void Editor::endInstanceGroupMove(bool cancel) {
@@ -2444,7 +2452,6 @@ bool Editor::prepareCreation(wb::World &candidate, QString &error, bool cancella
     emit creationProgressChanged();
     m_creationBusy = true;
     m_creationCancellable = cancellable;
-    emit changed();
     QFutureWatcher<bool> watcher;
     QEventLoop loop;
     QTimer timer;
@@ -2468,8 +2475,12 @@ bool Editor::prepareCreation(wb::World &candidate, QString &error, bool cancella
         }
         return ok;
     }));
+    // Start the private snapshot before refreshing the inspector. Busy
+    // guards are already set, so cancellation and read-only UI queries still
+    // work. A nested event loop in a subscriber may finish this short job.
     timer.start();
-    loop.exec();
+    emit changed();
+    if (!watcher.isFinished()) loop.exec();
     timer.stop();
     bool ok = watcher.result();
     m_creationBusy = false;

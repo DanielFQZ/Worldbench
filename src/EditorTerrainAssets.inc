@@ -218,7 +218,9 @@ QVariantMap Editor::terrainLink(const wb::TerrainInstance &t) const {
         t.sourceVersion.isEmpty()?"legacy":remote?(local?"conflict":"source_changed"):local?"local":"synced";
     return {{"id",id},{"name",row["name"].toString()},{"status",status},{"ranges",ranges},
             {"edits",bool(t.edits)},{"draft",!t.draft.isEmpty()},{"linked",id!=t.id},
-            {"bound",t.boundVolumes},{"bundled",!t.terrainBundle.isEmpty()}};
+            {"bound",t.boundVolumes},
+            // Placement unpacks the source bundle into editable scene volumes.
+            {"bundled",!t.terrainBundle.isEmpty() || !t.boundVolumes.isEmpty()}};
 }
 
 bool Editor::placeTerrainAsset(Ground t,const wb::World &payload,int x,int z,const QJsonObject &row) {

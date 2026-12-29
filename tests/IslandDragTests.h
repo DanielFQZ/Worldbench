@@ -44,6 +44,7 @@ static void islandDrag(Editor &ed,QQuickWindow *window,const QString &project,co
                  <<" mesh "<<shown->mesh<<"/"<<(ed.scene()?ed.scene()->revision:0)
                  <<" cpu "<<cpu<<" swap "<<elapsed.elapsed()<<std::endl;
         check(ok,"island authoritative mesh presented");
+        return cpu;
     };
     check(v && QTest::qWaitFor([&]{return !ed.meshBusy()&&!ed.assetBusy();},30000),"island startup");
     check(ed.open(QUrl::fromLocalFile(project)),"island project opens");
@@ -176,7 +177,7 @@ static void islandDrag(Editor &ed,QQuickWindow *window,const QString &project,co
         if(cancel) QTest::keyClick(window,Qt::Key_Escape);
         QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,pos);
         double commit=timer.nsecsElapsed()/1.e6;
-        idle();
+        const auto cpuWait=idle();
         check(shown->source==ed.revision(),"renderer presents released island");
         double mesh=timer.nsecsElapsed()/1.e6;
         const auto buildMs=ed.scene()->buildMilliseconds;
@@ -216,7 +217,8 @@ static void islandDrag(Editor &ed,QQuickWindow *window,const QString &project,co
         }
         check(ed.world().heights.instances==base,"island fixture restored");
         results.append(QJsonObject{{"case",key},{"readout",readout},{"cancel",cancel},{"framesMs",delays},
-                                   {"commitMs",commit},{"presentMs",mesh},{"buildMs",double(buildMs)},
+                                   {"commitMs",commit},{"cpuReadyMs",commit+cpuWait},
+                                   {"presentMs",mesh},{"buildMs",double(buildMs)},
                                    {"presentedPreviews",liveFrames},{"frames",frames}});
         QFile f(out+"/timing.json");
         check(f.open(QIODevice::WriteOnly) && f.write(QJsonDocument(results).toJson())>0,"island timing output");
@@ -266,6 +268,11 @@ static void islandDrag(Editor &ed,QQuickWindow *window,const QString &project,co
             check(shown->source==ed.revision() && ed.world().heights.instances==base,"no stale write to terrain");
             shot("restored"+QString::number(run));
         }
+        std::cout<<"PASS island playback"<<std::endl;
+        return;
+    }
+    if(qEnvironmentVariableIsSet("WB_ISLAND_GROUP")) {
+        gesture(false,false,3,true);
         std::cout<<"PASS island playback"<<std::endl;
         return;
     }

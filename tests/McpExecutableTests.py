@@ -778,10 +778,10 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             mutate("undo")
             saved=command("terrain_asset",id=tid,operation="save_as",name="带蒙版山体",include_edits=True,bundle=True)["asset_id"]
             saved_info=ready()["terrain_instances"][0]
-            check(saved_info["asset"]["status"]=="synced" and saved_info["asset"]["bound"] and
+            check(saved_info["asset"]["status"]=="synced" and saved_info["asset"]["bundled"] and saved_info["asset"]["bound"] and
                   saved_info["named_masks"]==["草坡"],"asset records named mask and range")
             nearby=place(clean)
-            check(not nearby["asset"]["ranges"],"an overlapping terrain cannot claim another instance's group")
+            check(not nearby["asset"]["ranges"] and not nearby["asset"]["bundled"],"an overlapping terrain cannot claim another instance's group")
             mutate("undo")
             command("scene_new",True,name="不能丢失修改")
             command("project_save")
@@ -789,7 +789,8 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             check(ready()["scene_id"]==receive,"switch to second scene")
             first=place(saved)
             second=place(saved,6)
-            check(first["named_masks"]==["草坡"] and first["asset"]["bound"] and
+            check(first["asset"]["bundled"] and second["asset"]["bundled"] and
+                  first["named_masks"]==["草坡"] and first["asset"]["bound"] and
                   first["asset"]["bound"]!=second["asset"]["bound"] and first["width"]==saved_info["width"],
                   "two independent material ranges and named mask in destination")
             check(first["edited_columns"]==sculpted and second["edited_columns"]==sculpted,
