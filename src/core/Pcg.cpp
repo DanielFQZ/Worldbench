@@ -4,6 +4,7 @@
 #include "WorldCreation.h"
 #include "Perlin.h"
 #include "SurfaceColorOps.h"
+#include "BlockPalette.h"
 #include <QColor>
 #include <QHash>
 #include <QRegularExpression>
@@ -55,7 +56,8 @@ const std::vector<NodeSpec> specs{
     {"select_color","选色","value",{{"target","#779151"},{"tolerance",.2}}},
     {"rgb_split","拆分颜色","value",{{"channel",0}}},
     {"rgb_join","合并颜色","a,b,t",{{"a",0},{"b",0},{"t",0}}},
-    {"color_blocks","颜色转方块","value,t",{{"naturalOnly",true},{"blend",.18},{"patchSize",6},{"seed",37}}},
+    {"color_blocks","颜色转方块","value,t",{{"naturalOnly",true},{"blend",.18},{"patchSize",6},{"seed",37},
+        {"paletteGroup",0},{"metric",0},{"landformAware",false},{"smoothRadius",0},{"preserveSlope",32},{"candidates",QJsonArray{}}}},
     {"scene_convexity","场景 · 凸度","",{}},
     {"scene_roughness","场景 · 粗糙度","",{}},
     {"scene_drainage","场景 · 邻域汇流","",{}},
@@ -193,6 +195,13 @@ QJsonArray pcgNodeCatalog() {
                              {"valueType", type=="color_blocks"?"blocks":colorOutput(type)?"color":"scalar"},
                              {"outputTypes",QJsonArray{colorOutput(type)?"color":"scalar"}},
                              {"parameters", s.defaults}});
+        if(type=="color_blocks") {
+            QJsonArray groups;
+            for(int j=0;j<6;++j)groups.append(paletteEntries({{"paletteGroup",j}}));
+            auto item=a.last().toObject();
+            item["palettes"]=groups;
+            a.replace(a.size()-1,item);
+        }
         if(type=="output_surface" || type=="output_scatter") {
             auto item=a.last().toObject();
             QJsonObject labels{{"patchSize","斑块大小（格）"},{"seed","随机种子"}};
@@ -260,6 +269,35 @@ static bool compileGraphDepth(const PcgGraph &g, PcgPlan &plan, QString &error, 
             for(auto key:{"low","middle","high","target"})
                 if(n.parameters.contains(key) && !QColor::isValidColorName(n.parameters[key].toString()))
                     return fail("无效颜色");
+        if(n.type=="color_blocks") {
+            const auto &p=n.parameters;
+            auto integer=[&](const char *key,int max) {
+                return !p.contains(key) || (p[key].toInt(-1)>=0 && p[key].toInt()<=max);
+            };
+            if(!integer("paletteGroup",6) || !integer("metric",1) || !integer("smoothRadius",3) ||
+                (p.contains("landformAware") && !p["landformAware"].isBool()) ||
+                (p.contains("preserveSlope") && (p["preserveSlope"].toDouble(-1)<0 || p["preserveSlope"].toDouble()>90)))
+                return fail("方块候选组、距离算法或保边参数无效");
+            for(auto key:{"blend","seed","patchSize"})
+                if(p.contains(key) && !p[key].isDouble())return fail("方块映射参数需要数值");
+            const auto custom=p["candidates"].toArray();
+            if((p.contains("candidates") && !p["candidates"].isArray()) || custom.size()>64 ||
+                (p["paletteGroup"].toInt()==6 && custom.isEmpty()))return fail("自定义候选组需要 1 至 64 个方块");
+            QSet<QString> names;
+            bool usable=false;
+            for(const auto &entry:custom) {
+                auto row=entry.toObject();
+                BlockState state;
+                auto name=row["block"].toString();
+                if(!parseCreationBlock(name,state,error))return false;
+                if(names.contains(state.label()) || (row.contains("color") &&
+                    (row["color"].toInt(-1)<0 || row["color"].toInt()>0xffffff)))
+                    return fail("候选方块重复或代表色无效");
+                names.insert(state.label());
+                if(!p["naturalOnly"].toBool(true) || naturalSurface(name,false))usable=true;
+            }
+            if(p["paletteGroup"].toInt()==6 && !usable)return fail("当前候选组中没有可用的自然方块");
+        }
         if(n.type=="color_blocks" && ((n.parameters.contains("naturalOnly") && !n.parameters["naturalOnly"].isBool()) ||
            n.parameters["blend"].toDouble()<0 || n.parameters["blend"].toDouble()>1 ||
            n.parameters["patchSize"].toDouble()<0 || n.parameters["patchSize"].toDouble()>65536))

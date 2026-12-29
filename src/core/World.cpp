@@ -197,10 +197,12 @@ int World::columnTop(int x,int z,int h) const {
     return std::clamp(h+imported->columns[i].top-(*heights.dense)[i],h,MaxY-1);
 }
 QVector4D World::grassColor(QVector4D color,int x,int z) const {
+    return tintGrass(color,biomeAt(x,z));
+}
+QVector4D World::tintGrass(QVector4D color,uint8_t id) {
     // Relative to the default atlas tint. Resource packs retain texture detail.
     static const QVector4D tint[]={{1,1,1,1},{.83f,.99f,.98f,1},{.85f,.92f,1.34f,1},
                                     {.91f,.98f,1.14f,1},{.83f,1.04f,1.18f,1},{.72f,.79f,.83f,1}};
-    const auto id=biomeAt(x,z);
     if (id < std::size(tint)) return color*tint[id];
     if (id==16 || id==35 || id==39) return color*QVector4D(.64f,1.12f,.81f,1);
     if (id==7 || id==23 || id==24) return color*QVector4D(1.13f,.93f,.88f,1);
@@ -222,8 +224,8 @@ int World::height(int x, int z) const {
     return heights[c];
 }
 bool World::rebuildCreation(QString &error, const CreationProgress &progress, bool reuseMaterials,
-                            bool reuseScatter, QRect terrainDirty) {
-    auto next = generateCreation(*this, error, progress, reuseMaterials, reuseScatter, terrainDirty);
+                            bool reuseScatter, QRect terrainDirty, const CreationState *previousLayers) {
+    auto next = generateCreation(*this, error, progress, reuseMaterials, reuseScatter, terrainDirty, previousLayers);
     if (!next)
         return false;
     generated = std::move(next);

@@ -525,7 +525,7 @@ bool decodeProjectMetadata(const QJsonObject &o, World &world, QString &error, P
                         [](const auto &v) { return !v.polygon.empty(); }))
             stamp = projectDigest(stamp + "/volume-polygon-v1");
         // Old tiles cannot reconstruct the continuous colour of a mapped layer.
-        if (stamp.size()==32) cache = paintFile(projectDigest(stamp + "/surface-color-v2"));
+        if (stamp.size()==32) cache = paintFile(projectDigest(stamp + "/surface-color-v3"));
     }
     const size_t paletteCount=w.palette.size();
     const bool reused=restorePaint(w,cache);

@@ -78,6 +78,9 @@ struct BlockTone {
         return {.21045426*x+.79361779*y-.00407205*z,1.9779985*x-2.4285922*y+.4505937*z,
                 .025904*x+.78277177*y-.80867577*z};
     }
+    static BlockTone match(QRgb color,bool rgb) {
+        return rgb?BlockTone{qRed(color)/255.,qGreen(color)/255.,qBlue(color)/255.}:from(color);
+    }
     double distance(const BlockTone &o) const {
         return (l-o.l)*(l-o.l)+(a-o.a)*(a-o.a)+(b-o.b)*(b-o.b);
     }
@@ -86,7 +89,13 @@ inline QRgb surfaceTone(const World &w,const QString &name) {
     static const QHash<QString,QRgb> defaults{{"stone",0x818181},{"grass_block",0x749747},{"sand",0xdecf97},
         {"dirt",0x856044},{"gravel",0x887f7b},{"terracotta",0x9e6347},{"sandstone",0xd9ca9b},
         {"red_sand",0xc46e30},{"red_terracotta",0x913b2e},{"orange_terracotta",0xb05429},
-        {"obsidian",0x191126},{"snow_block",0xf5fbfe},{"stone_bricks",0x79797b}};
+        {"obsidian",0x191126},{"snow_block",0xf5fbfe},{"stone_bricks",0x79797b},{"oak_planks",0xa68654},
+        {"andesite",0x898989},{"granite",0x956858},{"diorite",0xbcbcbc},{"basalt",0x535159},
+        {"clay",0x9da5af},{"moss_block",0x566e31},{"mud",0x403b40},{"podzol",0x6f4926},
+        {"coarse_dirt",0x79583f},{"tuff",0x6c6d65},{"deepslate",0x48484e},{"calcite",0xdedfdc},
+        {"packed_mud",0x8e674d},{"rooted_dirt",0x90684b},{"blackstone",0x2d262d},
+        {"gray_terracotta",0x3d302c},{"brown_terracotta",0x502f20},{"light_gray_terracotta",0x8a6b5e},
+        {"red_sandstone",0xb75d24},{"smooth_basalt",0x49494f}};
     QString path=name.section('[',0,0).section(':',-1);
     auto fallback=defaults.value(path,0x808080)|0xff000000;
     if(!w.assets || w.assets->atlas.isNull())return fallback;

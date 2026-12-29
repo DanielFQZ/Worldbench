@@ -347,6 +347,31 @@ ColumnLayout {
        onEditRequested:a=>body.patchParam("stops",a)
       }
      }
+     Loader {
+      active:body.current?.type==="color_blocks"
+      visible:active
+      Layout.fillWidth:true;Layout.leftMargin:body.padding;Layout.rightMargin:body.padding
+      sourceComponent:ColumnLayout {
+       BlockPaletteEditor {
+        id:palette
+        objectName:"graphBlockPalette"
+        Layout.fillWidth:true
+        group:body.current?.parameters.paletteGroup??0
+        groups:body.host.spec("color_blocks").palettes||[]
+        custom:body.current?.parameters.candidates||[]
+        outputBlocks:body.host.outputBlocks(body.nodeId)
+        onAddRequested:picker.open()
+        onEdited:function(groupId,candidates){body.host.changePalette(body.nodeId,groupId,candidates)}
+       }
+       ReferencePicker {
+        id:picker
+        objectName:"palettePicker"
+        visible:false
+        kind:"block";fullBlocksOnly:true
+        onChosen:value=>palette.add(value)
+       }
+      }
+     }
      Repeater {
       id:numericFields
       // Keep editors alive when the values or node positions change.

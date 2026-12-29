@@ -63,6 +63,32 @@ inline void generatorModelChecks() {
         }
     }
     {
+        // Isolate the second octave with equal weights. A negative first
+        // band should reverse local relief without silencing it or adding energy.
+        QJsonObject p{{"seed",53},{"scale",17},{"octaves",1},{"lacunarity",2.},
+                      {"persistence",1.},{"detailGain",.5},{"detailOffset",.5}};
+        const auto base=bake("perlin",p,65,33,1,1);
+        p["octaves"]=2;
+        const auto free=bake("perlin",p,65,33,1,1);
+        p["detailPower"]=1.;
+        const auto gated=bake("perlin",p,65,33,1,1);
+        int valleys=0,hills=0;
+        for(size_t i=0;i<base.size();++i) {
+            const double mid=(base[i]+.5)*.5;
+            const double raw=free[i]-mid,detail=gated[i]-mid;
+            if(std::abs(base[i]-.5)<.04 || std::abs(raw)<.01)continue;
+            require(std::abs(detail)<=std::abs(raw)+1.e-6,"detail exceeds octave envelope");
+            if(base[i]<.5) {
+                require(detail*raw<0,"lost the inverted detail in a valley");
+                ++valleys;
+            } else {
+                require(detail*raw>0,"lost the upright detail on a hill");
+                ++hills;
+            }
+        }
+        require(valleys>40 && hills>40,"noise fixture must exercise both sides of the pivot");
+    }
+    {
         // A feature covers 2^3.5 samples. Check the half layer before contrast shaping.
         QJsonObject p{{"seed",83},{"scale",8*std::sqrt(2.)},{"lacunarity",2.},
                       {"persistence",.5},{"octaves",0}};

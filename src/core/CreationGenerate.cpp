@@ -4,6 +4,7 @@
 #include "NbtPayload.h"
 #include "World.h"
 #include "SceneSurface.h"
+#include "BlockPalette.h"
 #include "TerrainColor.h"
 #include <chrono>
 #include "WorldCreation.h"
@@ -558,9 +559,34 @@ bool canReuseScatter(const World &w, const AssetPreset &before, const AssetPrese
                 }
     return true;
 }
+// The editor supplies the previous state only when the ground, resource
+// library and scene are unchanged. A changed scope must invalidate both its
+// old and its new extent, including deletion and the last enabled layer.
+static QRect volumeEditArea(const World &w, const CreationState &before) {
+    const auto &after=w.creation;
+    if(before.graphs!=after.graphs || before.assets!=after.assets || before.presets!=after.presets ||
+       before.roadNodes!=after.roadNodes || before.roadEdges!=after.roadEdges ||
+       before.waterNodes!=after.waterNodes || before.waterEdges!=after.waterEdges ||
+       before.riverProfiles!=after.riverProfiles || before.bedEdits!=after.bedEdits ||
+       before.caveMarkers!=after.caveMarkers)return {};
+    QRect dirty;
+    const QRect bounds(w.originX,w.originZ,w.width,w.depth);
+    auto include=[&](const PcgVolume &v) {
+        if(v.visible && v.enabled)
+            dirty |= layerBounds(w,v).toAlignedRect().intersected(bounds);
+    };
+    const auto &left=before.volumes,&right=after.volumes;
+    for(size_t i=0;i<std::max(left.size(),right.size());++i) {
+        if(i<left.size() && i<right.size() && left[i]==right[i])continue;
+        if(i<left.size())include(left[i]);
+        if(i<right.size())include(right[i]);
+    }
+    return dirty;
+}
 std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &error,
                                                           const CreationProgress &progress,
-                                                          bool reuseMaterials, bool reuseScatter, QRect terrainDirty) {
+                                                          bool reuseMaterials, bool reuseScatter, QRect terrainDirty,
+                                                          const CreationState *previousLayers) {
     if (!reuseScatter && !validateCreation(w.creation, error))
         return {};
     auto out = std::make_shared<GeneratedCreation>(w.width, w.depth);
@@ -586,9 +612,24 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
         if(n.type=="scene_wetness" || n.type=="scene_quick")globalField=true;
         if(n.type=="shore_distance")neighborRadius=64;
         if(n.type=="shoulder_mask")neighborRadius=std::max(neighborRadius,3);
+        if(n.type=="color_blocks")neighborRadius=std::max(neighborRadius,1+n.parameters["smoothRadius"].toInt());
     }
-    if(composited){reuseScatter=false;reuseMaterials=false;terrainDirty={};}
-    if(globalField && !terrainDirty.isEmpty()){reuseScatter=false;reuseMaterials=false;terrainDirty={};}
+    QRect layerArea;
+    if(previousLayers && w.generated && w.generated->procedural && w.generated->materialRuns &&
+       w.generated->compositeMarks==composited && !w.generated->paint.empty() && w.generated->materialRuns->empty())
+        layerArea=volumeEditArea(w,*previousLayers);
+    const bool layerEdit=!layerArea.isEmpty();
+    out->compositeMarks=composited;
+    if(layerEdit) {
+        // A neighbouring colour sample may depend on a foundation mask.
+        terrainDirty=layerArea.adjusted(-neighborRadius,-neighborRadius,neighborRadius,neighborRadius);
+        reuseScatter=false;
+        reuseMaterials=false;
+    } else if(composited || (globalField && !terrainDirty.isEmpty())) {
+        reuseScatter=false;
+        reuseMaterials=false;
+        terrainDirty={};
+    }
     const bool repaintOnly = reuseScatter && !reuseMaterials;
     if (repaintOnly) reuseScatter = false;
     bool placingManual = false;
@@ -1209,7 +1250,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
             // A lake can grow, split or disappear far from its seed. Compare
             // the resolved ground used by PCG, including removed columns and
             // equal-height columns that now suppress a material/scatter layer.
-            if (!terrainDirty.isEmpty() && w.generated) {
+            if (!layerEdit && !terrainDirty.isEmpty() && w.generated) {
                 const auto &old=w.generated->procedural ? *w.generated->procedural : *w.generated;
                 // A level road can move its geometry without touching any
                 // heights. Recheck collisions along the entire rerouted reach.
@@ -1284,7 +1325,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                    w.creation.waterNodes.empty() && w.creation.roadEdges.empty() && w.generated->roadLines.isEmpty() &&
                                   !w.generated->excludedSea && !w.generated->channels &&
                                   w.generated->procedural->heights.empty();
-            bool probe = canShare && !repaintOnly && localMaterials && !reuseMaterials &&
+            bool probe = !layerEdit && canShare && !repaintOnly && localMaterials && !reuseMaterials &&
                          int64_t(scatterDirty.width()) * scatterDirty.height() <= 16384 &&
                          w.generated->footprintsComplete && w.generated->surfaceHoles.empty();
             QRect probeArea = scatterDirty;
@@ -1393,9 +1434,15 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
             size_t savedRequests = 0;
             auto ordered=w.creation.volumes;
             std::stable_sort(ordered.begin(),ordered.end(),[](const auto &a,const auto &b){return a.priority<b.priority;});
-            struct Mark { uint8_t weight=0,exclude=0; };
-            using Page=std::array<Mark,4096>;
-            std::unordered_map<int,std::unique_ptr<Page>> marks;
+            using Mark=GeneratedCreation::Mark;
+            using Page=GeneratedCreation::MarkPage;
+            auto &marks=out->scatterMarks;
+            if(layerEdit && composited) {
+                for(const auto &[key,page]:w.generated->scatterMarks) {
+                    QRect tile(w.originX+(key%256)*64,w.originZ+(key/256)*64,64,64);
+                    if(!terrainDirty.intersects(tile))marks.emplace(key,page);
+                }
+            }
             const auto markAt=[&](int x,int z) {
                 auto page=marks.find(GeneratedCreation::tileKey(x-w.originX,z-w.originZ));
                 return page==marks.end()?Mark{}:(*page->second)[GeneratedCreation::tileIndex(x-w.originX,z-w.originZ)];
@@ -1408,15 +1455,19 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
             }
             // Hydrology is shared by both passes and crosses paint pages. A
             // histogram, in contrast, belongs to its particular terrain binding.
-            terrain::Grid sceneHeight, sceneWet, quickWet, sceneRank;
-            QString rankSource;
+            terrain::Grid sceneHeight;
+            auto &sceneFieldsCache=out->fields;
+            if(layerEdit)sceneFieldsCache=w.generated->fields;
             const auto fieldBudget=terrainMemoryBudget(physicalMemoryBytes(),15);
             const auto fieldSize=size_t(w.width)*w.depth;
-            auto prepareField=[&](terrain::Grid &field,int plane,bool embedded,const QString &source) {
-                if(!field.empty() && (plane!=6 || source==rankSource))return;
+            auto prepareField=[&](std::shared_ptr<const terrain::Grid> &saved,int plane,bool embedded,const QString &source) {
+                if(saved && (plane!=6 || source==sceneFieldsCache.rankSource))return;
+                saved.reset();
+                auto result=std::make_shared<terrain::Grid>();
+                auto &field=*result;
                 if(fieldSize*32>fieldBudget)throw std::runtime_error("场景汇流与均衡超出内存预算，请减少场景面积");
                 const bool rank=plane==6;
-                if(rank)rankSource=source;
+                if(rank)sceneFieldsCache.rankSource=source;
                 const bool elevation=sceneHeight.empty();
                 if(elevation)sceneHeight.resize(fieldSize);
                 terrain::Grid wear,talus;
@@ -1457,6 +1508,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                         checkpoint(10,rank?"均衡场景过程蒙版":"计算跨区场景湿度");
                 } catch(...) {stop=true; throw;}
                 if(!job.get() || !why.isEmpty())throw std::runtime_error(why.toStdString());
+                saved=std::move(result);
             };
             for (int phase = 0; phase < 2; ++phase) {
                 if (phase == 1 && canShare && repaintOnly) break;
@@ -1597,14 +1649,20 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                             }
                         };
                         dependencies(dependencies,plan);
-                        if(useWet)prepareField(sceneWet,5,false,{});
-                        if(useQuick)prepareField(quickWet,5,true,{});
-                        if(useRank)prepareField(sceneRank,6,true,volume.sourceId);
+                        if(useWet)prepareField(sceneFieldsCache.wet,5,false,{});
+                        if(useQuick)prepareField(sceneFieldsCache.quick,5,true,{});
+                        if(useRank)prepareField(sceneFieldsCache.rank,6,true,volume.sourceId);
                         const bool useColor=std::any_of(plan.instructions.begin(),plan.instructions.end(),[](const auto &n){
                             return n.isColor() || n.type=="has_color" || n.type=="contribution" || bool(n.subgraph);
                         });
                         const bool needShore=std::any_of(plan.instructions.begin(),plan.instructions.end(),[](const auto &n){return n.type=="shore_distance";});
-                        const bool useChannels=sceneFields ||std::any_of(plan.instructions.begin(),plan.instructions.end(),
+                        const bool constrained=std::any_of(plan.instructions.begin(),plan.instructions.end(),[](const auto &n){
+                            return n.type=="color_blocks" && n.parameters["landformAware"].toBool();
+                        });
+                        const bool filterColors=std::any_of(plan.instructions.begin(),plan.instructions.end(),[](const auto &n){
+                            return n.type=="color_blocks" && n.parameters["smoothRadius"].toInt()>0;
+                        });
+                        const bool useChannels=sceneFields || constrained ||std::any_of(plan.instructions.begin(),plan.instructions.end(),
                             [](auto &n){return n.type=="wetness" || n.type=="erosion" || n.type=="sediment" ||
                                 n.type=="rockiness" || n.type=="riverbank" || n.type.startsWith("snow_") ||
                                 n.type.startsWith("has_snow_") ||
@@ -1612,7 +1670,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 n.type=="wear_mask" || n.type=="deposit_mask" || n.type=="talus_mask" ||
                                 (n.type=="output_surface" && n.parameters["snowLayers"].toBool()) ||
                                 bool(n.subgraph);});
-                        const bool useSlope = sceneFields || std::any_of(plan.instructions.begin(),plan.instructions.end(),
+                        const bool useSlope = sceneFields || constrained || filterColors || std::any_of(plan.instructions.begin(),plan.instructions.end(),
                             [](const auto &n){return n.type=="cliff" || n.type=="snowline" || n.type=="meadow" ||
                                 n.type=="slope" || n.type=="normal_y" || bool(n.subgraph);});
                         const bool useBase = std::any_of(plan.instructions.begin(),plan.instructions.end(),
@@ -1658,9 +1716,9 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                     auto at=[&](int dx,int dz){return ground(std::clamp(x+dx,w.originX,w.originX+w.width-1),
                                                                          std::clamp(z+dz,w.originZ,w.originZ+w.depth-1));};
                                     sceneRelief(sample,at(-1,0),at(1,0),at(0,-1),at(0,1));
-                                    if(useWet)sample.sceneMoisture=sceneWet[index];
-                                    if(useQuick)sample.quickMoisture=quickWet[index];
-                                    if(useRank)sample.processRank=sceneRank[index];
+                                    if(useWet)sample.sceneMoisture=(*sceneFieldsCache.wet)[index];
+                                    if(useQuick)sample.quickMoisture=(*sceneFieldsCache.quick)[index];
+                                    if(useRank)sample.processRank=(*sceneFieldsCache.rank)[index];
                                     if(!geometryFields)return sample;
                                     sample.edited=w.heights[index]!=w.heights.base(index) ||
                                         (w.heights.foundation && w.heights.foundation->heights.get(index)!=0);
@@ -1728,6 +1786,11 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 double total = 0;
                                 bool snowLayers = false;
                                 const PcgInstruction *mapping=nullptr;
+                                int group=0, radius=0;
+                                bool rgb=false, aware=false;
+                                double preserve=32;
+                                int grassIndex=-1;
+                                std::vector<Habitat> habitatTypes;
                                 std::vector<BlockTone> tones;
                                 std::vector<bool> natural;
                                 std::vector<QRgb> colors;
@@ -1757,15 +1820,25 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                     m.mix=cfg["blend"].toDouble();
                                     m.patch=cfg["patchSize"].toDouble();
                                     m.seed=uint32_t(cfg["seed"].toInt())^volume.seed;
-                                    static const QSet<QString> natural{"grass_block","dirt","stone","gravel","sand","sandstone",
-                                        "snow_block","terracotta","red_sand","red_terracotta","orange_terracotta","obsidian",
-                                        "andesite","granite","diorite","basalt","clay","moss_block","mud","podzol","coarse_dirt"};
-                                    for(const auto &choice:m.top) {
-                                        auto c=surfaceTone(w,choice.name);
+                                    m.group=cfg["paletteGroup"].toInt();
+                                    m.aware=cfg["landformAware"].toBool();
+                                    m.rgb=cfg["metric"].toInt()==1;
+                                    m.radius=cfg["smoothRadius"].toInt();
+                                    m.preserve=cfg["preserveSlope"].toDouble(32);
+                                    auto entries=paletteEntries(cfg);
+                                    if(m.group) {
+                                        m.top.clear();
+                                        for(const QJsonValue entry:entries)m.top.push_back({entry.toObject()["block"].toString(),1});
+                                    }
+                                    for(int j=0;j<int(m.top.size());++j) {
+                                        const auto &name=m.top[j].name;
+                                        const bool custom=m.group==6 && entries.at(j).toObject().contains("color");
+                                        const QRgb c=custom?(0xff000000u|unsigned(entries.at(j).toObject()["color"].toInt())):surfaceTone(w,name);
+                                        if(!custom && name.section('[',0,0)=="minecraft:grass_block")m.grassIndex=j;
                                         m.colors.push_back(c);
-                                        m.tones.push_back(BlockTone::from(c));
-                                        m.natural.push_back(!cfg["naturalOnly"].toBool(true) ||
-                                            natural.contains(choice.name.section('[',0,0).section(':',-1)));
+                                        m.tones.push_back(BlockTone::match(c,m.rgb));
+                                        m.habitatTypes.push_back(habitat(name));
+                                        m.natural.push_back(!cfg["naturalOnly"].toBool(true) || naturalSurface(name,m.group==0));
                                     }
                                     if(std::none_of(m.natural.begin(),m.natural.end(),[](bool k){return k;}))
                                         throw std::runtime_error("颜色转方块没有可用的自然方块候选");
@@ -1776,10 +1849,73 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                             const int width = x1-x0;
                             std::vector<std::vector<float>> fields(plan.instructions.size());
                             int stripOrigin = 0;
+                            // Re-evaluate a small halo from the input graph, independent of
+                            // paint order, strip boundaries and other workers. Reuse rows.
+                            struct ColorSample { QRgb color=0; float mask=0; int row=-1; bool edited=false; };
                             auto rows = [&](int begin,int end) {
                                 std::vector<Hit> hits;
                                 std::vector<double> values;
                                 std::vector<int> samples((width+2)*3);
+                                std::vector<std::vector<ColorSample>> halos(paint.size());
+                                std::vector<double> neighborValues;
+                                auto smoothColor=[&](int i,int x,int z,const PcgSample &s,QRgb c,double alpha) {
+                                    const auto &m=paint[i];
+                                    const int r=m.radius;
+                                    if(!r || s.slope>=m.preserve || alpha<=0)return c;
+                                    const int pitch=width+2*r;
+                                    auto &halo=halos[i];
+                                    if(halo.empty())halo.resize(size_t(pitch)*(2*r+1));
+                                    const int center=w.column(x,z);
+                                    const bool edited=w.heights[center]!=w.heights.base(center);
+                                    auto blocked=[&](int a,int b,int h) {
+                                        const int col=w.column(a,b);
+                                        return h<=w.seaLevel || channelOwns(col) || out->heights.contains(col) ||
+                                               out->geometryCells.contains(w.key(a,h,b)) || w.overrides.get(w.key(a,h,b));
+                                    };
+                                    if(blocked(x,z,int(s.height)))return c;
+                                    double sum[3]={double(qRed(c)),double(qGreen(c)),double(qBlue(c))},total=1;
+                                    for(int dz=-r;dz<=r;++dz)for(int dx=-r;dx<=r;++dx) {
+                                        if(!dx && !dz)continue;
+                                        int a=x+dx,b=z+dz;
+                                        if(!w.contains(a,0,b) || !w.hasPartition(a,b))continue;
+                                        if(r>1 && (std::abs(dx)>1 || std::abs(dz)>1)) {
+                                            bool crossing=false;
+                                            const int steps=std::max(std::abs(dx),std::abs(dz));
+                                            for(int step=1;step<steps;++step) {
+                                                const int u=x+qRound(dx*double(step)/steps),v=z+qRound(dz*double(step)/steps);
+                                                if(!w.hasPartition(u,v) || blocked(u,v,pcgGround(u,v))) {crossing=true;break;}
+                                            }
+                                            if(crossing)continue;
+                                        }
+                                        auto &q=halo[((b-w.originZ)%(2*r+1))*pitch+a-x0+r];
+                                        if(q.row!=b-w.originZ) {
+                                            q={};
+                                            q.row=b-w.originZ;
+                                            int h=pcgGround(a,b);
+                                            if(blocked(a,b,h))continue;
+                                            auto n=computeSample(a,b,pcgGround);
+                                            if(n.mask<=0 || n.slope>=m.preserve)continue;
+                                            if(useRegion)n.region=regionAt(w.heights.instances,a,b,volume.sourceId);
+                                            if(useChannels)n.channels=terrainChannelsAt(w.heights.instances,a,b,volume.sourceId);
+                                            n.terrain=&w.heights.instances;
+                                            n.sourceId=&volume.sourceId;
+                                            n.parameters=&volume.overrides;
+                                            plan.evaluateValues(n,neighborValues);
+                                            const int slot=plan.instructions[outputs[i].index].t;
+                                            if(neighborValues[slot]<0)continue;
+                                            q.color=QRgb(neighborValues[slot]);
+                                            q.mask=float(n.mask*(m.mapping->t<0?1.:std::clamp(neighborValues[m.mapping->t],0.,1.)));
+                                            q.edited=w.heights[w.column(a,b)]!=w.heights.base(w.column(a,b));
+                                        }
+                                        if(!q.color || q.edited!=edited || q.mask<=0 || std::abs(q.mask-alpha)>.075)continue;
+                                        const double delta=std::max({std::abs(qRed(c)-qRed(q.color)),
+                                             std::abs(qGreen(c)-qGreen(q.color)),std::abs(qBlue(c)-qBlue(q.color))});
+                                        const double weight=std::max(0.,1-delta/72.)/(1.+(dx*dx+dz*dz)/double(r*r));
+                                        sum[0]+=weight*qRed(q.color);sum[1]+=weight*qGreen(q.color);sum[2]+=weight*qBlue(q.color);
+                                        total+=weight;
+                                    }
+                                    return qRgb(qRound(sum[0]/total),qRound(sum[1]/total),qRound(sum[2]/total));
+                                };
                                 auto row = [&](int z) {return samples.data() + (z-begin+1)%3*(width+2);};
                                 auto fill = [&](int z) {
                                     auto *p = row(z);
@@ -1815,18 +1951,28 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                             if(m.mapping) {
                                                 double color=values[instruction.t];
                                                 if(color<0)continue;
-                                                auto target=BlockTone::from(QRgb(color));
                                                 const double mask=m.mapping->t<0?1.:std::clamp(values[m.mapping->t],0.,1.);
                                                 if(mask<=0 || random01(x,z,m.seed+27)>=mask)continue;
+                                                const auto target=BlockTone::match(smoothColor(i,x,z,sample,QRgb(color),mask*sample.mask),m.rgb);
+                                                const bool shore=m.aware && (sample.height<=w.seaLevel+2 || sample.channels[4]>.2 ||
+                                                    sample.bed>0 || sample.channels[13]>.65);
                                                 double nearest=1e20,total=0;
                                                 for(int j=0;j<int(m.top.size());++j)if(m.natural[j]) {
                                                     auto tone=m.tones[j];
-                                                    if(m.top[j].name=="minecraft:grass_block") {
+                                                    if(j==m.grassIndex) {
                                                         auto c=m.colors[j];
-                                                        auto tint=w.grassColor({float(qRed(c)),float(qGreen(c)),float(qBlue(c)),1},x,z);
-                                                        tone=BlockTone::from(qRgb(qBound(0,qRound(tint.x()),255),qBound(0,qRound(tint.y()),255),qBound(0,qRound(tint.z()),255)));
+                                                        QVector4D base{float(qRed(c)),float(qGreen(c)),float(qBlue(c)),1};
+                                                        const auto tint=m.biome?World::tintGrass(base,uint8_t(m.biome)):w.grassColor(base,x,z);
+                                                        tone=BlockTone::match(qRgb(qBound(0,qRound(tint.x()),255),qBound(0,qRound(tint.y()),255),qBound(0,qRound(tint.z()),255)),m.rgb);
                                                     }
                                                     double distance=target.distance(tone);
+                                                    if(m.aware) {
+                                                        const double cost=habitatCost(m.habitatTypes[j],m.group,sample.slope,
+                                                            sample.channels[9],sample.channels[14],sample.channels[12],
+                                                            sample.channels[13],sample.channels[6],shore);
+                                                        if(cost>=1)continue;
+                                                        distance+=cost*(m.rgb?3.:1.);
+                                                    }
                                                     if(m.mix<=0) {
                                                         if(distance<nearest){nearest=distance;which=j;}
                                                     } else {
@@ -1841,7 +1987,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                                         if(r*total<mass)which=j;
                                                     }
                                                 }
-                                                if(m.mix>0 && total<=0)continue;
+                                                if(m.mix>0?total<=0:nearest>=1e20)continue;
                                             } else if (m.total > 0) {
                                                 double r = surfaceSelector(instruction,values,x,z,o.seed,o.patchSize)*m.total;
                                                 for (int j=0; j<int(m.top.size()); ++j) {
@@ -1871,7 +2017,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 for (const auto &[x,z,h,index,which,depth,eighths,weight,baseColor] : hits) {
                                     if(composited) {
                                         auto &page=marks[GeneratedCreation::tileKey(x-w.originX,z-w.originZ)];
-                                        if(!page)page=std::make_unique<Page>();
+                                        if(!page)page=std::make_shared<Page>();
                                         auto &mark=(*page)[GeneratedCreation::tileIndex(x-w.originX,z-w.originZ)];
                                         mark.weight=weight;
                                         if(volume.excludeVegetation)mark.exclude=255;
@@ -2078,6 +2224,11 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                     --phase;
                 }
             }
+            // Cache global grids only while their retained size is affordable.
+            // A cache miss recomputes the entire watershed, never a clipped one.
+            const auto retainedFields=fieldSize*sizeof(float)*(bool(sceneFieldsCache.wet)+
+                bool(sceneFieldsCache.quick)+bool(sceneFieldsCache.rank));
+            if(retainedFields>std::min<size_t>(fieldBudget/3,256ull<<20))sceneFieldsCache={};
             replay.restore(*out, [&]{checkpoint(85, "复用未受影响的植被");});
             // The previous scene may have manual placements over its generated
             // layer. Only reuse geometry from an unobstructed scatter pass.
@@ -2099,6 +2250,9 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 auto replacePaint = [&](const auto &previous) {
                     auto next = std::make_shared<GeneratedCreation>(*previous);
                     next->paint = out->paint;
+                    next->fields = out->fields;
+                    next->scatterMarks = out->scatterMarks;
+                    next->compositeMarks = out->compositeMarks;
                     next->materialRuns = out->materialRuns;
                     next->evaluatedSurfaceColumns = out->evaluatedSurfaceColumns;
                     next->sampledScatterColumns = out->sampledScatterColumns;

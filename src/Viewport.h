@@ -193,7 +193,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     size_t denseTargetCount() const { return m_denseTargets.size(); }
     Q_INVOKABLE QVariantList markerSnapshot() const { return creationOverlay(); }
     Q_INVOKABLE QVariantList markerDelegates() const {
-        return creationOverlay().isEmpty() ? QVariantList{} : m_delegateMarkers;
+        return projectMarkers() ? m_delegateMarkers : QVariantList{};
     }
     // Invokable return values are snapshots. QML list-property indexing can
     // otherwise re-enter a C++ property reader once per element.
@@ -452,6 +452,15 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
         int terrain = -2, volume = -2, preset = -2, water = -2, road = -2;
     };
     mutable GizmoIndices m_gizmoIndices;
+    // Anchors belong to m_markerGroups and live until the next projection.
+    struct ProjectedMarker {
+        const MarkerAnchor *anchor;
+        QPointF pos;
+        float distance, scale;
+        QVariantMap snapshot() const;
+    };
+    mutable std::vector<ProjectedMarker> m_projectedMarkers;
+    bool projectMarkers() const;
     mutable QVariantList m_visibleMarkers, m_delegateMarkers;
     QQuickItem *m_badgeLayer = nullptr;
     QQuickItem *m_dotLayer = nullptr;
@@ -505,7 +514,7 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     bool m_groupMove = false, m_instanceMenuPending = false;
     QPointF m_instanceMenuStart;
     float m_instanceMenuTravel = 0;
-    QString instanceBadgeAt(QPointF point, const QVariantList &markers) const;
+    QString instanceBadgeAt(QPointF point) const;
     QVector3D m_duplicateDelta;
     QPointF m_gizmoStart, m_gizmoScreenCenter, m_gizmoScreenAxis;
     QPointF m_gizmoPlaneU, m_gizmoPlaneV, m_gizmoLast;

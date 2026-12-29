@@ -210,7 +210,8 @@ class World {
     CreationState creation;
     std::shared_ptr<const GeneratedCreation> generated;
     bool rebuildCreation(QString &error, const CreationProgress &progress = {}, bool reuseMaterials = false,
-                         bool reuseScatter = false, QRect terrainDirty = {});
+                         bool reuseScatter = false, QRect terrainDirty = {},
+                         const CreationState *previousLayers = nullptr);
     QStringList resourcePaths;
     QString resourceVersion;
     QJsonObject savedCamera; // Optional editor metadata; never participates in terrain history.
@@ -222,6 +223,7 @@ class World {
     bool contains(int x, int y, int z) const;
     int column(int x, int z) const;
     int height(int x, int z) const;
+    static QVector4D tintGrass(QVector4D color,uint8_t id);
     uint8_t biomeAt(int x, int z) const;
     QVector4D grassColor(QVector4D color, int x, int z) const;
     static constexpr const char *Biomes[] = {"minecraft:plains", "minecraft:forest",

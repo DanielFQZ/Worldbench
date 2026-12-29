@@ -506,6 +506,29 @@ inline void basinChecks() {
         total+=fill[k];
     }
     check(total>0 && deviation<total*.005,"a symmetric basin acquired directional streaks");
+    // Compare volumes, not sample sums. Endpoints have half the area
+    // on each axis. The dividing wall seals two independent catchments.
+    Grid mask(n*n,1.f);
+    for(int z=0;z<n;++z)mask[z*n+c]=0;
+    op.mask=&mask;
+    const auto split=solve(0),donors=solve(2),deposits=solve(3);
+    const natural::GridMetric metric(n,n,scale);
+    for(int side:{-1,1}) {
+        double removed=0,received=0;
+        for(int z=0;z<n;++z) {
+            const int wall=z*n+c;
+            check(split[wall]==bed[wall] && !donors[wall] && !deposits[wall],"masked bed changed");
+            for(int x=c+side;x>=0 && x<n;x+=side) {
+                const int k=z*n+x;
+                removed+=donors[k]*metric.weight(k);
+                received+=deposits[k]*metric.weight(k);
+                check(std::abs(split[k]-bed[k]+donors[k]-deposits[k])<1.e-6,"masked exchange accounting");
+            }
+        }
+        check(received>0 && received<=removed+1.e-6,"a pocket received more sediment than its catchment supplied");
+    }
+    settings["depositRate"]=0.;
+    for(float amount:solve(3))check(amount==0,"sediment settled despite zero deposition");
 }
 
 void run(const QString &folder,int side) {

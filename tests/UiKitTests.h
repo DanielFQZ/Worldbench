@@ -25,6 +25,13 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                     kind: "color_blocks"
                     ink: WB.Theme.accent
                 }
+                WB.BlockPaletteEditor {
+                    id: samplePalette
+                    objectName: "standaloneBlockPalette"
+                    width: 195
+                    outputBlocks: [{block:"minecraft:stone"},{block:"minecraft:grass_block"}]
+                    onEdited: function(groupId,candidates) { samplePalette.custom=candidates; samplePalette.group=groupId }
+                }
                 WB.MappingPresetBar {
                     objectName: "standaloneMapping"
                     width: 218
@@ -200,6 +207,18 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
         check(trash->isEnabled() && QMetaObject::invokeMethod(trash, "click") &&
               standalone->property("forgotten").toInt()==1 && standalone->property("trashed").toInt()==1,
               "available files have a separate delete request");
+        auto *palettePanel=standalone->findChild<QQuickItem *>("standaloneBlockPalette");
+        auto *candidate=standalone->findChild<QQuickItem *>("candidateColor");
+        auto *removeCandidate=standalone->findChild<QQuickItem *>("removeCandidate");
+        check(palettePanel && candidate && removeCandidate && candidate->width()>10,"palette fits narrow standalone panel");
+        candidate->setProperty("text","#765432");
+        const bool submitted=QMetaObject::invokeMethod(candidate,"editingFinished");
+        if (!submitted || palettePanel->property("group").toInt()!=6)
+            std::cerr << "Colour edit " << submitted << " " << candidate->property("text").toString().toStdString()
+                      << " " << warnings.join(" / ").toStdString() << std::endl;
+        check(submitted && palettePanel->property("group").toInt()==6,
+              "custom colour makes an independent palette");
+        check(QMetaObject::invokeMethod(removeCandidate,"click") && !removeCandidate->isEnabled(),"retain one candidate");
         auto *mappingIcon=standalone->findChild<QQuickItem *>("standaloneMappingGlyph");
         check(mappingIcon && !mappingIcon->property("outline").toString().isEmpty(),"standalone material glyph");
         mappingIcon->setProperty("kind","bridge_mask");

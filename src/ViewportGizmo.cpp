@@ -371,9 +371,8 @@ QVariantMap Viewport::gizmoOverlay() const {
             center = anchor;
         }
     }
-    // Selection handles are independent of the icon filter. Badge picking
-    // reads this exact list, so suppressed icons never intercept a click.
-    QVariantMap result{{"markers", creationOverlay()}, {"axes", axes}, {"mode", m_gizmoMode}};
+    // Badge picking shares the projected positions with drawing.
+    QVariantMap result{{"axes", axes}, {"mode", m_gizmoMode}};
     // A batch only exposes transformations that can apply to the whole selection.
     if (!m_builder && (m_editor->hasMultipleSelection() || m_editor->canMoveInstanceGroup()) &&
         (m_gizmoMode!=0 || !m_editor->canMoveInstanceGroup())) return result;
@@ -530,22 +529,21 @@ int Viewport::hitGizmo(QPointF p, const QVariantMap &overlay) const {
     }
     return axis;
 }
-QString Viewport::instanceBadgeAt(QPointF p, const QVariantList &markers) const {
-    if (!m_showInstanceIcons || m_builder) return {};
+QString Viewport::instanceBadgeAt(QPointF p) const {
+    if (!projectMarkers()) return {};
     QString closest;
     double best = 15;
     auto consider = [&](QPointF c, const QString &id, double radius) {
-        const auto distance = QLineF(p,c).length();
+        const double dx=p.x()-c.x(),dy=p.y()-c.y();
+        if(std::abs(dx)>=best || std::abs(dy)>=best)return;
+        const auto distance = std::sqrt(dx*dx+dy*dy);
         if (distance < radius && distance < best) {
             closest = id;
             best = distance;
         }
     };
-    for (const auto &item : markers) {
-        const auto m = item.toMap();
-        consider({m.value("x").toDouble(),m.value("y").toDouble()},m.value("id").toString(),
-                 2+12*m.value("scale",1.).toDouble());
-    }
+    for (const auto &item : m_projectedMarkers)
+        consider(item.pos,item.anchor->id,2+12*item.scale);
     for (const auto &[pos,id,radius] : m_denseTargets) consider(pos,id,radius);
     return closest == "placement-preview" ? QString{} : closest;
 }
@@ -562,7 +560,7 @@ bool Viewport::pressGizmo(QPointF p, bool duplicate) {
     const int axis = hitGizmo(p, overlay);
     if (duplicate && axis < 0) return false;
     if (axis < 0) {
-        const auto closest = instanceBadgeAt(p, overlay["markers"].toList());
+        const auto closest = instanceBadgeAt(p);
         if (!closest.isEmpty()) {
             m_editor->setSelectedNode(closest);
             m_editor->setTool(-1);

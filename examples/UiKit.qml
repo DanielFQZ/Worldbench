@@ -46,6 +46,13 @@ WB.WorkbenchWindow {
                 }
             }
         }
+        WB.BlockPaletteEditor {
+            id: samplePalette
+            Layout.fillWidth: true
+            outputBlocks: [{block:"minecraft:stone"},{block:"minecraft:grass_block"}]
+            onEdited: function(groupId,candidates) { samplePalette.custom=candidates; samplePalette.group=groupId }
+            onAddRequested: add("minecraft:gravel")
+        }
         WB.MappingPresetBar {
             Layout.fillWidth: true
             entries: [{name:qsTr("山地"),id:"alpine"}]

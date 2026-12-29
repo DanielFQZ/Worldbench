@@ -557,6 +557,16 @@ struct GeneratedCreation {
     };
     using PaintTiles=std::unordered_map<int,std::shared_ptr<PaintTile>>;
     PaintTiles paint;
+    // Immutable between rebuilds. A volume does not alter upstream terrain,
+    // water or drainage. Never reuse these for a change of ground or resources.
+    struct SceneFields {
+        std::shared_ptr<const std::vector<float>> wet, quick, rank;
+        QString rankSource;
+    } fields;
+    struct Mark { uint8_t weight=0,exclude=0; };
+    using MarkPage=std::array<Mark,4096>;
+    std::unordered_map<int,std::shared_ptr<MarkPage>> scatterMarks;
+    bool compositeMarks=false;
     static int tileKey(int x,int z) {return (z>>6)*256+(x>>6);}
     static int tileIndex(int x,int z) {return (z&63)*64+(x&63);}
     const uint32_t *paintAt(int x,int y,int z) const {
@@ -628,7 +638,8 @@ using CreationProgress = std::function<bool(int, const QString &)>;
 std::shared_ptr<const GeneratedCreation> generateCreation(World &world, QString &error,
                                                           const CreationProgress &progress = {},
                                                           bool reuseMaterials = false,
-                                                          bool reuseScatter = false, QRect terrainDirty = {});
+                                                          bool reuseScatter = false, QRect terrainDirty = {},
+                                                          const CreationState *previousLayers = nullptr);
 bool canReuseScatter(const World &, const AssetPreset &, const AssetPreset &);
 bool importStructure(const QString &path, StructureAsset &asset, QString &error);
 bool parseCreationBlock(const QString &text, struct BlockState &state, QString &error);

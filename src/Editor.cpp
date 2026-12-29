@@ -748,7 +748,8 @@ bool Editor::commitCreation(wb::CreationState next, const QString &label,
                               : prepareCreation(candidate, error, true, reuseMaterials, reuseScatter,
                                     reuseScatter && !reuseMaterials && previousGenerated &&
                                     !previousGenerated->paint.empty() ? paintChange :
-                                    !terrainSceneChanged && !reuseMaterials && !reuseScatter ? generationEditArea(before, after) : QRect{}, &delta);
+                                    !terrainSceneChanged && !reuseMaterials && !reuseScatter ? generationEditArea(before, after) : QRect{}, &delta,
+                                    terrainSceneChanged ? nullptr : command.creationBefore.get());
     m_placementGenerationMs = generationTimer.nsecsElapsed() / 1e6;
     if (!prepared) {
         m_creationPending.reset();
@@ -1211,7 +1212,7 @@ std::vector<int> changedPaintPages(const wb::GeneratedCreation::PaintTiles &befo
         const auto it = before.find(key);
         if (it != before.end() && (tile == it->second ||
             (tile->biomes == it->second->biomes && tile->heads == it->second->heads &&
-             tile->layers == it->second->layers))) continue;
+             tile->layers == it->second->layers && tile->baseColors == it->second->baseColors))) continue;
         pages.push_back(key);
     }
     for (const auto &[key, tile] : before)
@@ -1270,7 +1271,11 @@ void Editor::startStrokeGeneration() {
     // Check the reservation witness on the worker, never in the input handler.
     const auto prior = m_pendingTransforms && m_pendingStrokes.size() == 1 &&
                        !m_pendingStrokes.front().terrainAfter ? m_pendingStrokes.front().creationBefore : nullptr;
-    m_strokeWatcher.setFuture(QtConcurrent::run([snapshot, area, prior, stop, revision = m_revision] {
+    const auto previousLayers = m_pendingTransforms==m_pendingStrokes.size() &&
+        std::all_of(m_pendingStrokes.begin(),m_pendingStrokes.end(),[](const auto &c) {
+            return !c.terrainAfter && c.creationBefore && c.creationAfter;
+        }) ? m_pendingStrokes.front().creationBefore : nullptr;
+    m_strokeWatcher.setFuture(QtConcurrent::run([snapshot, area, prior, previousLayers, stop, revision = m_revision] {
         StrokeResult result{snapshot, {}, revision, snapshot->palette.size(), {}};
         try {
             const auto before = snapshot->generated;
@@ -1279,7 +1284,7 @@ void Editor::startStrokeGeneration() {
             if (reuse && !wb::validateCreation(snapshot->creation, result.error)) return result;
             if (!snapshot->rebuildCreation(result.error, [stop](int, const QString &) {
                     return !stop->load();
-                }, reuse, reuse, area)) {
+                }, reuse, reuse, area, previousLayers.get())) {
                 if (result.error.isEmpty()) result.error = "无法更新地形关联的创作内容";
                 return result;
             }
@@ -2059,7 +2064,11 @@ void Editor::rememberGeneration(uint64_t state, const std::shared_ptr<const wb::
     if (g->excludedSea) cost += g->excludedSea->bits.size();
     if (g->channels) cost += g->channels->surface.size() * (sizeof(wb::WaterColumn)+48ull);
     for (const auto &[id, page] : g->paint)
-        cost += sizeof(*page) + page->layers.capacity()*sizeof(wb::GeneratedCreation::PaintTile::Layer);
+        cost += sizeof(*page) + page->layers.capacity()*sizeof(wb::GeneratedCreation::PaintTile::Layer) +
+                page->baseColors.capacity()*sizeof(uint32_t);
+    cost += g->scatterMarks.size()*sizeof(wb::GeneratedCreation::MarkPage);
+    for (const auto &grid : {g->fields.wet,g->fields.quick,g->fields.rank})
+        if(grid)cost+=grid->capacity()*sizeof(float);
     for (const auto &s : g->scatterLists)
         cost += s->capacity() * sizeof(wb::GeneratedCreation::ScatterRequest);
     for (const auto &s : g->scatterSamples) cost += s->size()*192ull;
@@ -2166,7 +2175,8 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward, bool publish
         // camera input. Restore the prior world only if generation actually fails.
         CreationDelta delta;
         if (!reused && !(isolated ? candidate.rebuildCreation(error, {}, true, true)
-                       : prepareCreation(candidate, error, false, reuseMaterials, reuseScatter, area, &delta))) {
+                       : prepareCreation(candidate, error, false, reuseMaterials, reuseScatter, area, &delta,
+                                         sameGround && command.creationBefore ? &before.creation : nullptr))) {
             m_world = std::move(before);
             --m_revision;
             dirtyAll();

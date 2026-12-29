@@ -1,5 +1,7 @@
 #pragma once
 #include "OverlayProjectionTests.h"
+#include <QQmlComponent>
+#include <QQmlContext>
 #include "OverlayPolygon.h"
 #include <QTemporaryDir>
 
@@ -41,6 +43,68 @@ static void polygonWorkflow(Editor &ed,QQuickWindow *window) {
     settle();
     const auto map=tmp.filePath("ridge.wbench");
     auto w=wb::World::create({192,22,-60,10,0,true,192});
+    // A small paint edit crosses page boundaries and excludes vegetation.
+    // Its patch must have the same effect as a complete, uncached evaluation.
+    {
+        auto local=wb::World::create({256,44,-60,16,0,true,256});
+        QString why;
+        wb::PcgGraph global,patch,trees;
+        global.id="global";global.surfaceMaterial=true;
+        global.nodes={{"pigment","scene_quick",{}},{"mapped","color_blocks",{}},
+                      {"out","output_surface",{{"block","minecraft:stone"}}}};
+        global.connections={{"pigment","value","mapped","value"},{"mapped","value","out","t"}};
+        patch.id="brick";patch.surfaceMaterial=true;
+        patch.nodes={{"out","output_surface",{{"block","minecraft:stone_bricks"}}}};
+        trees.id="trees";
+        trees.nodes={{"scatter","output_scatter",{{"assetId","post"},{"spacing",8},{"density",1.}}}};
+        wb::StructureAsset post;
+        post.id="post";post.name="Post";post.category="open";
+        post.width=post.depth=post.height=1;
+        post.blocks.push_back({0,0,0,"minecraft:oak_log[axis=y]"});
+        local.creation.assets={post};
+        local.creation.graphs={global,patch,trees};
+        wb::PcgVolume ground;
+        ground.id="bed";ground.graphId="global";ground.scope="scene";
+        ground.min={-128,-63,-128};ground.max={128,319,128};ground.transition=0;
+        auto box=ground;
+        box.id="square";box.graphId="brick";box.scope="polygon";box.excludeVegetation=true;
+        box.min={-18,-63,-18};box.max={20,319,18};
+        box.polygon={{0,0},{1,0},{1,1},{0,1}};
+        auto grove=ground;
+        grove.id="grove";grove.graphId="trees";
+        local.creation.volumes={ground,box,grove};
+        check(local.rebuildCreation(why) && local.generated->fields.quick && !local.generated->scatterPoints.empty(),
+              "build quick colour and exclusion fixture");
+        for(int step=0;step<4;++step) {
+            auto saved=local.creation;
+            const auto prior=local.generated;
+            auto &v=local.creation.volumes[1];
+            if(step==0)v.polygon[1].setX(.55);
+            if(step==1){v.min.setX(12);v.max.setX(50);}
+            if(step==2)v.enabled=false;
+            if(step==3)v=box;
+            auto full=local;
+            check(local.rebuildCreation(why,{},false,false,{},&saved) && full.rebuildCreation(why),
+                  "evaluate local polygon and full scene");
+            check(local.generated->fields.quick==prior->fields.quick &&
+                  local.generated->paint.at(0)==prior->paint.at(0) &&
+                  local.generated->evaluatedSurfaceColumns<full.generated->evaluatedSurfaceColumns/2,
+                  "volume-only edit shares global catchment and untouched paint");
+            check(local.generated->scatterPoints==full.generated->scatterPoints &&
+                  local.generated->cells==full.generated->cells && local.generated->paint.size()==full.generated->paint.size(),
+                  "moved exclusion restores vegetation exactly");
+            for(const auto &[key, tile]:local.generated->paint) {
+                const auto &cold=full.generated->paint.at(key);
+                check(tile->baseColors==cold->baseColors && tile->layers==cold->layers && tile->heads==cold->heads,
+                      "restored page includes matching substrate, top and mapped colours");
+            }
+        }
+        auto original=local.generated;
+        local.heights.set(local.column(0,0),48);
+        check(local.rebuildCreation(why,{},false,false,QRect(0,0,1,1)) &&
+              local.generated->fields.quick!=original->fields.quick &&
+              local.generated->evaluatedSurfaceColumns>=65536,"ground edits still invalidate global drainage");
+    }
     const int mode = qEnvironmentVariableIntValue("WB_POLYGON_RENDERER");
     // A flat default scene with no lighting or specular geometry does not
     // request ray effects. Keep reflectors away from the occlusion probes.
@@ -272,6 +336,41 @@ static void polygonWorkflow(Editor &ed,QQuickWindow *window) {
             apply->forceActiveFocus();
             QTest::keyClick(window,Qt::Key_Space);
             settle();
+            {
+                const auto beforePalette=ed.world().creation;
+                auto *engine=qmlEngine(window);
+                check(engine,"graph editor engine");
+                QQmlComponent page(engine,QUrl("qrc:/PcgGraphEditor.qml"));
+                std::unique_ptr<QObject> owner(page.create(engine->rootContext()));
+                auto *graph=qobject_cast<QQuickItem *>(owner.get());
+                check(graph,"load real material graph");
+                graph->setParentItem(window->contentItem());
+                graph->setZ(10000);
+                graph->setSize({std::min(930.,double(window->width())),double(window->height())});
+                graph->setProperty("graphId",volume().graphId);
+                graph->setProperty("selected","match");
+                settle();
+                auto *palette=graph->findChild<QQuickItem *>("graphBlockPalette");
+                auto *group=graph->findChild<QQuickItem *>("paletteGroupBox");
+                auto *add=graph->findChild<QQuickItem *>("addCandidate");
+                auto *picker=graph->findChild<QQuickItem *>("palettePicker");
+                check(palette && group && add && picker && palette->isVisible() &&
+                      palette->property("group").toInt()==5,"editable natural palette is visible");
+                check(QMetaObject::invokeMethod(group,"activated",Q_ARG(int,1)),"choose alpine palette");
+                settle();
+                check(ed.world().creation!=beforePalette && palette->property("group").toInt()==1,
+                      "change block group in actual graph");
+                add->forceActiveFocus();
+                QTest::keyClick(window,Qt::Key_Space);
+                auto *popup=picker->findChild<QObject *>("palettePickerPopup");
+                check(popup && QTest::qWaitFor([&]{return popup->property("visible").toBool();},2000),
+                      "keyboard opens the block catalog from palette");
+                QTest::keyClick(window,Qt::Key_Escape);
+                settle();
+                graph->setVisible(false);
+                ed.undo();settle();
+                check(ed.world().creation==beforePalette,"undo palette without changing selected polygon");
+            }
             auto *title=window->findChild<QQuickItem *>("mappingTitle");
             auto *save=window->findChild<QQuickItem *>("mappingSave");
             check(title && save && title->isVisible(),"mapping controls on active surface");

@@ -227,7 +227,7 @@ Viewport::Viewport(QQuickItem *parent) : QQuickRhiItem(parent) {
             badges->badges.clear();
             m_delegateMarkers.clear();
         }
-        creationOverlay();
+        projectMarkers();
         dots->update();
         badges->update();
     });
@@ -494,6 +494,7 @@ void Viewport::setShowInstanceIcons(bool enabled) {
     if (m_showInstanceIcons == enabled)
         return;
     m_showInstanceIcons = enabled;
+    if (!enabled && cursor().shape()==Qt::PointingHandCursor) unsetCursor();
     QSettings().setValue("rendering/instanceIcons", enabled);
     refreshIcons(true);
     emit cameraChanged();
@@ -1373,7 +1374,7 @@ void Viewport::mousePressEvent(QMouseEvent *e) {
         gesture==Gesture::None && m_gesture==Gesture::None && e->buttons()==Qt::LeftButton &&
         e->modifiers()==Qt::ShiftModifier && (m_editor->placementAsset().isEmpty() ||
         m_editor->placementAsset()=="@water" || m_editor->placementAsset()=="@road")) {
-        const auto id=instanceBadgeAt(e->position(),creationOverlay());
+        const auto id=instanceBadgeAt(e->position());
         if (!id.isEmpty()) {
             m_editor->selectSceneNode(id,true);
             if(m_editor->hasMultipleSelection()) setGizmoMode(0);
@@ -1530,7 +1531,7 @@ void Viewport::mouseReleaseEvent(QMouseEvent *e) {
     }
     if (requestMenu && m_editor && !m_editor->commandBusy() && !m_editor->exportBusy()) {
         const auto pos=m_instanceMenuStart;
-        auto id=instanceBadgeAt(pos,creationOverlay());
+        auto id=instanceBadgeAt(pos);
         if (id.isEmpty()) {
             pick(pos);
             id=pickCreation(pos);
@@ -1659,6 +1660,11 @@ void Viewport::hoverMoveEvent(QHoverEvent *e) {
     updateBuilderHover(e->position());
     if (m_buttons == Qt::NoButton) {
         m_gizmoHover = hitGizmo(e->position(), gizmoOverlay());
+        if (!m_builder && m_editor && m_editor->tool()==-1 && !m_editor->terrainEditing() &&
+            m_gizmoHover<0 && !instanceBadgeAt(e->position()).isEmpty())
+            setCursor(Qt::PointingHandCursor);
+        else if (!m_builder && cursor().shape()==Qt::PointingHandCursor)
+            unsetCursor();
         pick(e->position());
     }
 }
@@ -1667,6 +1673,7 @@ void Viewport::hoverLeaveEvent(QHoverEvent *) {
     m_builderHoverValid = m_builderEraseValid = m_builderFaceValid = false;
     if (m_buttons == Qt::NoButton) {
         m_hit = {};
+        if (cursor().shape()==Qt::PointingHandCursor) unsetCursor();
         m_gizmoHover = -1;
         update();
         emit cameraChanged();
@@ -2573,12 +2580,30 @@ void Viewport::cacheIconTerrainCeilings(const wb::World &world) const {
     }
 }
 
+QVariantMap Viewport::ProjectedMarker::snapshot() const {
+    return {{QStringLiteral("id"),anchor->id}, {QStringLiteral("name"),anchor->name},
+            {QStringLiteral("x"),pos.x()}, {QStringLiteral("y"),pos.y()}, {QStringLiteral("w"),distance},
+            {QStringLiteral("scale"),scale}, {QStringLiteral("selected"),anchor->priority<=1},
+            {QStringLiteral("enabled"),anchor->enabled}, {QStringLiteral("kind"),QString::fromLatin1(anchor->kind)},
+            {QStringLiteral("glyph"),anchor->glyph}};
+}
+
 QVariantList Viewport::creationOverlay() const {
+    if (!projectMarkers()) return {};
+    if (m_visibleMarkers.isEmpty()) {
+        m_visibleMarkers.reserve(m_projectedMarkers.size());
+        for (const auto &item : m_projectedMarkers)
+            m_visibleMarkers.append(item.snapshot());
+    }
+    return m_visibleMarkers;
+}
+
+bool Viewport::projectMarkers() const {
     // Map tools own their own badges. Do not project invisible PCG,
     // asset and network icons or run their voxel occlusion rays.
     if (!m_editor || m_builder || !m_showInstanceIcons || width() < 1 || height() < 1 ||
         m_editor->tool() >= 7 || (m_editor->tool() >= 0 && m_editor->tool() <= 5)) return {};
-    if (!m_iconsDirty) return m_visibleMarkers;
+    if (!m_iconsDirty) return true;
     QElapsedTimer timer;
     timer.start();
     const auto &world=m_editor->world();
@@ -2661,6 +2686,29 @@ QVariantList Viewport::creationOverlay() const {
             // Keep the voxel DDA intact so even a one-block wall is tested.
             const bool above=c[1]>=ceiling;
             if (c[1]>=clearAbove) {
+                // An upward ray cannot re-enter this chunk's occupied band.
+                // Advance to its next horizontal boundary in one operation.
+                // Keep the original addition order at each axis for voxel ties.
+                if(step[1]>0 && useCeilings) {
+                    const int nx=step[0]>0?16-((c[0]-world.originX)&15):1+((c[0]-world.originX)&15);
+                    const int nz=step[2]>0?16-((c[2]-world.originZ)&15):1+((c[2]-world.originZ)&15);
+                    const float edge=std::min({next[0]+(nx-1)*delta[0],next[2]+(nz-1)*delta[2],end});
+                    // Leave the boundary crossing to the regular DDA, including
+                    // all tied axes and any step ending on the camera plane.
+                    const float safe=edge-std::max(.001f,edge*.00001f);
+                    for(int k=0;k<3;++k) {
+                        const int limit=k==0?nx-1:k==2?nz-1:wb::World::MaxY-c[1];
+                        for(int j=0;j<limit && next[k]<safe;++j) {
+                            t=std::max(t,next[k]);
+                            c[k]+=step[k];next[k]+=delta[k];++skipped;
+                        }
+                    }
+                    if(c[1]>=wb::World::MaxY)return false;
+                    const int exitAxis=next[0]<next[1]?(next[0]<next[2]?0:2):(next[1]<next[2]?1:2);
+                    t=next[exitAxis];
+                    c[exitAxis]+=step[exitAxis];next[exitAxis]+=delta[exitAxis];++skipped;
+                    continue;
+                }
                 ++skipped;
                 t=next[axis];
                 c[axis]+=step[axis];
@@ -2712,6 +2760,7 @@ QVariantList Viewport::creationOverlay() const {
         float distance, scale;
     };
     std::vector<Candidate> candidates;
+    candidates.reserve(m_projectedMarkers.size()+m_denseTargets.size());
     for (const auto &group : m_markerGroups) {
         if (&group != &m_markerGroups.front()) {
             const auto q = transform * QVector4D(group.center, 1);
@@ -2773,6 +2822,8 @@ QVariantList Viewport::creationOverlay() const {
     layer->dots.clear();
     m_denseTargets.clear();
     m_visibleMarkers.clear();
+    m_projectedMarkers.clear();
+    m_projectedMarkers.reserve(candidates.size());
     m_delegateMarkers.clear();
     auto &badges=static_cast<InstanceBadges *>(m_badgeLayer)->badges;
     badges.clear();
@@ -2787,22 +2838,19 @@ QVariantList Viewport::creationOverlay() const {
             continue;
         }
         if (networkNode) { ++detailed; item.marker->detailed=true; }
-        m_visibleMarkers << QVariantMap{{"id", item.marker->id}, {"name", item.marker->name},
-            {"x", item.pos.x()}, {"y", item.pos.y()}, {"w", item.distance},{"scale",scale},
-            {"selected", item.marker->priority <= 1}, {"enabled", item.marker->enabled}, {"kind", QString::fromLatin1(item.marker->kind)},
-            {"glyph",item.marker->glyph}};
+        m_projectedMarkers.push_back({item.marker,item.pos,item.distance,scale});
         // Keep one authoritative picking list. The selected labels and
         // network interaction affordances stay in the foreground QML layer.
         const int kind = InstanceBadges::kind(item.marker->glyph);
         if (candidates.size()>48 && item.marker->priority>1 && kind>=0 && scale==1.f)
             badges.push_back({item.pos,kind,item.marker->enabled});
         else
-            m_delegateMarkers.append(m_visibleMarkers.constLast());
+            m_delegateMarkers.append(m_projectedMarkers.back().snapshot());
     }
     m_iconsDirty = false;
     m_metrics->iconMicros = int(timer.nsecsElapsed()/1000);
     m_metrics->iconTerrainSkips = skipped;
-    return m_visibleMarkers;
+    return true;
 }
 
 QVariantMap Viewport::networkSnapshot() const {

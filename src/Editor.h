@@ -658,7 +658,7 @@ class Editor : public QObject {
     bool m_creationBusy = false, m_creationCancellable = false;
     bool prepareCreation(wb::World &candidate, QString &error, bool cancellable = true,
                          bool reuseMaterials = false, bool reuseScatter = false, QRect terrainDirty = {},
-                         CreationDelta *delta = nullptr);
+                         CreationDelta *delta = nullptr, const wb::CreationState *previousLayers = nullptr);
     static wb::TerrainInstance importedTerrain(const wb::World &world, const QString &fileName,
                                                std::shared_ptr<const wb::HeightmapData> image);
     bool commitCreation(wb::CreationState next, const QString &label,

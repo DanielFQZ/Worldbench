@@ -182,10 +182,11 @@ inline void perlinField(const Op &o) {
             sum+=signal*weight*detail*fraction;
             if(fraction==1)total+=weight;
             if(i>=lead && power>0) {
-                // Attenuate high-frequency relief below the local signal
-                // threshold. This never changes the nominal amplitude range.
+                // The pivot separates upright and inverted detail. Retain
+                // its sign so a valley can carry tributaries across scales.
+                // Clamp the gain to keep the nominal octave envelope bounded.
                 const double response=contrast*(signal*detail-threshold);
-                detail*=unit(std::lerp(1.,response,power));
+                detail*=std::clamp(std::lerp(1.,response,power),-1.,1.);
             }
             weight*=decay;
         }

@@ -64,7 +64,15 @@ int main(int argc, char **argv) {
     const auto &w = editor.world();
     if (app.arguments().contains("--overview")) {
         editor.setTool(-1);
+        int motion=-1;
         auto overview=[&](int i){
+            if(motion>=0) {
+                const double phase=std::sin(i*.057);
+                const double dist=motion==2?1.+.135*phase:1.;
+                v->applyCamera({{"position",QJsonArray{motion==0?220*phase:0.,2560*dist,3410*dist}},
+                                {"yaw",motion==1?phase*4:0.},{"pitch",-42}});
+                return;
+            }
             v->applyCamera({{"position",QJsonArray{int(220*std::sin(i*.035)),2560,3410}},
                            {"yaw",2*std::sin(i*.035)},{"pitch",-42}});
         };
@@ -92,6 +100,9 @@ int main(int argc, char **argv) {
             if (markers.size()<50 || v->markerDelegates().size()>=markers.size()) return 18;
             const auto target=markers.at(markers.size()/2).toMap();
             const QPointF point(target.value("x").toDouble(),target.value("y").toDouble());
+            QTest::mouseMove(window,v->mapToScene(point).toPoint());
+            if (!QTest::qWaitFor([&]{return v->cursor().shape()==Qt::PointingHandCursor;},2000))
+                return 23;
             QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,v->mapToScene(point).toPoint());
             if (!QTest::qWaitFor([&]{return editor.selectedNode()==target.value("id").toString();},2000))
                 return 19;
@@ -109,18 +120,27 @@ int main(int argc, char **argv) {
             overview(0);
             QTest::qWait(300);
             if (hadSkips && v->renderMetrics()->iconTerrainSkips.load()==0) return 22;
-            std::cout<<"Dense terrain click, selection label, hidden state and persisted bounds passed"<<std::endl;
+            std::cout<<"Dense terrain hover, click, selection label, hidden state and persisted bounds passed"<<std::endl;
         }
         auto stats=[](std::vector<double> v) {
             std::sort(v.begin(),v.end());
             return QJsonObject{{"p50",v[v.size()/2]},{"p95",v[v.size()*95/100]},{"max",v.back()}};
         };
+        const bool sweep=app.arguments().contains("--icon-sweep");
+        const auto options=v->instanceIconOptions();
+        const int levels[]={Viewport::TerrainIcons,Viewport::VolumeIcons,options};
+        const QStringList moves{"pan","turn","zoom"};
+        for(int run=0;run<(sweep?9:1);++run) {
+        if(sweep) {
+            motion=run%3;
+            v->setInstanceIconOptions(levels[run/3]);
+        }
         for (bool enabled:{true,false}) {
             v->setShowInstanceIcons(enabled);
             overview(0);
             QTest::qWait(700);
             auto visible=v->markerSnapshot().size();
-            QString path=prefix+(enabled?"-on":"-off");
+            QString path=prefix+(sweep?"-"+QString::number(run/3)+"-"+moves[motion]:QString{})+(enabled?"-on":"-off");
             if (!window->grabWindow().save(path+".png"))return 13;
             std::vector<double> frames,icons,calls;
             QEventLoop loop;
@@ -146,7 +166,9 @@ int main(int argc, char **argv) {
             overview(-1);
             loop.exec();
             if(frames.size()!=total-warm)return 14;
-            QJsonObject report{{"frames",stats(frames)},{"projection",stats(icons)},{"camera",stats(calls)},
+            double duration=0;
+            for(auto ms:frames)duration+=ms;
+            QJsonObject report{{"fps",1000*frames.size()/duration},{"frames",stats(frames)},{"projection",stats(icons)},{"camera",stats(calls)},
                 {"skips",v->renderMetrics()->iconTerrainSkips.load()},{"visible",int(visible)},{"width",v->width()},{"height",v->height()},{"icons",enabled},
                 {"bounds",v->showInstanceBounds()},{"samples",int(frames.size())}};
             QFile output(path+".json");
@@ -154,6 +176,7 @@ int main(int argc, char **argv) {
             auto data=QJsonDocument(report).toJson(QJsonDocument::Compact);
             output.write(data);
             std::cout<<data.constData()<<std::endl;
+        }
         }
         return 0;
     }

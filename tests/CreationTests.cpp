@@ -185,6 +185,26 @@ int main(int argc, char **argv) {
             check(saveProject(file,scene,error) && loadProject(file,reopened,error) && loadProject(file,reopened,error) &&
                   compare(reopened),"cached colour tiles and actual blocks survive reopen");
         }
+        {
+            auto world=World::create(WorldOptions{128,42,-60,24,0,true});
+            auto graph=surface();
+            graph.nodes.push_back({"tint","rgb_join",{{"a",1},{"b",0},{"t",0}}});
+            graph.nodes.push_back({"map","color_blocks",{{"paletteGroup",6},{"blend",0},{"smoothRadius",1},
+                {"candidates",QJsonArray{QJsonObject{{"block","minecraft:grass_block"},{"color",0xff0000}},
+                                        QJsonObject{{"block","minecraft:stone"},{"color",0x0000ff}}}}}});
+            graph.connections.push_back({"tint","value","map","value"});
+            graph.connections.push_back({"map","value","out","t"});
+            PcgVolume v;v.id="choice";v.graphId=graph.id;v.scope="scene";v.min={-64,-63,-64};v.max={64,319,64};
+            world.creation.graphs={graph};world.creation.volumes={v};
+            check(world.rebuildCreation(error) && world.block(-1,24,0)==Grass && world.block(0,24,0)==Grass &&
+                world.block(0,22,0)==Sand,"custom top swatches span pages and preserve depth");
+            auto &params=world.creation.graphs.front().nodes.back().parameters;
+            params["paletteGroup"]=5;params["landformAware"]=true;
+            check(world.rebuildCreation(error),"expanded natural palette without external resources");
+            params["smoothRadius"]=1.2;
+            check(!validateCreation(world.creation,error),"reject fractional sample radius");
+            error.clear();
+        }
         auto graph = surface();
         {
             CreationState original;

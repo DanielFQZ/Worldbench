@@ -435,6 +435,16 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
                       after["max"] == original_layer["max"],"retain volume when swapping preset "+mode)
             surface_edit("patch",{"kind":"volumes","id":vid,"changes":{"strength":.45,"priority":12,"scope":"scene"}})
             original_mapping=ready()["creation"]["volumes"][-1]["graphId"]
+            palette_graph=next(g for g in ready()["creation"]["graphs"] if g["id"]==original_mapping)
+            mapper=next(n for n in palette_graph["nodes"] if n["type"]=="color_blocks")
+            mapper["parameters"].update(paletteGroup=6,metric=1,smoothRadius=1,preserveSlope=26,
+                candidates=[dict(block="minecraft:stone",color=0x907655),dict(block="minecraft:grass_block")])
+            surface_edit("graph",palette_graph)
+            palette_rev=ready()["revision"]
+            mapper["parameters"]["candidates"][0]["color"]=0x1000000
+            surface_edit("graph",palette_graph,True)
+            check(ready()["revision"]==palette_rev,"invalid palette rejected atomically")
+            mutate("undo")
             surface_edit("saveMapping",{"id":vid,"name":"   "},True)
             surface_edit("saveMapping",{"id":vid,"name":"MCP cliff"})
             saved_map=ready()["creation"]["graphs"][-1]

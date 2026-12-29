@@ -188,6 +188,7 @@ Rectangle {
  }
  function parameterBounds(type,key) {
      if(!terrainMode && type==="color_blocks") {
+         if(key==="preserveSlope")return [0,90]
          if(key==="blend")return [0,1]
          if(key==="patchSize")return [0,65536]
      }
@@ -233,6 +234,19 @@ Rectangle {
      refresh()
      return ok
  }
+ function outputBlocks(id) {
+     const edge=graph?.connections?.find(c=>c.fromNode===id && c.toPort==="t")
+     const out=graph?.nodes?.find(n=>n.id===edge?.toNode)?.parameters
+     if(!out)return []
+     return [{block:out.block||"minecraft:stone"}].concat((out.alternatives||[]).map(e=>({block:e.block})))
+ }
+ function changePalette(id,group,candidates) {
+     const g=clone(),n=g.nodes.find(node=>node.id===id)
+     if(!n)return
+     n.parameters.paletteGroup=group
+     n.parameters.candidates=candidates
+     save(g)
+ }
  function patchParam(id,key,value,preview) {
      const g=clone(), n=g.nodes.find(node=>node.id===id)
      if(!n)return
@@ -262,11 +276,14 @@ Rectangle {
          if (["uiX","uiY","graph","points","shapes","bitmap","definition"].includes(key)) continue
          if (kind==="scene_quick" && ["low","middle","high"].includes(key)) continue
          if (kind==="color_ramp" && key==="stops") continue
+         if (kind==="color_blocks" && ["paletteGroup","candidates"].includes(key)) continue
          if (kind==="quick_texture" && ["colorA","colorB","colorC"].includes(key)) continue
          if (kind==="palette" && (key==="stops" ||
              (n.parameters.colors===4 && (key==="colorA" || key==="colorB")))) continue
          const value=n.parameters?.[key]??spec.parameters[key]
-         const choices=kind==="color_layers" && key==="mode"?[qsTr("正常"),qsTr("正片叠底"),qsTr("滤色")]:
+         const choices=kind==="color_blocks" && key==="metric"?[qsTr("感知色差 · OKLab"),qsTr("RGB 距离")]:
+             kind==="color_blocks" && key==="smoothRadius"?[qsTr("关闭平滑"),"3 × 3","5 × 5","7 × 7"]:
+             kind==="color_layers" && key==="mode"?[qsTr("正常"),qsTr("正片叠底"),qsTr("滤色")]:
              kind==="rgb_split" && key==="channel"?["R","G","B"]:spec.choices?.[key]||fallback[key]
          const blendMode=kind==="combine" && key==="mode"
          const inlineValue=!choices && !blendMode &&
@@ -282,6 +299,7 @@ Rectangle {
     maskName:qsTr("蒙版名称"),pigmentVariation:qsTr("色调变化"),reliefDetail:qsTr("起伏细节"),
     anchorX:qsTr("噪声锚点 X（格）"),anchorZ:qsTr("噪声锚点 Z（格）"),
     wetModel:qsTr("湿度模型"),detailRadius:qsTr("起伏半径（格）"),stainStrength:qsTr("冲刷叠色强度"),
+    metric:qsTr("选色方式"),smoothRadius:qsTr("缓坡平滑"),preserveSlope:qsTr("保留原色坡角（度）"),landformAware:qsTr("限制地貌与过程"),
     naturalOnly:qsTr("仅自然方块"),stops:qsTr("颜色序列"),channel:qsTr("颜色通道"),
     moisture:qsTr("湿润度"),slopeInfluence:qsTr("坡度影响"),emphasis:qsTr("特征强调"),talusMix:qsTr("碎石混合"),
     noiseStyle:qsTr("噪声风格"),firstStyle:qsTr("首层风格"),firstAmplitude:qsTr("首层振幅"),steepness:qsTr("陡峭度"),

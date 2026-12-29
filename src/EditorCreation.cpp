@@ -941,7 +941,8 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
                 add("composite","color_layers",300,0,{{"t",.45}});
                 wire("input","composite","a");wire("relief","composite","b");
             }
-            add("match","color_blocks",600,0);
+            add("match","color_blocks",600,0,{{"paletteGroup",5},{"landformAware",true},
+                {"smoothRadius",1},{"preserveSlope",32},{"metric",0},{"blend",.12},{"patchSize",8},{"seed",37}});
             wire(mode=="mixed"?"composite":mode=="direct"?"input":"relief","match");
             QJsonArray alternatives;
             for(auto block:{"grass_block","dirt","gravel","sand","sandstone","snow_block","terracotta","red_sand","red_terracotta"})
@@ -2430,7 +2431,8 @@ void Editor::endCreationTransform(bool cancel) {
 // The snapshot is computed on a worker. A guarded event loop keeps the native
 // synchronous GUI/MCP command contract while allowing progress and cancellation.
 // All mutating entry points see assetBusy; revision is checked again at publish.
-bool Editor::prepareCreation(wb::World &candidate, QString &error, bool cancellable, bool reuseMaterials, bool reuseScatter, QRect terrainDirty, CreationDelta *delta) {
+bool Editor::prepareCreation(wb::World &candidate, QString &error, bool cancellable, bool reuseMaterials, bool reuseScatter, QRect terrainDirty,
+                             CreationDelta *delta, const wb::CreationState *previousLayers) {
     if (candidate.creation.volumes.empty() && candidate.creation.presets.empty() &&
         candidate.creation.waterNodes.empty() && candidate.creation.roadNodes.empty())
         return candidate.rebuildCreation(error);
@@ -2447,7 +2449,7 @@ bool Editor::prepareCreation(wb::World &candidate, QString &error, bool cancella
     timer.setInterval(80);
     connect(&timer, &QTimer::timeout, this, &Editor::creationProgressChanged);
     connect(&watcher, &QFutureWatcherBase::finished, &loop, &QEventLoop::quit);
-    watcher.setFuture(QtConcurrent::run([&candidate, &error, control, reuseMaterials, reuseScatter, terrainDirty, delta] {
+    watcher.setFuture(QtConcurrent::run([&candidate, &error, control, reuseMaterials, reuseScatter, terrainDirty, delta, previousLayers] {
         if (reuseScatter && !wb::validateCreation(candidate.creation, error)) return false;
         const auto previous = candidate.generated;
         const bool ok = candidate.rebuildCreation(
@@ -2456,7 +2458,7 @@ bool Editor::prepareCreation(wb::World &candidate, QString &error, bool cancella
                 control->progress = percent;
                 return !control->cancelled.load();
             },
-            reuseMaterials, reuseScatter, terrainDirty);
+            reuseMaterials, reuseScatter, terrainDirty, previousLayers);
         if (ok && delta) compareGeneration(previous, candidate, *delta, control->cancelled);
         if (ok && control->cancelled.load()) {
             error = "已取消生成";
