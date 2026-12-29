@@ -305,6 +305,51 @@ int main(int argc, char **argv) {
             params["candidates"]=QJsonArray{rock,QJsonObject{{"block","minecraft:grass_block"},{"color",0xff0000},{"weight",0}}};
             params["blend"]=.8;
             check(world.rebuildCreation(error) && world.block(0,24,0)==Stone,"disabled output weight stays disabled after copy");
+            // Equal and near-equal swatches reveal selection bias without
+            // depending on a particular resource pack or noise distribution.
+            params["landformAware"]=false;
+            params["patchSize"]=6;
+            params["seed"]=71;
+            QJsonObject nearRed{{"block","minecraft:stone"},{"color",0xfe0000},{"weight",2}};
+            QJsonObject red{{"block","minecraft:grass_block"},{"color",0xff0000},{"weight",1}};
+            QJsonObject blue{{"block","minecraft:dirt"},{"color",0x0000ff},{"weight",1000000}};
+            params["candidates"]=QJsonArray{nearRed,red,blue};
+            auto renderPalette=[&](double mix) {
+                params["blend"]=mix;
+                check(world.rebuildCreation(error),"near-colour test rebuild");
+                std::vector<Block> result;
+                for(int z=-64;z<64;++z)for(int x=-64;x<64;++x)result.push_back(world.block(x,24,z));
+                return result;
+            };
+            const auto pure=renderPalette(0);
+            check(std::count(pure.begin(),pure.end(),Grass)==16384 && pure==renderPalette(.000001),
+                  "low blend approaches nearest colour without a random jump");
+            const auto weak=renderPalette(.01);
+            const auto mixed=renderPalette(.65);
+            auto countStone=[](const auto &v){return std::count(v.begin(),v.end(),Stone);};
+            check(countStone(weak)<500 && countStone(mixed)>2000 && countStone(mixed)<15000 &&
+                  std::count(mixed.begin(),mixed.end(),Dirt)==0,"mix increases local variation without remote outliers");
+            params["candidates"]=QJsonArray{blue,red,nearRed};
+            check(renderPalette(.65)==mixed && renderPalette(.65)==mixed,"palette order and repeats preserve patches");
+            params["candidates"]=QJsonArray{QJsonObject{{"block","minecraft:dirt"},{"weight",0},{"color",0xff0000}},nearRed};
+            const auto disabled=renderPalette(.65);
+            check(countStone(disabled)==16384,"disabled first custom swatch cannot win");
+            params["landformAware"]=true;
+            params["candidates"]=QJsonArray{QJsonObject{{"block","minecraft:mossy_cobblestone"},{"color",0xff0000}},wood,rock};
+            params["habitatRule"]=0;
+            check(world.rebuildCreation(error) && world.block(0,24,0)==Stone,"legacy natural filter keeps mossy stone out");
+            params["habitatRule"]=9;
+            check(world.rebuildCreation(error) && world.palette.at(world.block(0,24,0)).name=="minecraft:mossy_cobblestone",
+                  "explicit transition rule permits mossy stone, never wood");
+            params.remove("habitatRule");
+            params.remove("candidates");
+            for(int group=7;group<=13;++group) {
+                params["paletteGroup"]=group;
+                check(world.rebuildCreation(error),"regional palette builds");
+                const auto name=world.palette.at(world.block(0,24,0)).name;
+                check(blockGroup(group).contains(name.section(':',-1)) && world.block(0,22,0)==Sand,
+                      "regional palette honours the explicit substrate and candidate set");
+            }
             params["paletteGroup"]=5;params["landformAware"]=true;
             check(world.rebuildCreation(error),"expanded natural palette without external resources");
             params["smoothRadius"]=1.2;

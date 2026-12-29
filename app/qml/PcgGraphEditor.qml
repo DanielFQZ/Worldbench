@@ -244,6 +244,8 @@ Rectangle {
  function changePalette(id,group,candidates,rule,inherited,legacy) {
      const g=clone(),n=g.nodes.find(node=>node.id===id)
      if(!n)return
+     // Picking a terrain palette activates its rules and candidates in one undo step.
+     if(group>=7 && group!==n.parameters.paletteGroup)n.parameters.landformAware=true
      n.parameters.habitatRule=rule
      n.parameters.inheritedRule=inherited
      n.parameters.legacyNatural=legacy

@@ -594,6 +594,22 @@ inline void naturalModelChecks() {
             if(i%side>toe+4 && terrain[i]>heights[i] && visible[i]>.5f)++looseApron;
         }
         require(looseFace>side && looseApron>side,"debris did not survive at both ends of the slide");
+        // A long run clears the upper rock face. Check the crest and
+        // apron separately so a uniform change in mask gain cannot pass.
+        for(int steps:{16,36}) {
+            p["iterations"]=steps;
+            p["applyDisplacement"]=1;
+            p["field"]=3;
+            const auto cover=solve("weather",apronScale);
+            require(cover==solve("weather",apronScale),"non-repeatable rockfall cover");
+            double crest=0,foot=0;
+            for(int z=0;z<side;++z)for(int j=1;j<=toe/6;++j) {
+                crest+=cover[z*side+j];
+                foot+=cover[z*side+toe+j];
+            }
+            const double count=side*(toe/6);
+            require(crest<.4*count && foot>.75*count,"mature rockfall buried the crest or starved the toe");
+        }
 
         // With an open wet deposit, sum the gross exchange independently
         // at each scale. Each returned load appears in both channels.

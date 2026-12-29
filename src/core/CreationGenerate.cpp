@@ -103,6 +103,57 @@ double patchField(int x,int z,double size,uint32_t seed) {
     auto row=[&](int r){return std::lerp(random01(i,r,seed),random01(i+1,r,seed),t);};
     return std::lerp(row(j),row(j+1),fade(v-j));
 }
+// Map a continuous patch field to an approximately uniform probability.
+// Interpolation narrows its distribution between lattice points. Compensate
+// for that variance so changing the scale does not erase rare accents.
+double patchProbability(int x,int z,double size,uint32_t seed) {
+    if(size<=1.)return random01(x,z,seed);
+    auto variance=[](double u) {
+        u-=std::floor(u);
+        const double t=u*u*(3.-2.*u);
+        return 1.-2.*t*(1.-t);
+    };
+    const double var=variance(x/size)*variance(z/size);
+    const double v=(patchField(x,z,size,seed)-.5)/std::sqrt(var);
+    return std::lerp(.5+.5*std::tanh(2.8*v),std::clamp(.5+v,0.,1.),var);
+}
+
+// These are soft preferences within the user's allowed set. A rock shoulder
+// can bridge exposed bedrock and a meadow without extending either across
+// the whole slope. Only the explicitly selected terrain rules use this path.
+struct SurfaceHabitat {
+    double cliff=0, meadow=0, debris=0, soil=0, bank=0, edge=0;
+    SurfaceHabitat()=default;
+    SurfaceHabitat(const PcgSample &s,int rule,double slope,bool shore,double variation) {
+        const auto &c=s.channels;
+        auto sat=[](double v){return std::clamp(v,0.,1.);};
+        const double erosion=std::max(c[12],c[1]);
+        cliff=sat((slope-18.+variation*6.)/28.);
+        debris=sat(std::max({c[10],c[14],.45*c[3]})+.25*erosion);
+        bank=sat(std::max({c[4],.6*c[0],.6*s.sceneMoisture,shore?.85:0.}))*(1.-cliff);
+        soil=sat(std::max(c[13],c[2])+.15*bank)*(1.-cliff);
+        meadow=sat(.6+.4*c[9]-debris*.4-soil*.35-erosion*.35+.3*variation)*(1.-cliff);
+        edge=sat(4.*cliff*(1.-cliff)+.28*bank+.23*meadow+.42*variation);
+        if(rule==8)meadow=std::max(meadow,.85*(1.-cliff));
+        if(rule==9)edge=std::max(edge,.8);
+        if(rule==10)cliff=std::max(cliff,.8);
+        if(rule==11)debris=std::max(debris,.85);
+        if(rule==12)soil=std::max(soil,.85);
+        if(rule==13)bank=std::max(bank,.85);
+    }
+    double cost(Habitat h) const {
+        switch(h) {
+        case Habitat::Grass:return .022*cliff+.006*debris+.004*soil+.002*(1.-meadow);
+        case Habitat::Transition:return .006*(1.-edge)+.004*cliff+.002*debris;
+        case Habitat::Soil:return .0035*(1.-soil)+.013*cliff;
+        case Habitat::Rock:return .007*meadow+.001*(1.-cliff);
+        case Habitat::Gravel:return .004*(1.-std::max(debris,soil))+.004*meadow;
+        case Habitat::Mud:return .012*(1.-bank)+.008*cliff;
+        default:return 0.;
+        }
+    }
+};
+
 QPoint scatterLocation(int gx,int gz,int step,double jitter,uint32_t seed) {
     auto offset=[&](uint32_t salt) {
         const double r=random01(gx,gz,seed+salt);
@@ -1829,7 +1880,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 double preserve=32;
                                 int grassIndex=-1;
                                 std::vector<Habitat> habitatTypes;
-                                std::vector<BlockTone> tones;
+                                std::vector<BlockTone> tones, sides;
+                                std::vector<int> order;
                                 std::vector<bool> natural;
                                 std::vector<QRgb> colors;
                                 double mix=0,patch=0;
@@ -1882,9 +1934,17 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                         if(!custom && name.section('[',0,0)=="minecraft:grass_block")m.grassIndex=j;
                                         m.colors.push_back(c);
                                         m.tones.push_back(BlockTone::match(c,m.rgb));
-                                        m.habitatTypes.push_back(habitat(name));
-                                        m.natural.push_back(!cfg["naturalOnly"].toBool(true) || naturalSurface(name,legacyNaturalList(cfg)));
+                                        m.habitatTypes.push_back(habitat(name,m.rule));
+                                        if(terrainPalette(m.rule) && m.aware)
+                                            m.sides.push_back(custom?m.tones.back():BlockTone::match(surfaceTone(w,name,true),m.rgb));
+                                        m.order.push_back(j);
+                                        m.natural.push_back(!cfg["naturalOnly"].toBool(true) || naturalSurface(name,legacyNaturalList(cfg),m.rule));
                                     }
+                                    // Preserve source slots for weight, biome and explicit colours.
+                                    // Order by identity once, never by the UI row number.
+                                    std::stable_sort(m.order.begin(),m.order.end(),[&](int a,int b){
+                                        return m.top[a].name<m.top[b].name;
+                                    });
                                     if(std::none_of(m.natural.begin(),m.natural.end(),[](bool k){return k;}))
                                         throw std::runtime_error("颜色转方块没有可用的自然方块候选");
                                 }
@@ -1925,6 +1985,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 };
                                 std::vector<std::vector<ColorSample>> halos(paint.size());
                                 std::vector<double> neighborValues;
+                                std::vector<double> scores;
                                 auto smoothColor=[&](int i,int x,int z,const PcgSample &s,double slope,QRgb c,double alpha) {
                                     const auto &m=paint[i];
                                     const int r=m.radius;
@@ -2018,8 +2079,17 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                                 const auto target=BlockTone::match(smoothColor(i,x,z,sample,slope,QRgb(color),mask*sample.mask),m.rgb);
                                                 const bool shore=m.aware && (sample.height<=w.seaLevel+2 || sample.channels[4]>.2 ||
                                                     sample.bed>0 || sample.channels[13]>.65);
-                                                double nearest=1e20,total=0;
-                                                for(int j=0;j<int(m.top.size());++j)if(m.natural[j]) {
+                                                const bool regional=terrainPalette(m.rule) && m.aware;
+                                                const double variation=regional && m.patch>0?
+                                                    patchField(x,z,m.patch*2.5,m.seed+41)*2.-1.:0.;
+                                                const auto habitatAt=regional?SurfaceHabitat(sample,m.rule,slope,shore,variation):SurfaceHabitat{};
+                                                const double exposed=regional?std::clamp((slope-20.)/45.,0.,1.)*.45:0.;
+                                                const bool mix=m.mix>0 && patchProbability(x,z,m.patch,m.seed+37)<m.mix;
+                                                if(mix)scores.resize(m.top.size());
+                                                double nearest=1e20;
+                                                for(int j:m.order) {
+                                                    if(mix)scores[j]=1e20;
+                                                    if(!m.natural[j] || (m.top[j].weight<=0 && (m.group || j)))continue;
                                                     auto tone=m.tones[j];
                                                     if(j==m.grassIndex) {
                                                         auto c=m.colors[j];
@@ -2027,30 +2097,52 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                                         const auto tint=m.biome?World::tintGrass(base,uint8_t(m.biome)):w.grassColor(base,x,z);
                                                         tone=BlockTone::match(qRgb(qBound(0,qRound(tint.x()),255),qBound(0,qRound(tint.y()),255),qBound(0,qRound(tint.z()),255)),m.rgb);
                                                     }
-                                                    double distance=target.distance(tone,m.aware && !m.rgb);
+                                                    double distance=target.distance(tone,m.aware && !m.rgb && !regional);
+                                                    if(regional) {
+                                                        // Exposed sides are visible at grazing angles. Custom swatches
+                                                        // describe the whole block and are never biome tinted.
+                                                        distance=std::lerp(distance,target.distance(m.sides[j]),exposed);
+                                                        if(!m.rgb) {
+                                                            const double dl=target.l-tone.l;
+                                                            // Keep a coherent surface on coloured, sunlit terrain.
+                                                            // An achromatic stone is not an adequate substitute for a
+                                                            // lighter olive swatch just because its lightness is close.
+                                                            const double da=target.a-tone.a,db=target.b-tone.b;
+                                                            const double lightness=.35+.42*habitatAt.meadow;
+                                                            distance+=(1.-exposed)*(.65*(da*da+db*db)-lightness*dl*dl);
+                                                        }
+                                                    }
                                                     if(m.aware) {
-                                                        const double cost=(m.allowArtificial && m.habitatTypes[j]==Habitat::Other)
-                                                            ?0.:habitatCost(m.habitatTypes[j],m.rule,slope,
-                                                            sample.channels[9],sample.channels[14],sample.channels[12],
-                                                            sample.channels[13],sample.channels[6],shore);
+                                                        const auto type=m.habitatTypes[j];
+                                                        double cost=(m.allowArtificial && type==Habitat::Other)
+                                                            ?0.:habitatCost(type,m.rule,slope,sample.channels[9],sample.channels[14],
+                                                                sample.channels[12],sample.channels[13],sample.channels[6],shore);
                                                         if(cost>=1)continue;
+                                                        if(regional && type!=Habitat::Snow && type!=Habitat::Sand)
+                                                            cost=habitatAt.cost(type);
                                                         distance+=cost*(m.rgb?3.:.9);
                                                     }
-                                                    if(m.mix<=0) {
-                                                        if(distance<nearest){nearest=distance;which=j;}
-                                                    } else {
-                                                        double weight=m.top[j].weight;
-                                                        if(!j && weight<=0)weight=1;
-                                                        if(weight<=0)continue;
-                                                        double denom=distance+.008*m.mix*m.mix;
-                                                        double mass=weight/(denom*denom);
-                                                        total+=mass;
-                                                        uint32_t seed=m.seed+uint32_t(j)*101;
-                                                        double r=m.patch>0?patchField(x,z,m.patch,seed):random01(x,z,seed);
-                                                        if(r*total<mass)which=j;
-                                                    }
+                                                    if(mix)scores[j]=distance;
+                                                    if(distance<nearest){nearest=distance;which=j;}
                                                 }
-                                                if(m.mix>0?total<=0:nearest>=1e20)continue;
+                                                if(nearest>=1e20)continue;
+                                                if(mix) {
+                                                    // Relative excess shrinks with blend, even when the closest
+                                                    // candidate itself is a poor match. Capping the window avoids
+                                                    // occasional outliers from a very heavy, unrelated colour.
+                                                    const double scale=m.rgb?3.:1.;
+                                                    const double window=m.mix*(.0025*scale+std::min(.009*scale,nearest*.8));
+                                                    double total=0;
+                                                    for(int j:m.order) {
+                                                        const double gap=scores[j]-nearest;
+                                                        const double falloff=gap<window?1.-gap/window:0.;
+                                                        const double weight=m.top[j].weight;
+                                                        scores[j]=(weight>0?weight:1.)*falloff*falloff;
+                                                        total+=scores[j];
+                                                    }
+                                                    double draw=total*patchProbability(x,z,m.patch,m.seed+101);
+                                                    for(int j:m.order)if((draw-=scores[j])<0){which=j;break;}
+                                                }
                                             } else if (m.total > 0) {
                                                 double r = surfaceSelector(instruction,values,x,z,o.seed,o.patchSize)*m.total;
                                                 for (int j=0; j<int(m.top.size()); ++j) {

@@ -356,6 +356,19 @@ static void polygonWorkflow(Editor &ed,QQuickWindow *window) {
                 auto *picker=graph->findChild<QQuickItem *>("palettePicker");
                 check(palette && group && add && picker && palette->isVisible() &&
                       palette->property("group").toInt()==5,"editable natural palette is visible");
+                check(QMetaObject::invokeMethod(group,"activated",Q_ARG(int,9)),"choose grass and rock");
+                settle();
+                auto *weightEditor=graph->findChild<QQuickItem *>("candidateWeight");
+                check(palette->property("effectiveRule").toInt()==9 && palette->property("landformAware").toBool() &&
+                      !palette->property("excluded").toInt() && weightEditor,"grass and rock resolves a full natural group");
+                palette->setProperty("selected",2);
+                check(QMetaObject::invokeMethod(weightEditor,"valueEdited",Q_ARG(int,450),Q_ARG(bool,false)),
+                      "edit the transition block weight");
+                settle();
+                check(palette->property("group").toInt()==6 && palette->property("rule").toInt()==9 &&
+                      weightEditor->property("value").toInt()==450,"custom weight and rule reach the material graph");
+                ed.undo();settle();ed.undo();settle();
+                check(ed.world().creation==beforePalette,"undo both preset and weight change");
                 check(QMetaObject::invokeMethod(group,"activated",Q_ARG(int,1)),"choose alpine palette");
                 settle();
                 check(ed.world().creation!=beforePalette && palette->property("group").toInt()==1,

@@ -113,14 +113,14 @@ struct BlockTone {
         return .72*dl*dl+da*da+db*db+1.75*loss*loss+cross*cross/(.001+saturation);
     }
 };
-inline QRgb surfaceTone(const World &w,const QString &name) {
+inline QRgb surfaceTone(const World &w,const QString &name,bool side=false) {
     static const QHash<QString,QRgb> defaults{{"stone",0x818181},{"grass_block",0x749747},{"sand",0xdecf97},
         {"dirt",0x856044},{"gravel",0x887f7b},{"terracotta",0x9e6347},{"sandstone",0xd9ca9b},
         {"red_sand",0xc46e30},{"red_terracotta",0x913b2e},{"orange_terracotta",0xb05429},
         {"obsidian",0x191126},{"snow_block",0xf5fbfe},{"stone_bricks",0x79797b},{"oak_planks",0xa68654},
         {"andesite",0x898989},{"granite",0x956858},{"diorite",0xbcbcbc},{"basalt",0x535159},
         {"clay",0x9da5af},{"moss_block",0x566e31},{"mud",0x403b40},{"podzol",0x6f4926},
-        {"coarse_dirt",0x79583f},{"tuff",0x6c6d65},{"deepslate",0x48484e},{"calcite",0xdedfdc},
+        {"coarse_dirt",0x79583f},{"mossy_cobblestone",0x6b745b},{"tuff",0x6c6d65},{"deepslate",0x48484e},{"calcite",0xdedfdc},
         {"packed_mud",0x8e674d},{"rooted_dirt",0x90684b},{"blackstone",0x2d262d},
         {"gray_terracotta",0x3d302c},{"brown_terracotta",0x502f20},{"light_gray_terracotta",0x8a6b5e},
         {"red_sandstone",0xb75d24},{"smooth_basalt",0x49494f}};
@@ -132,7 +132,7 @@ inline QRgb surfaceTone(const World &w,const QString &name) {
     auto model=w.assets->model(found->defaults);
     if(!model || model->fallback)return fallback;
     const auto &atlas=w.assets->atlas;
-    for(const auto &f:model->faces)if(f.normal.y()>.95f) {
+    for(const auto &f:model->faces)if(side?std::abs(f.normal.y())<.05f:f.normal.y()>.95f) {
         QVector3D sum;int count=0;
         for(int i=0;i<8;++i)for(int j=0;j<8;++j){
             auto uv=f.uv[0]+(f.uv[1]-f.uv[0])*((i+.5f)/8)+(f.uv[3]-f.uv[0])*((j+.5f)/8);

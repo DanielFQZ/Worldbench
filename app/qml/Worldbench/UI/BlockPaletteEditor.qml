@@ -24,6 +24,8 @@ ColumnLayout {
     function isNatural(id) {
         const natural = groups[5] || []
         const key = id.split("[")[0].split(":").pop()
+        if (!limitedList && effectiveRule >= 7 && effectiveRule <= 13 &&
+                ["mossy_cobblestone","minecraft:mossy_cobblestone"].includes(id.split("[")[0])) return true
         return natural.some((e,i) => (!limitedList || i < 21) && e.block.split(":").pop() === key)
     }
     readonly property int excluded: (!groups[5] || (!naturalOnly && (!landformAware || !implicitRule))) ? 0 :
@@ -60,6 +62,12 @@ ColumnLayout {
         if (!value.trim()) change(-1, false)
         else if (/^[a-fA-F0-9]{6}$/.test(s)) change(parseInt(s, 16), false)
     }
+    function changeWeight(weight) {
+        if (!entries.length || weight === (entry.weight ?? 1)) return
+        const rows = entries.slice()
+        rows[current] = Object.assign({}, entry, {weight:weight})
+        customize(rows)
+    }
     function change(rgb, remove) {
         if (!entries.length || (remove && entries.length < 2)) return
         const rows = entries.slice()
@@ -78,7 +86,9 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         model: [qsTr("沿用地表输出"), qsTr("高山岩石"), qsTr("湿地草甸"), qsTr("火山岩土"),
-                qsTr("沙土与砂岩"), qsTr("综合自然地貌"), qsTr("自定义候选组")]
+                qsTr("沙土与砂岩"), qsTr("综合自然地貌"), qsTr("自定义候选组"),
+                qsTr("自动自然地貌"), qsTr("草甸"), qsTr("草岩交界"), qsTr("山岩"),
+                qsTr("碎石坡"), qsTr("裸土沉积"), qsTr("湿岸")]
         currentIndex: root.group
         onActivated: i => root.choose(i)
     }
@@ -163,5 +173,12 @@ ColumnLayout {
             enabled: root.entry.color !== undefined
             onClicked: root.change(-1,false)
         }
+    }
+    CandidateWeightEditor {
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        enabled: root.entries.length > 0
+        weight: root.entry.weight ?? 1
+        onEdited: weight => root.changeWeight(weight)
     }
 }

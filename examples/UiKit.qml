@@ -48,6 +48,11 @@ WB.WorkbenchWindow {
         }
         WB.BlockPaletteEditor {
             id: samplePalette
+            group: 9
+            groups: ({
+                5: [{block:"minecraft:stone"},{block:"minecraft:grass_block"},{block:"minecraft:tuff"}],
+                9: [{block:"minecraft:grass_block"},{block:"minecraft:mossy_cobblestone",weight:.45},{block:"minecraft:tuff"}]
+            })
             Layout.fillWidth: true
             outputBlocks: [{block:"minecraft:stone"},{block:"minecraft:grass_block"}]
             landformAware: true

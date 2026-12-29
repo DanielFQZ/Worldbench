@@ -197,7 +197,7 @@ QJsonArray pcgNodeCatalog() {
                              {"parameters", s.defaults}});
         if(type=="color_blocks") {
             QJsonArray groups;
-            for(int j=0;j<6;++j)groups.append(paletteEntries({{"paletteGroup",j}}));
+            for(int j=0;j<=lastPaletteGroup;++j)groups.append(paletteEntries({{"paletteGroup",j}}));
             auto item=a.last().toObject();
             item["palettes"]=groups;
             a.replace(a.size()-1,item);
@@ -275,13 +275,13 @@ static bool compileGraphDepth(const PcgGraph &g, PcgPlan &plan, QString &error, 
                 return !p.contains(key) || (p[key].toInt(-1)>=0 && p[key].toInt()<=max);
             };
             const int rule=p["habitatRule"].toInt(-1'000);
-            if(p.contains("habitatRule") && rule!=-1 && rule!=0 && rule!=2 && rule!=4)
+            if(p.contains("habitatRule") && rule!=-1 && rule!=0 && rule!=2 && rule!=4 && !terrainPalette(rule))
                 return fail("地貌规则无效");
             if((p.contains("legacyNatural") && !p["legacyNatural"].isBool()) ||
                (p.contains("inheritedRule") && !p["inheritedRule"].isBool()) ||
-               (p["inheritedRule"].toBool() && rule!=2 && rule!=4))
+               (p["inheritedRule"].toBool() && rule!=2 && rule!=4 && !terrainPalette(rule)))
                 return fail("地貌规则无效");
-            if(!integer("paletteGroup",6) || !integer("metric",1) || !integer("smoothRadius",3) ||
+            if(!integer("paletteGroup",lastPaletteGroup) || !integer("metric",1) || !integer("smoothRadius",3) ||
                 (p.contains("landformAware") && !p["landformAware"].isBool()) ||
                 (p.contains("preserveSlope") && (p["preserveSlope"].toDouble(-1)<0 || p["preserveSlope"].toDouble()>90)))
                 return fail("方块候选组、距离算法或保边参数无效");
@@ -305,7 +305,7 @@ static bool compileGraphDepth(const PcgGraph &g, PcgPlan &plan, QString &error, 
                 if(!weight.isUndefined() && (!weight.isDouble() || !std::isfinite(weight.toDouble()) ||
                    weight.toDouble()<0 || weight.toDouble()>1e9))
                     return fail("输出候选权重须为非负有限数值");
-                if(!p["naturalOnly"].toBool(true) || naturalSurface(name,legacyNaturalList(p)))usable=true;
+                if(!p["naturalOnly"].toBool(true) || naturalSurface(name,legacyNaturalList(p),paletteRule(p)))usable=true;
             }
             if(p["paletteGroup"].toInt()==6 && !usable)return fail("当前候选组中没有可用的自然方块");
         }

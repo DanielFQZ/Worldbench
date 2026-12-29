@@ -524,8 +524,8 @@ bool decodeProjectMetadata(const QJsonObject &o, World &world, QString &error, P
         if (std::any_of(w.creation.volumes.begin(), w.creation.volumes.end(),
                         [](const auto &v) { return !v.polygon.empty(); }))
             stamp = projectDigest(stamp + "/volume-polygon-v1");
-        // v4 used rounded slope inside colour graphs and the old palette distance.
-        if (stamp.size()==32) cache = paintFile(projectDigest(stamp + "/surface-color-v5"));
+        // Earlier paint tiles used order-dependent colour mixing and old terrain rules.
+        if (stamp.size()==32) cache = paintFile(projectDigest(stamp + "/surface-color-v6"));
     }
     const size_t paletteCount=w.palette.size();
     const bool reused=restorePaint(w,cache);

@@ -82,14 +82,16 @@ inline void smoothCatchment(const Op &o,const Grid &src,Grid &dst,int radius,boo
 // a uniform incline. Integrate the released volume along each run,
 // including material crossing the break in grade onto the apron.
 inline void rockfall(const Op &o,const GridMetric &metric,const Grid *hard,const Grid *deposit,
-                     Grid &mobile,Grid &delta,double reach,double repose,double exposure,double retention,
-                     double duration,double dilation) {
+                     Grid &mobile,Grid &delta,Grid &surfaceStock,double reach,double repose,
+                     double exposure,double retention,double duration,double dilation) {
     const double rise=metric.scale.rise;
     const double dx=metric.scale.dx,dz=metric.scale.dz;
     const double critical=std::max(1.,repose*rise);
+    // Both scratch grids are consumed even when the fan is sub-pixel.
+    std::fill(surfaceStock.begin(),surfaceStock.end(),0.f);
+    std::fill(delta.begin(),delta.end(),0.f);
     if(exposure<=0 || reach<3.*std::max(dx,dz))return;
     const auto &src=*o.src;
-    std::fill(delta.begin(),delta.end(),0.f);
     auto scan=[&](int x,int z,int ax,int az) {
         const int columns=ax==0?o.h:ax>0?o.w-x:x+1;
         const int rows=az==0?o.w:az>0?o.h-z:z+1;
@@ -121,7 +123,7 @@ inline void rockfall(const Op &o,const GridMetric &metric,const Grid *hard,const
             // mantles the lower source. Increase its reach until the toe
             // enters a closed basin or an uphill segment.
             const double glide=1.3+3.48*momentum+3.*sq(slopeFoot)+
-                dilation*(13.+4.*momentum);
+                dilation*(13.+4.*momentum+1.7*exposure);
             int last=toe;
             while(last+1<n && last<toe+glide*span && open(last+1) &&
                   grade(last)>=-.08 && grade(last)<repose*rise)++last;
@@ -130,9 +132,13 @@ inline void rockfall(const Op &o,const GridMetric &metric,const Grid *hard,const
             // Keep at least one source even on short, strongly dilating
             // slopes. The receiving wedge must stay inside the open run.
             const int head=std::max(top+1,toe-int(std::round(span*(1.+7.*dilation))));
+            // As the fan dilates, spread the same released volume across
+            // the lower cliff and apron instead of piling it at the toe.
+            const double backShape=std::max(.5,1.5-6.0*dilation);
+            const double frontShape=std::max(1.25,2.55-4.*dilation-.65*sq(slopeFoot));
             auto weight=[&](int i) {
                 const double away=(i-toe)*pitch/reach;
-                const double shape=away<0?1.5:std::max(1.25,2.55-2.*dilation-.65*sq(slopeFoot));
+                const double shape=away<0?backShape:frontShape;
                 return std::pow(unit(1.-std::abs(away)/(away<0?1.+7.*dilation:glide)),shape)*
                        metric.weight(idx(i))*unit(readAt(o.mask,idx(i),1));
             };
@@ -145,18 +151,26 @@ inline void rockfall(const Op &o,const GridMetric &metric,const Grid *hard,const
             const double depth=exposure*activity*reach/rise*unit(sum/span);
             const double skin=std::min(.08,.65*dilation);
             const double release=std::max(.5,1.-dilation);
+            // A long active run clears loose material from the crest.
+            // Use relative travel along the cliff, independent of grid pitch.
+            const double clearing=std::min(2.75,.03+.32*sq(sq(exposure)));
+            const double bias=std::min(.7,5.4*dilation);
             double total=0;
             for(int i=top;i<head;++i) {
                 const int k=idx(i);
                 const double t=(i-top)/double(head-top);
                 // Intense fracture lays a broader apron back up the lower
                 // face. A steep cliff and a short-lived slip stay local.
-                const double exposed=.15+.85*std::sin(turn*.5*t);
+                // Cap the downhill taper by available material. A
+                // negative cut would create debris on an exposed face.
+                const double exposed=std::max(0.,.15+.85*std::sin(turn*.5*t)+bias*(.5-t));
                 const double cut=depth*exposed*unit(readAt(o.mask,k,1))*(1.-unit(readAt(hard,k)));
                 total+=cut*metric.weight(k);
                 // Only the detached share moves. The rest is loose
                 // material on the source, not a second height addition.
-                mobile[k]+=float(skin*cut);
+                const double trapped=std::lerp(.03,1.4,ease(t/clearing));
+                surfaceStock[k]+=float(trapped*release*cut);
+                mobile[k]+=float(std::min(1.-release,skin*trapped)*cut);
                 delta[k]-=float(cut*release);
             }
             for(int i=head;i<=last;++i) {
@@ -405,7 +419,7 @@ inline void weather(const Op &o,const GridMetric &metric,const Grid *hard) {
         const double looseness=unit(std::max(0.,porosity)*5.)*ease((production-.3)/.35);
         const double exposure=std::min(2.,.30*production*strength*
             std::sqrt(double(duration))*ease(duration/9.)*(1.+1.9*looseness));
-        rockfall(o,metric,hard,deposit,mobile,delta,reach,repose,exposure,retention,
+        rockfall(o,metric,hard,deposit,mobile,delta,capture,reach,repose,exposure,retention,
                  duration,.65*looseness*std::max(0.,porosity));
         if(o.stop.load())return;
         // The fan storage now holds the immobile bed. A fraction of the
@@ -415,7 +429,7 @@ inline void weather(const Op &o,const GridMetric &metric,const Grid *hard) {
             if((i&16383)==0 && o.stop.load())return;
             const double net=std::max(0.,double(o.out[i]-(*o.src)[i]));
             const double settled=std::min(double(mobile[i]),net);
-            const double exposed=std::max(0.,-double(delta[i]));
+            const double exposed=std::min(double(capture[i]),1.4*std::max(0.,-double(delta[i])));
             // Keep a shallow veneer where the same slide lowered the
             // bed. It is included in the existing inventory.
             const double veneer=std::min(double(mobile[i])-settled,exposed*looseness*.055);

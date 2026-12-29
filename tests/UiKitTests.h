@@ -28,6 +28,10 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                 WB.BlockPaletteEditor {
                     id: samplePalette
                     objectName: "standaloneBlockPalette"
+                    groups: ({
+                        5: [{block:"minecraft:stone"},{block:"minecraft:grass_block"}],
+                        9: [{block:"minecraft:mossy_cobblestone"},{block:"minecraft:grass_block"}]
+                    })
                     width: 195
                     outputBlocks: [{block:"minecraft:stone"},{block:"minecraft:grass_block"}]
                     landformAware: true
@@ -238,6 +242,36 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
               palettePanel->property("effectiveRule").toInt()==4,"independent desert rule in narrow palette");
         check(QMetaObject::invokeMethod(resetRule,"click") && palettePanel->property("rule").toInt()==-1 &&
               palettePanel->property("effectiveRule").toInt()==0,"restore group defaults without clearing swatches");
+        auto *groupBox=standalone->findChild<QQuickItem *>("paletteGroupBox");
+        auto *weight=standalone->findChild<QQuickItem *>("candidateWeight");
+        auto *resetWeight=standalone->findChild<QQuickItem *>("resetCandidateWeight");
+        check(groupBox && groupBox->property("count").toInt()==14 && weight && resetWeight &&
+              QMetaObject::invokeMethod(groupBox,"activated",Q_ARG(int,9)) &&
+              palettePanel->property("effectiveRule").toInt()==9 && !palettePanel->property("excluded").toInt(),
+              "grass and rock accepts mossy cobblestone");
+        palettePanel->setWidth(168);
+        palettePanel->setScale(1.25);
+        // This standalone component is not necessarily attached to a
+        // rendered window. Settle both layout levels before testing geometry.
+        for (int pass=0;pass<3;++pass) {
+            QCoreApplication::processEvents();
+            palettePanel->ensurePolished();
+            weight->parentItem()->ensurePolished();
+            weight->ensurePolished();
+        }
+        check(weight->width()>=80,"narrow panel retains a usable weight field");
+        check(resetWeight->mapToItem(palettePanel,{resetWeight->width(),0}).x()<=169,
+              "weight reset button fits the narrow panel");
+        check(QMetaObject::invokeMethod(weight,"valueEdited",Q_ARG(int,350),Q_ARG(bool,true)) &&
+              palettePanel->property("group").toInt()==9,"scrubbing does not publish intermediate values");
+        check(QMetaObject::invokeMethod(weight,"valueEdited",Q_ARG(int,350),Q_ARG(bool,false)) &&
+              palettePanel->property("group").toInt()==6 && palettePanel->property("rule").toInt()==9 &&
+              palettePanel->property("implicitRule").toBool() && weight->property("value").toInt()==350,
+              "a candidate weight edit preserves the inherited transition rule");
+        check(QMetaObject::invokeMethod(resetWeight,"click") && weight->property("value").toInt()==1000,
+              "restore default candidate weight");
+        check(QMetaObject::invokeMethod(resetRule,"click") && palettePanel->property("excluded").toInt()==1,
+              "general rule excludes transition-only blocks");
         auto *mappingIcon=standalone->findChild<QQuickItem *>("standaloneMappingGlyph");
         check(mappingIcon && !mappingIcon->property("outline").toString().isEmpty(),"standalone material glyph");
         mappingIcon->setProperty("kind","output_water_depth");
