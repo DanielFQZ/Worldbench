@@ -1,4 +1,5 @@
 #include "Editor.h"
+#include "core/SceneSurface.h"
 #include <QBuffer>
 #include <QtConcurrent>
 #include <QBitArray>
@@ -266,6 +267,7 @@ QString Editor::requestAssetThumbnail(const QString &id, const QString &key) {
                 payload.creation.assets.back().parts.clear();
                 break;
             }
+        for(const auto &m:m_world.creation.mappings)if(m.id==id)payload.creation.mappings.push_back(m);
         for (const auto &style : m_world.creation.riverProfiles)
             if (style.id == id) {payload.creation.riverProfiles.push_back(style); break;}
         if (payload.creation.assets.empty() && payload.creation.riverProfiles.empty()) {
@@ -277,7 +279,7 @@ QString Editor::requestAssetThumbnail(const QString &id, const QString &key) {
                 for (const auto &t : m_world.heights.instances)
                     if (t.id == id) { payload.heights.instances.push_back(t); break; }
         }
-        if (payload.creation.assets.empty() && payload.creation.riverProfiles.empty() && payload.creation.graphs.empty() &&
+        if (payload.creation.mappings.empty() && payload.creation.assets.empty() && payload.creation.riverProfiles.empty() && payload.creation.graphs.empty() &&
             payload.heights.instances.empty()) return {};
     }
     m_pendingThumbnails.insert(cacheKey);
@@ -317,6 +319,18 @@ QString Editor::renderLibraryThumbnail(const wb::World &world, const QString &id
     image.fill(QColor("#20282a"));
     QPainter painter(&image);
     painter.scale(density, density);
+    for(const auto &mapping:world.creation.mappings)if(mapping.id==id) {
+        auto list=mapping.parameters["candidates"].toArray();
+        int n=std::min(8,int(list.size()));
+        for(int i=0;i<n;++i) {
+            const auto row=list[i*list.size()/n].toObject();
+            const auto tone=wb::surfaceTone(world,row["block"].toString());
+            const auto swatch=row["color"].toInt(int(tone & 0xffffff));
+            const int x=i*image.width()/n,w=(i+1)*image.width()/n-x;
+            painter.fillRect(x,0,w,image.height()/2,QColor::fromRgb(swatch));
+            painter.fillRect(x,image.height()/2,w,image.height(),QColor::fromRgb(tone));
+        }
+    }
     for (const auto &p:world.creation.riverProfiles) if (p.id==id) {
         const double dx=144./(p.width+2*p.bank),dy=68./(p.depth+p.bedLayers);
         for (int i=-p.bank;i<p.width+p.bank;++i) {

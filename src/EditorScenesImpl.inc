@@ -41,6 +41,7 @@ QSet<QString> sceneDependencies(const wb::World &w) {
     for (const auto &g : w.creation.graphs)
         if (ids.contains(g.id))
             for (const auto &a : wb::scatterReferences(g)) ids << a;
+    for(const auto &g:w.creation.graphs)for(const auto &ref:wb::mappingReferences(g))ids << ref;
     ids.remove(QString{});
     return ids;
 }
@@ -208,6 +209,7 @@ QJsonObject Editor::sceneRecord(const wb::World &world,const QJsonObject &entrie
     for (const auto &a : world.creation.assets) link(a.id);
     for (const auto &a : world.creation.graphs) link(a.id);
     for (const auto &a : world.creation.pcgAssets) link(a.id);
+    for(const auto &m:world.creation.mappings)link(m.id);
     for (const auto &a : world.creation.riverProfiles) link(a.id);
     for (const auto &a : world.heights.instances)
         if (!a.libraryOnly && !a.librarySourceId.isEmpty() && a.draft.isEmpty()) link(a.librarySourceId);
@@ -247,6 +249,7 @@ bool Editor::resolveSceneLinks(SceneBook &book, wb::World &w, QString &error) {
         rename(w.creation.assets);
         rename(w.creation.graphs);
         rename(w.creation.pcgAssets);
+        rename(w.creation.mappings);
         rename(w.creation.riverProfiles);
         // Keep the exact version read on the worker. A later catalog refresh
         // cannot turn an intervening write into a trusted revision.
@@ -267,6 +270,7 @@ bool Editor::resolveSceneLinks(SceneBook &book, wb::World &w, QString &error) {
             }
         };
         merge(w.creation.graphs,payload.creation.graphs);
+        merge(w.creation.mappings,payload.creation.mappings);
         merge(w.creation.riverProfiles,payload.creation.riverProfiles);
         merge(w.creation.pcgAssets,payload.creation.pcgAssets);
         merge(w.creation.assets,payload.creation.assets);
@@ -276,6 +280,15 @@ bool Editor::resolveSceneLinks(SceneBook &book, wb::World &w, QString &error) {
         }
         merge(w.creation.caveMarkers,payload.creation.caveMarkers);
     }
+    // Other scenes may still contain an unused cache of an explicitly
+    // removed project asset. Never carry it into a new project on Save As.
+    const auto references=sceneDependencies(w);
+    std::erase_if(w.creation.mappings,[&](const auto &m) {
+        if (!links.contains(m.id) || entries.contains(m.id) || references.contains(m.id)) return false;
+        w.creation.assetFolders.remove(m.id);
+        return true;
+    });
+    changed |= wb::resolveMappings(w.creation);
     if (!changed) return true;
     if (!wb::validateCreation(w.creation,error) || !wb::validateTerrain(w.heights.instances,error)) return false;
     w.refreshTerrainCells();
@@ -533,8 +546,10 @@ bool Editor::sceneUse(const QSet<QString> &ids, QStringList *users, QString &rea
         wb::World payload;
         if (!content.load(it.key(),payload,reason)) return true;
         bool used=false;
-        for (const auto &g:payload.creation.graphs)
-            for (const auto &ref:wb::scatterReferences(g)) if (ids.contains(ref)) used=true;
+        for(const auto &g:payload.creation.graphs) {
+            for(const auto &ref:wb::scatterReferences(g))if(ids.contains(ref))used=true;
+            for(const auto &ref:wb::mappingReferences(g))if(ids.contains(ref))used=true;
+        }
         for (const auto &a:payload.creation.pcgAssets)
             if (ids.contains(a.volume.graphId)) used=true;
         if (used) {

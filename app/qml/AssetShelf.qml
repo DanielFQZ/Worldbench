@@ -8,6 +8,7 @@ Rectangle {
     id:root
     property var viewport
     property var docking
+    property var mappingTarget:null
     function viewPoint(item,mouse) {
         // Stay in logical coordinates while the drawer moves. Floating
         // windows still need the cross-screen conversion.
@@ -189,7 +190,7 @@ Rectangle {
         }
         return undefined
     }
-    readonly property var kinds:["open","closed","terrain","riverProfile","graph","material","range","materialRange"].concat(scope==="project"?["scene"]:[])
+    readonly property var kinds:["open","closed","terrain","riverProfile","graph","material","range","materialRange"].concat(scope==="project"?["scene","mapping"]:[])
     property var filters:[]
     function toggleFilter(kind){
         filters=filters.includes(kind)?filters.filter(k=>k!==kind):filters.concat([kind])
@@ -233,6 +234,10 @@ Rectangle {
             root.terrainFolder=""
         }
     }
+    MappingCreateDialog {
+        id:mappingDialog
+        onCreated:id=>{root.locate(id);root.editorRequested(id)}
+    }
     WorkbenchMenu {
         id:createMenu;objectName:"assetCreateMenu"
         ContextAction {glyph:"scene";enabled:included;included:root.scope==="project";objectName:"createSceneAction";text:qsTr("新建场景…");onTriggered:editor.requestNewScene(root.folder||"")}
@@ -249,8 +254,12 @@ Rectangle {
         ContextAction {glyph:"closed";text:qsTr("新建封闭结构");onTriggered:root.created(editor.structureEditor.create(qsTr("新建封闭结构"),"closed"))}
         ContextAction {glyph:"graph";text:qsTr("新建 PCG 图");onTriggered:root.graphRequested(false)}
         ContextAction {glyph:"material";text:qsTr("新建地表材质");onTriggered:root.graphRequested(true)}
+        ContextAction {glyph:"mapping";objectName:"createMappingAction";included:root.scope==="project";enabled:included&&!editor.commandBusy
+            text:qsTr("新建颜色映射…");onTriggered:mappingDialog.start({folder:root.folder||""})}
         ContextAction {glyph:"river";objectName:"createRiverProfileAction";text:qsTr("新建河道截面");onTriggered:{const id=editor.createRiverProfile(root.folder||"",{});if(id)root.editorRequested(id)}}
         MenuSeparator {}
+        ContextAction {glyph:"mapping";objectName:"importMappingAction";included:root.scope==="project";enabled:included&&!editor.commandBusy
+            text:qsTr("从 WP 色表创建映射…");onTriggered:mappingDialog.convert(root.folder||"")}
         ContextAction {glyph:qsTr("输入");objectName:"importAssetAction";text:qsTr("导入资产…");onTriggered:root.importRequested()}
     }
     Dialog {id:folderMove;width:360;title:qsTr("移动文件夹");parent:Overlay.overlay;anchors.centerIn:parent;modal:true;standardButtons:Dialog.Ok|Dialog.Cancel
@@ -282,7 +291,7 @@ Rectangle {
         color: Theme.panel; border.color: Theme.border; radius: 3
         Text {
             id: tipText; x: 8; y: 6; width: parent.width - 16; wrapMode: Text.Wrap; color: Theme.text
-            text: root.tooltipCard ? root.tooltipCard.modelData.name + (root.tooltipCard.isScene || root.tooltipCard.modelData.isFolder ? qsTr(" · 双击打开，右键管理") : root.viewport ? qsTr(" · 双击编辑，拖入地表放置") : qsTr(" · 双击编辑")) : ""
+            text: root.tooltipCard ? root.tooltipCard.modelData.name + (root.tooltipCard.isMapping ? qsTr(" · 双击编辑，拖到颜色转方块节点引用") : root.tooltipCard.isScene || root.tooltipCard.modelData.isFolder ? qsTr(" · 双击打开，右键管理") : root.viewport ? qsTr(" · 双击编辑，拖入地表放置") : qsTr(" · 双击编辑")) : ""
         }
     }
     property bool expanded:false
@@ -326,7 +335,7 @@ Rectangle {
     signal importRequested()
     signal graphRequested(bool material)
     function kindName(kind) {
-        return ({scene:qsTr("场景"),graph:qsTr("PCG 范围"),range:qsTr("PCG 范围预设"),materialRange:qsTr("地表材质范围预设"),open:qsTr("开放结构"),closed:qsTr("封闭结构"),material:qsTr("地表材质"),terrain:qsTr("地形实例"),riverProfile:qsTr("河道截面")})[kind] || kind
+        return ({mapping:qsTr("颜色映射"),scene:qsTr("场景"),graph:qsTr("PCG 范围"),range:qsTr("PCG 范围预设"),materialRange:qsTr("地表材质范围预设"),open:qsTr("开放结构"),closed:qsTr("封闭结构"),material:qsTr("地表材质"),terrain:qsTr("地形实例"),riverProfile:qsTr("河道截面")})[kind] || kind
     }
     color:Theme.window
     property string saveId:""
@@ -364,11 +373,16 @@ Rectangle {
         MenuSeparator {}
         ContextAction{glyph:"search";text:qsTr("查看项目内引用");enabled:included;included:root.scope==="project";onTriggered:{referenceDialog.users=editor.projectAssetReferences(assetMenu.assetId);referenceDialog.open()}}
         ContextAction{glyph:"copy";text:qsTr("复制并替换选中实例…");enabled:included;included:root.scope==="project" && ["assets","terrains","graphs"].includes(assetMenu.collection);onTriggered:root.changeScene("detach")}
+        ContextAction{glyph:"copy";text:qsTr("另存副本…");included:assetMenu.collection==="mappings";enabled:included&&!editor.commandBusy
+            onTriggered:{
+                const a=editor.colorMappings(assetMenu.assetId).find(m=>m.id===assetMenu.assetId)
+                if(a)mappingDialog.start({parameters:a.parameters,folder:root.entries.find(row=>row.id===a.id)?.folder||""},a.name+" · "+qsTr("副本"))
+            }}
         ContextAction{glyph:"edit";text:assetMenu.collection==="terrains"?qsTr("编辑源资产"):qsTr("编辑资产");onTriggered:root.editorRequested(assetMenu.assetId)}
         ContextAction{glyph:"terrain";text:qsTr("编辑当前实例");included:assetMenu.collection==="terrains" && !!editor.terrainDetails.link && editor.terrainDetails.link.id===assetMenu.assetId && !editor.terrainDetails.libraryOnly
             enabled:included;onTriggered:editor.terrainWorkspaceRequested(editor.terrainDetails.id,false)}
         ContextAction{glyph:qsTr("输出");text:qsTr("导出资产…");onTriggered:{root.saveId=assetMenu.assetId;saveAsset.currentFolder=editor.dialogFolder("assetPresetSave");saveAsset.open()}}
-        ContextAction{text:editor.libraryScope==="shared"?qsTr("复制到项目资产"):qsTr("复制到共享素材库");enabled:editor.libraryScope!=="shared"||!!editor.projectContentPath;onTriggered:editor.copyLibraryAsset(assetMenu.assetId,editor.libraryScope==="shared"?"project":"shared")}
+        ContextAction{included:assetMenu.collection!=="mappings";text:editor.libraryScope==="shared"?qsTr("复制到项目资产"):qsTr("复制到共享素材库");enabled:included&&(editor.libraryScope!=="shared"||!!editor.projectContentPath);onTriggered:editor.copyLibraryAsset(assetMenu.assetId,editor.libraryScope==="shared"?"project":"shared")}
         ContextAction{glyph:"folder";text:qsTr("在资源管理器中打开");onTriggered:editor.revealLibraryPath("",assetMenu.assetId)}
         MenuSeparator {}
         ContextAction{glyph:"trash";text:qsTr("删除…");onTriggered:root.askDelete(assetMenu.assetId,"")}
@@ -558,6 +572,7 @@ Rectangle {
                 delegate:Rectangle {
                     id:card;required property var modelData;objectName:"libraryCard-"+modelData.id
                     readonly property bool isScene:modelData.kind==="scene"
+                    readonly property bool isMapping:modelData.kind==="mapping"
                     readonly property bool selected:!modelData.isFolder && (isScene ? modelData.id===root.selectedScene : modelData.id===root.selectedId)
                     width:140;height:132;radius:3
                     color:selected?(drag.hovered?Theme.selectionHover:Theme.selection):(drag.hovered?Theme.hover:Theme.panel)
@@ -606,7 +621,7 @@ Rectangle {
                         Item {
                             width:parent.width;height:16
                             WorkbenchGlyph {anchors.verticalCenter:parent.verticalCenter;width:14;height:14;kind:card.modelData.isFolder?"folder":card.modelData.kind;ink:Theme.accent}
-                            Text {leftPadding:19;anchors.verticalCenter:parent.verticalCenter;text:card.isScene ? (card.modelData.active?qsTr("当前 · "):"")+(card.modelData.startup?qsTr("默认 · "):"")+qsTr("场景") :card.modelData.isFolder?qsTr("文件夹"):root.kindName(card.modelData.kind)+(card.modelData.kind==="riverProfile"?" · "+card.modelData.width+qsTr(" 格"):card.modelData.collection==="graphs"?"":" · "+card.modelData.width+" × "+card.modelData.height+" × "+card.modelData.depth);width:parent.width;elide:Text.ElideRight;color:Theme.muted;font.pixelSize:10}
+                            Text {leftPadding:19;anchors.verticalCenter:parent.verticalCenter;text:card.isScene ? (card.modelData.active?qsTr("当前 · "):"")+(card.modelData.startup?qsTr("默认 · "):"")+qsTr("场景") :card.modelData.isFolder?qsTr("文件夹"):root.kindName(card.modelData.kind)+(card.modelData.kind==="riverProfile"?" · "+card.modelData.width+qsTr(" 格"):(card.isMapping||card.modelData.collection==="graphs")?"":" · "+card.modelData.width+" × "+card.modelData.height+" × "+card.modelData.depth);width:parent.width;elide:Text.ElideRight;color:Theme.muted;font.pixelSize:10}
                         }
                     }
                     MouseArea {
@@ -634,7 +649,7 @@ Rectangle {
                         onPositionChanged:function(mouse){
                             if(!pressedButtons) root.tooltipCard=card
                             if(!root.dragCancelled&&(pressedButtons&Qt.LeftButton)&&Math.hypot(mouse.x-startPoint.x,mouse.y-startPoint.y)>8){dragging=true;root.dragActive=true}
-                            if(dragging&&!root.dragCancelled&&root.viewport&&!card.isScene&&!card.modelData.isFolder){let p=root.viewPoint(drag,mouse);root.dragTo(card.modelData.id,p)}
+                            if(dragging&&!root.dragCancelled&&root.viewport&&!card.isScene&&!card.isMapping&&!card.modelData.isFolder){let p=root.viewPoint(drag,mouse);root.dragTo(card.modelData.id,p)}
                         }
                         onReleased:function(mouse){
                             const shouldDrop=dragging&&!root.dragCancelled
@@ -649,6 +664,10 @@ Rectangle {
                             dragging=false;root.dragActive=false
                             if(card.isScene){if(shouldDrop&&dropFolder!==undefined)editor.editProjectScene(assetId,"move",dropFolder);return}
                             if(shouldDrop&&dropFolder!==undefined){if(root.viewport)root.viewport.clearAssetPreview();if(sourceFolder!==undefined){editor.renameAssetFolder(sourceFolder,(dropFolder?dropFolder+"/":"")+sourceFolder.split("/").pop())}else editor.moveLibraryAsset(assetId,dropFolder);return}
+                            if(card.isMapping){
+                                if(shouldDrop && root.mappingTarget) root.mappingTarget.dropMapping(assetId,mapToGlobal(mouse.x,mouse.y))
+                                return
+                            }
                             if(shouldDrop&&root.viewport&&sourceFolder===undefined){if(inside){root.viewport.forceActiveFocus();root.viewport.dropAsset(assetId,p.x,p.y)}else root.viewport.clearAssetPreview()}
                         }
                         onCanceled:{dragging=false;root.dragActive=false;if(root.viewport)root.viewport.clearAssetPreview()}

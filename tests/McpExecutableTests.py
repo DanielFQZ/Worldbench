@@ -772,7 +772,69 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
                 mutate("terrain_instance", {"id":terrain_id,"changes":changes})
             command("project_save")
             original_scene=ready()["scene_id"]
+            def mapping_info(key):
+                return next(m for m in ready()["creation"]["mappings"] if m["id"]==key)
+            def linked(key):
+                return [n["parameters"] for g in ready()["creation"]["graphs"] for n in g["nodes"]
+                        if n["parameters"].get("mappingId")==key]
+            def new_target(label):
+                command("new_graph",name=label,surface_material=True)
+                g=ready()["creation"]["graphs"][-1]
+                g.update(nodes=[dict(id="shade",type="scene_color",parameters={}),
+                                dict(id="match",type="color_blocks",parameters=dict(paletteGroup=5,uiX=214)),
+                                dict(id="top",type="output_surface",parameters=dict(block="minecraft:stone"))],
+                         connections=[dict(fromNode="shade",fromPort="value",toNode="match",toPort="value"),
+                                      dict(fromNode="match",fromPort="value",toNode="top",toPort="t")])
+                surface_edit("graph",g)
+                return dict(graphId=g["id"],nodeId="match")
+            first_target=new_target("映射甲")
+            second_target=new_target("映射乙")
+            surface_edit("createMapping",dict(name="测试色样",folder="建筑"))
+            key=ready()["creation"]["mappings"][-1]["id"]
+            check((content/"建筑"/"测试色样.wbasset").is_file(),"native palette in the selected folder")
+            for target in [first_target,second_target]:surface_edit("bindMapping",dict(target,id=key))
+            check(len(linked(key))==2 and all(p["uiX"]==214 for p in linked(key)),"two shared colour nodes keep layout")
+            original_rules=mapping_info(key)["parameters"]
+            edit=dict(original_rules,candidates=[dict(block="minecraft:oak_log[axis=x]",color=0x9c602e),
+                dict(block="minecraft:stone",color=0x91a2ab,mixture=[dict(block="minecraft:tuff",weight=2),
+                     dict(block="minecraft:stone",weight=3)])])
+            surface_edit("editMapping",dict(id=key,parameters=edit))
+            check(all(p["candidates"]==edit["candidates"] for p in linked(key)),"shared candidates, mixture and axis")
+            mutate("undo")
+            check(mapping_info(key)["parameters"]==original_rules,"undo entire asset transaction")
+            mutate("redo")
+            revision=ready()["revision"]
+            surface_edit("editMapping",dict(id=key,parameters=dict(edit,candidates=[])),True)
+            surface_edit("bindMapping",dict(first_target,id="missing-palette"),True)
+            command("library_delete",True,id=key)
+            check(ready()["revision"]==revision and len(linked(key))==2,"invalid edits and referenced deletion are atomic")
+            surface_edit("createMapping",dict(second_target,name="独立色样"))
+            other=ready()["creation"]["mappings"][-1]["id"]
+            check(other!=key and len(linked(key))==len(linked(other))==1,"extract and rebind independent copy")
+            surface_edit("bindMapping",dict(second_target,id=""))
+            check(not linked(other),"detach keeps independent candidate table")
+            command("library_delete",id=other)
+            def has_copy():
+                i=ready()["creation"]
+                return (any(m["id"]==other for m in i["mappings"]),any(m["id"]==other for m in i["library"]))
+            check(has_copy()==(False,False),"deleting an unused copy removes both cache and library card")
+            mutate("undo")
+            check(has_copy()==(True,True) and mapping_info(other)["parameters"]==edit,"undo restores the exact table")
+            mutate("redo")
+            check(has_copy()==(False,False),"redo removes the detached asset")
+            command("library_rename",id=key,name="共用映射")
+            command("project_save")
             source_scene=command("scene_new", name="地形复用")["scene_id"]
+            third_target=new_target("异场景映射")
+            surface_edit("bindMapping",dict(third_target,id=key))
+            check(mapping_info(key)["name"]=="共用映射" and linked(key)[0]["candidates"]==edit["candidates"],
+                  "fresh scene reuses the renamed native asset")
+            surface_edit("editMapping",dict(id=key,parameters=original_rules))
+            command("project_save")
+            command("scene_switch",id=original_scene)
+            check(linked(key)[0]["candidates"]==original_rules["candidates"],"reopening resolves the latest project mapping")
+            check(has_copy()==(False,False),"scene reopen does not resurrect a deleted palette")
+            command("scene_switch",id=source_scene)
             check(ready()["scene_id"]==source_scene and not ready()["terrain_instances"],"blank scene through stdio")
             card=mutate("terrain_graph",{"action":"create","preset":5,"edge":128})
             check(wait_job(card)["state"]=="completed","create isolated terrain library source")

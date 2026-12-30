@@ -69,6 +69,58 @@ bool text(const QJsonObject &o, const char *key, QString &out, bool required = t
 }
 } // namespace
 
+QJsonObject ColorMapping::toJson() const {
+    return {{"id",id},{"name",name},{"parameters",parameters}};
+}
+bool ColorMapping::validate(QString &error) const {
+    // Reuse exactly the evaluator's validation, including mixture and block state checks.
+    if(name.trimmed().isEmpty() || name.size()>128 || parameters.contains("mappingId") ||
+       parameters.contains("uiX") || parameters.contains("uiY") || parameters["paletteGroup"].toInt()!=6) {
+        error="颜色映射需要名称和独立的候选表";
+        return false;
+    }
+    PcgGraph graph;
+    graph.id=id;
+    graph.surfaceMaterial=true;
+    graph.version=2;
+    graph.nodes.push_back({"sample","color_blocks",parameters});
+    return graph.validate(error);
+}
+QJsonObject mappingSnapshot(const QJsonObject &parameters,const QJsonObject &node,const QString &id) {
+    auto copy=parameters;
+    copy.remove("mappingId");
+    for(auto key:{"uiX","uiY"}) {
+        copy.remove(key);
+        if(node.contains(key))copy[key]=node.value(key);
+    }
+    if(!id.isEmpty())copy["mappingId"]=id;
+    return copy;
+}
+QStringList mappingReferences(const PcgGraph &graph) {
+    QStringList ids;
+    for(const auto &node:graph.nodes)if(node.type=="color_blocks") {
+        const auto id=node.parameters["mappingId"].toString();
+        if(!id.isEmpty() && !ids.contains(id))ids.append(id);
+    }
+    return ids;
+}
+const ColorMapping *colorMapping(const CreationState &s,const QString &id) {
+    for(const auto &m:s.mappings)if(m.id==id)return &m;
+    return nullptr;
+}
+bool resolveMappings(CreationState &state) {
+    bool changed=false;
+    for(auto &graph:state.graphs)for(auto &n:graph.nodes) {
+        if(n.type!="color_blocks" || !n.parameters.contains("mappingId"))continue;
+        const auto id=n.parameters.value("mappingId").toString();
+        const auto *m=colorMapping(state,id);
+        if(!m)continue; // Portable graphs keep the last known colour table.
+        const auto next=mappingSnapshot(m->parameters,n.parameters,id);
+        if(n.parameters!=next){n.parameters=next;changed=true;}
+    }
+    return changed;
+}
+
 bool PcgGraph::validate(QString &error) const {
     PcgPlan plan;
     return compileGraph(*this, plan, error);
@@ -722,6 +774,11 @@ QJsonObject saveCreation(const CreationState &s) {
             {"riverProfiles",profiles},
             {"waterNodes",waterNodes},{"waterEdges",waterEdges},{"bedEdits",beds},
             {"caveMarkers", c}};
+    if(!s.mappings.empty()) {
+        QJsonArray list;
+        for(const auto &m:s.mappings)list.append(m.toJson());
+        out["mappings"]=list;
+    }
     if (!s.roadNodes.empty() || !s.roadEdges.empty()) {
         QJsonArray nodes, edges;
         for (const auto &n : s.roadNodes) nodes.append(n.toJson());
@@ -750,6 +807,11 @@ bool loadCreation(const QJsonObject &o, CreationState &s, QString &error) {
     const auto locations = o["assetFolders"].toObject();
     for (auto it = locations.begin(); it != locations.end(); ++it)
         s.assetFolders.insert(it.key(), it.value().toString());
+    if(o.contains("mappings") && !arr("mappings")){error="颜色映射列表无效";return false;}
+    for(const auto &v:o["mappings"].toArray()) {
+        auto item=v.toObject();
+        s.mappings.push_back({item.value("id").toString(),item.value("name").toString(),item.value("parameters").toObject()});
+    }
     for (const auto &v : o["graphs"].toArray()) {
         PcgGraph x;
         if (!PcgGraph::fromJson(v.toObject(), x, error))
@@ -860,6 +922,7 @@ bool loadCreation(const QJsonObject &o, CreationState &s, QString &error) {
             s.pcgAssets.push_back(std::move(asset));
         }
     }
+    resolveMappings(s);
     return validateCreation(s, error);
 }
 

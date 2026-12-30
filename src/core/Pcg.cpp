@@ -185,7 +185,7 @@ QJsonArray pcgNodeCatalog() {
         }();
         a.append(QJsonObject{{"type", s.type},{"category",category},
                              {"description",type=="snowline"?"风向为来风方向，0° 从西吹来，90° 从北吹来。风积深度控制迎风坡雪线向下延伸的格数，背风系数控制另一侧。0 格保持原雪线。":
-                                type=="output_surface"?"T 按累计权重选择方块，B 控制层厚比例。未接 T 时，斑块大小控制混色范围。群系取每 4×4 格中心样本。":
+                                type=="output_surface"?"T 按累计权重选择方块，B 控制层厚比例。未接 T 时，斑块大小控制混色范围。":
                                 type=="output_scatter"?"T 按累计权重选择资产。抖动为 0 时位于格心，为 1 时覆盖整格。斑块大小以世界格为单位，0 关闭聚集。":
                                 type=="perlin"?"使用世界坐标生成连续的梯度噪波，适合打散材质边界或控制植被密度。":""},
                              {"name", s.name},
@@ -817,10 +817,17 @@ bool validateCreation(const CreationState &s, QString &error) {
     for (const auto &path : s.assetFolders)
         if (!s.folders.contains(path))
             return fail("资产引用了不存在的文件夹");
-    if (!unique(s.graphs) || !unique(s.volumes) || !unique(s.assets) || !unique(s.presets) ||
+    if (!unique(s.mappings) || !unique(s.graphs) || !unique(s.volumes) || !unique(s.assets) || !unique(s.presets) ||
         !unique(s.roadNodes) || !unique(s.roadEdges) || !unique(s.riverProfiles) || !unique(s.waterNodes) || !unique(s.waterEdges) || !unique(s.caveMarkers) || !unique(s.pcgAssets))
         return fail("创作对象ID必须唯一，单类最多4096项");
+    for(const auto &m:s.mappings)if(!m.validate(error))return false;
     for (auto &g : s.graphs) {
+        for(const auto &n:g.nodes)if(n.type=="color_blocks" && n.parameters.contains("mappingId")) {
+            const auto id=n.parameters["mappingId"].toString();
+            if(!validId(id))return fail("颜色映射引用无效");
+            if(const auto *m=colorMapping(s,id);m && mappingSnapshot(m->parameters,n.parameters,id)!=n.parameters)
+                return fail("此节点共用颜色映射，请编辑资产或先解除引用");
+        }
         if (!g.validate(error))
             return false;
         graphs.insert(g.id);

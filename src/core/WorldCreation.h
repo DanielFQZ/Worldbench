@@ -348,9 +348,21 @@ struct BedEdit {
     }
     bool operator==(const BedEdit &) const = default;
 };
+// A mapping is a project asset. Bound nodes carry a portable snapshot so a
+// graph exported on its own can still be rendered without the source project.
+struct ColorMapping {
+    QString id, name;
+    QJsonObject parameters;
+    QJsonObject toJson() const;
+    bool validate(QString &error) const;
+    bool operator==(const ColorMapping &) const = default;
+};
+QJsonObject mappingSnapshot(const QJsonObject &parameters, const QJsonObject &node, const QString &id);
+QStringList mappingReferences(const PcgGraph &graph);
 struct CreationState {
     QStringList folders;
     QMap<QString, QString> assetFolders;
+    std::vector<ColorMapping> mappings;
     std::vector<PcgAsset> pcgAssets;
     std::vector<PcgGraph> graphs;
     std::vector<PcgVolume> volumes;
@@ -417,6 +429,8 @@ struct RiverRoutes {
 };
 WaterColumns carveWater(const World &, const std::function<void()> &checkpoint,WaterfallGuides *guides=nullptr,
                         QHash<QString,int> *cuts=nullptr,RiverLines *lines=nullptr,RiverRoutes *routes=nullptr);
+const ColorMapping *colorMapping(const CreationState &,const QString &id);
+bool resolveMappings(CreationState &state);
 const PcgGraph *libraryGraph(const CreationState &state, const QString &id);
 QStringList scatterReferences(const PcgGraph &graph);
 // Imports a legacy embedded graph or an expanded exchange manifest into a staged project.

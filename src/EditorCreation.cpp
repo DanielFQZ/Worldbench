@@ -18,6 +18,7 @@
 #include <QtConcurrent>
 #include <QSettings>
 #include "core/WpPalette.h"
+#include "core/BlockPalette.h"
 #include <algorithm>
 #include <cmath>
 #include <type_traits>
@@ -164,6 +165,9 @@ QVariantMap Editor::creationState() const {
     QJsonArray profiles;
     for (const auto &p:m_world.creation.riverProfiles) profiles.append(p.toJson());
     data["riverProfiles"]=profiles;
+    QJsonArray mappings;
+    for(const auto &m:m_world.creation.mappings)mappings.append(m.toJson());
+    data["mappings"]=mappings;
     data["waterNodes"]=QJsonArray::fromVariantList(waterNodes());
     data["waterEdges"]=QJsonArray::fromVariantList(waterEdges());
     QJsonArray roads, links;
@@ -299,6 +303,60 @@ QVariantList Editor::rangeDependencies(const QString &id) const {
 QVariantList Editor::pcgGraphs() const {
     return creationState()["graphs"].toList();
 }
+QString Editor::mappingTone(const QString &block) const {
+    return QColor::fromRgb(wb::surfaceTone(m_world,block)).name();
+}
+QVariantList Editor::colorMappings(const QString &detailsFor) const {
+    QVariantList result;
+    QHash<QString,int> counts;
+    for(const auto &g:m_world.creation.graphs)for(const auto &n:g.nodes)
+        if(n.type=="color_blocks")++counts[n.parameters.value("mappingId").toString()];
+    wb::SharedLibrary store(m_projectContentPath.isEmpty()?m_sharedLibraryPath:m_projectContentPath);
+    QString error;
+    const bool project=libraryScope()=="project" || m_projectContentPath.isEmpty();
+    if(project)store.catalog=m_sharedCatalog;
+    else if(!store.read(error))return result;
+    const auto entries=store.entries();
+    for(auto it=entries.constBegin();it!=entries.constEnd();++it) {
+        auto row=it.value().toObject();
+        if(row.value("kind")!="mapping")continue;
+        const auto id=it.key();
+        // Dropdowns use catalog metadata only. Read a full table only for
+        // the single asset being edited or copied.
+        if(!detailsFor.isEmpty() && id!=detailsFor)continue;
+        QJsonObject params;
+        if(detailsFor.isEmpty()) {
+            result.append(QVariantMap{{"id",id},{"name",row.value("name").toString()},
+                                      {"folder",row.value("folder").toString()},{"uses",counts.value(id)}});
+            continue;
+        }
+        if(const auto *loaded=wb::colorMapping(m_world.creation,id))params=loaded->parameters;
+        else {
+            wb::World payload;
+            if(!store.load(id,payload,error))continue;
+            if(const auto *m=wb::colorMapping(payload.creation,id))params=m->parameters;
+            else continue;
+        }
+        result.append(QVariantMap{{"id",id},{"name",row.value("name").toString()},
+                                  {"folder",row.value("folder").toString()},{"parameters",params.toVariantMap()},{"uses",counts.value(id)}});
+    }
+    return result;
+}
+QVariantList Editor::mappingCandidates(const QString &graphId,const QString &nodeId) const {
+    const auto *g=wb::libraryGraph(m_world.creation,graphId);
+    if(!g)return {};
+    for(const auto &n:g->nodes)if(n.id==nodeId && n.type=="color_blocks") {
+        if(n.parameters["paletteGroup"].toInt())return wb::paletteEntries(n.parameters).toVariantList();
+        for(const auto &edge:g->connections)if(edge.fromNode==nodeId && edge.toPort=="t")
+            for(const auto &out:g->nodes)if(out.id==edge.toNode && out.type=="output_surface") {
+                auto list=out.parameters["alternatives"].toArray();
+                const double w=out.parameters["baseWeight"].toDouble();
+                list.prepend(QJsonObject{{"block",out.parameters["block"].toString("minecraft:stone")},{"weight",w>0?w:1.}});
+                return list.toVariantList();
+            }
+    }
+    return {};
+}
 QVariantList Editor::mappingGraphs() const {
     QVariantList rows;
     for(const auto &graph:m_world.creation.graphs) {
@@ -359,6 +417,8 @@ QVariantList Editor::libraryAssets() const {
     }
     for (const auto &g : m_world.creation.graphs)
         add(g.id, g.name, g.surfaceMaterial ? "material" : "graph", "graphs", 64, 64, 64, qHash(g.toJson()));
+    for(const auto &m:m_world.creation.mappings)
+        add(m.id,m.name,"mapping","mappings",m.parameters["candidates"].toArray().size(),1,1,qHash(m.toJson()));
     for (const auto &p:m_world.creation.riverProfiles)
         add(p.id,p.name,"riverProfile","riverProfiles",p.width,p.depth,1,qHash(p.toJson()));
     QSet<QString> representedTerrain;
@@ -470,9 +530,11 @@ bool Editor::prepareLibraryNames(wb::CreationState &creation, std::vector<wb::Te
     auto rememberLocal = [&](const auto &items) { for (const auto &a : items) { localIds.insert(a.id); if (!migrate) existing[a.id] = a.name; } };
     rememberLocal(m_world.creation.assets); rememberLocal(m_world.creation.graphs);
     rememberLocal(m_world.creation.riverProfiles);
+    rememberLocal(m_world.creation.mappings);
     rememberLocal(m_world.creation.pcgAssets); rememberLocal(m_world.heights.instances);
     auto markNext = [&](const auto &items) { for (const auto &a : items) localIds.insert(a.id); };
     markNext(creation.riverProfiles);
+    markNext(creation.mappings);
     markNext(creation.assets); markNext(creation.graphs); markNext(creation.pcgAssets); markNext(terrains);
     if (!migrate) for (auto it = existing.begin(); it != existing.end(); ++it)
         if (!localIds.contains(it.key())) used.insert(it.value().toCaseFolded());
@@ -491,6 +553,7 @@ bool Editor::prepareLibraryNames(wb::CreationState &creation, std::vector<wb::Te
     collect(creation.graphs);
     collect(creation.pcgAssets);
     collect(creation.riverProfiles);
+    collect(creation.mappings);
     collect(terrains);
     for (auto *name : renames) {
         *name = name->trimmed();
@@ -852,6 +915,87 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
     auto next = m_previewingParameter ? *m_parameterPending : m_world.creation;
     auto d = QJsonObject::fromVariantMap(data);
     QString error;
+    if(action=="createMapping" || action=="editMapping" || action=="bindMapping") {
+        auto fail=[&](const QString &message){emit failure(message);return false;};
+        if(exportBusy() || commandBusy() || m_parameterStart)return fail("请先结束当前编辑");
+        if(!m_projectContentPath.isEmpty() && libraryScope()!="project")return fail("请切换至工程资产库");
+        const bool create=action=="createMapping",bind=action=="bindMapping";
+        const auto graphId=d.value("graphId").toString(),nodeId=d.value("nodeId").toString();
+        auto id=d.value("id").toString();
+        wb::PcgNode *target=nullptr;
+        if(bind || (create && (d.contains("nodeId") || d.contains("graphId")))) {
+            const auto *graph=wb::libraryGraph(next,graphId);
+            if(graph)for(auto &n:next.graphs[size_t(graph-next.graphs.data())].nodes)
+                if(n.type=="color_blocks" && n.id==nodeId)target=&n;
+            if(!target)return fail("请选择颜色转方块节点");
+        }
+        if(bind && id.isEmpty()) {
+            if(!d.value("id").isString())return fail("缺少颜色映射标识");
+            target->parameters.remove("mappingId");
+            return commitCreation(std::move(next),"解除颜色映射引用");
+        }
+        if(create) {
+            const auto name=d.value("name").toString().trimmed();
+            const auto folder=d.value("folder").toString();
+            if(!wb::SharedLibrary::validName(name) || name.size()>128 ||
+               (!folder.isEmpty() && !m_sharedCatalog.value("folders").toArray().contains(folder)))
+                return fail("请输入有效的颜色映射名称和目录");
+            QJsonObject params;
+            if(d.contains("script") || d.contains("world")) {
+                auto file=[&](const char *key) {
+                    const auto path=d.value(key).toString();
+                    const QUrl url(path);
+                    return url.isLocalFile()?url.toLocalFile():path;
+                };
+                if(!wb::importWpPalette(file("script"),file("world"),params,error))return fail(error);
+            } else if(d.contains("parameters")) {
+                params=d.value("parameters").toObject();
+            } else if(target) {
+                params=wb::mappingSnapshot(target->parameters,{},QString{});
+                const int rule=wb::paletteRule(params);
+                if(!params.value("paletteGroup").toInt())params["legacyNatural"]=true;
+                if(!wb::explicitHabitatRule(params) && rule>0) {
+                    params["habitatRule"]=rule;
+                    params["inheritedRule"]=true;
+                }
+                params["candidates"]=QJsonArray::fromVariantList(mappingCandidates(graphId,nodeId));
+                params["paletteGroup"]=6;
+            } else {
+                params={{"paletteGroup",6},{"naturalOnly",false},{"landformAware",false},{"blend",0},
+                        {"metric",1},{"smoothRadius",0},{"preserveSlope",55},{"patchSize",6},{"seed",37},
+                        {"candidates",QJsonArray{QJsonObject{{"block","minecraft:stone"}}}}};
+            }
+            id=fresh("mapping");
+            next.mappings.push_back({id,name,params});
+            if(!folder.isEmpty()) {
+                if(!next.folders.contains(folder))next.folders.append(folder);
+                next.assetFolders[id]=folder;
+            }
+        } else {
+            const auto record=m_sharedCatalog.value("entries").toObject().value(id).toObject();
+            if(record.value("kind")!="mapping")return fail("颜色映射已移除，请重新选择");
+            if(!wb::colorMapping(next,id)) {
+                wb::SharedLibrary disk(m_sharedLibraryPath);
+                disk.catalog=m_sharedCatalog;
+                wb::World payload;
+                if(!disk.load(id,payload,error))return fail(error);
+                const auto *saved=wb::colorMapping(payload.creation,id);
+                if(!saved)return fail("颜色映射文件无效");
+                // Load the unmodified asset into the undo baseline before editing.
+                auto test=*saved;
+                if(!bind)test.parameters=d.value("parameters").toObject();
+                if(!test.validate(error))return fail(error);
+                if(!prepareLibraryAsset(id))return false;
+                next.mappings=m_world.creation.mappings;
+            }
+            if(!bind)for(auto &m:next.mappings)if(m.id==id)m.parameters=d.value("parameters").toObject();
+        }
+        const auto *mapping=wb::colorMapping(next,id);
+        if(!mapping || !mapping->validate(error))return fail(error);
+        if(target)target->parameters=wb::mappingSnapshot(mapping->parameters,target->parameters,id);
+        wb::resolveMappings(next);
+        return commitCreation(std::move(next),create?"创建颜色映射":bind?"引用颜色映射":"更新共用颜色映射");
+    }
     if(action=="importWpPalette" || action=="applyPalette") {
         auto *target=static_cast<wb::PcgNode *>(nullptr);
         for(auto &graph:next.graphs)if(graph.id==d["graphId"].toString())
@@ -874,11 +1018,7 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
                 if(node.type=="color_blocks" && node.id==d["sourceNodeId"].toString())params=node.parameters;
             if(params.isEmpty()){emit failure("请先选择有效的方块调色板");return false;}
         }
-        for(auto key:{"uiX","uiY"}) {
-            params.remove(key);
-            if(target->parameters.contains(key))params[key]=target->parameters.value(key);
-        }
-        target->parameters=params;
+        target->parameters=wb::mappingSnapshot(params,target->parameters,QString{});
         return commitCreation(std::move(next),"应用方块调色板");
     }
     if(action=="saveMapping" || action=="applyMapping") {
@@ -1115,6 +1255,9 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
             emit failure(error);
             return false;
         }
+        // Whole scene replacement cannot silently delete independent project assets.
+        next.mappings=m_world.creation.mappings;
+        wb::resolveMappings(next);
         // Keep file-only compatibility metadata out of the editable scene.
         next.archivedNetworks = m_world.creation.archivedNetworks;
     } else if (action == "graph") {
@@ -1124,6 +1267,14 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
         if (!target) {
             emit failure("图不存在");
             return false;
+        }
+        for(const auto &v:d.value("nodes").toArray()) {
+            const auto params=v.toObject().value("parameters").toObject();
+            const auto key=params.value("mappingId").toString();
+            if(!key.isEmpty() && !wb::colorMapping(next,key) && !wb::mappingReferences(*target).contains(key)) {
+                emit failure("请从工程资产库选择颜色映射");
+                return false;
+            }
         }
         d["id"] = target->id;
         if (!wb::PcgGraph::fromJson(d, *target, error)) {
@@ -1600,6 +1751,7 @@ bool Editor::importLibraryDrop(const QList<QUrl> &urls, const QString &folder) {
                     rename(payload.creation.graphs);
                     rename(payload.creation.pcgAssets);
                     rename(payload.creation.riverProfiles);
+                    rename(payload.creation.mappings);
                     rename(payload.heights.instances);
                 }
             } else if (entry.file.suffix().compare("wblib", Qt::CaseInsensitive) == 0) {
@@ -1622,6 +1774,7 @@ bool Editor::importLibraryDrop(const QList<QUrl> &urls, const QString &folder) {
                 }
             }
             if (!id.isEmpty() && store.entries().contains(id)) {
+                for(auto &m:payload.creation.mappings)if(m.id==id){m.id=fresh("mapping");id=m.id;break;}
                 for (auto &a : payload.creation.riverProfiles) if (a.id==id) {a.id=fresh("river-profile");id=a.id;break;}
                 for (auto &a : payload.creation.pcgAssets)
                     if (a.id == id) {
@@ -1649,7 +1802,7 @@ bool Editor::importLibraryDrop(const QList<QUrl> &urls, const QString &folder) {
                 auto rename = [&](auto &items) { for (auto &a : items) if (a.id == id) {
                     a.name = numberedName(a.name, names, false); names.insert(a.name.toCaseFolded());
                 }};
-                rename(payload.creation.assets); rename(payload.creation.graphs); rename(payload.creation.pcgAssets); rename(payload.creation.riverProfiles); rename(payload.heights.instances);
+                rename(payload.creation.assets); rename(payload.creation.graphs); rename(payload.creation.pcgAssets); rename(payload.creation.riverProfiles); rename(payload.creation.mappings); rename(payload.heights.instances);
                 payload.creation.assetFolders[id] = entry.folder;
                 // Imported graphs carry their own dependencies. Only the root is
                 // listed; records embed those dependencies for later placement.

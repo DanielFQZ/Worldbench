@@ -28,13 +28,27 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                 WB.PaletteSourceBar {
                     width: 168
                     objectName: "paletteSourceBar"
-                    property string reused: ""
-                    sources: [{name:"Ridge",graphId:"ridge",nodeId:"palette"}]
-                    onReuseRequested: function(graphId,nodeId) { reused=graphId+"/"+nodeId }
+                    sources: [{name:"Ridge",id:"ridge",uses:2}]
+                    onBindRequested: id=>mappingId=id
+                }
+                WB.MappingSamples {
+                    width: 250
+                    height: 162
+                    rows: samplePalette.entries
+                    current: samplePalette.current
+                    toneFor: block=>"#909080"
+                    onPicked: index=>samplePalette.selected=index
+                }
+                WB.MappingOptions {
+                    objectName: "mappingOptions"
+                    width: 185
+                    property string eventKey
+                    onEdited: (key,value)=>eventKey=key+"="+value
                 }
                 WB.BlockPaletteEditor {
                     id: samplePalette
                     objectName: "standaloneBlockPalette"
+                    property int memberCount: members.length
                     groups: ({
                         5: [{block:"minecraft:stone"},{block:"minecraft:grass_block"}],
                         9: [{block:"minecraft:mossy_cobblestone"},{block:"minecraft:grass_block"}]
@@ -252,8 +266,15 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
         auto *sources=standalone->findChild<QQuickItem *>("paletteSources");
         auto *reuseBar=standalone->findChild<QQuickItem *>("paletteSourceBar");
         check(sources && reuseBar && QMetaObject::invokeMethod(sources,"activated",Q_ARG(int,1)) &&
-              reuseBar->property("reused").toString()=="ridge/palette" &&
-              sources->property("currentIndex").toInt()==0,"reuse an independent palette and reset selection");
+              reuseBar->property("mappingId").toString()=="ridge" &&
+              sources->property("currentIndex").toInt()==1,"select a mapping by asset ID");
+        auto *detach=standalone->findChild<QQuickItem *>("mappingDetach");
+        check(detach && QMetaObject::invokeMethod(detach,"click") &&
+              reuseBar->property("mappingId").toString().isEmpty(),"detach asset from the standalone selector");
+        auto *metric=standalone->findChild<QQuickItem *>("mappingMetric");
+        auto *options=standalone->findChild<QQuickItem *>("mappingOptions");
+        check(metric && options && QMetaObject::invokeMethod(metric,"activated",Q_ARG(int,1)) &&
+              options->property("eventKey").toString()=="metric=1","change native colour metric");
         auto *groupBox=standalone->findChild<QQuickItem *>("paletteGroupBox");
         auto *weight=standalone->findChild<QQuickItem *>("candidateWeight");
         auto *resetWeight=standalone->findChild<QQuickItem *>("resetCandidateWeight");
@@ -284,6 +305,20 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
               "restore default candidate weight");
         check(QMetaObject::invokeMethod(resetRule,"click") && palettePanel->property("excluded").toInt()==1,
               "general rule excludes transition-only blocks");
+        palettePanel->setProperty("assetMode",true);
+        auto *mappingRows=standalone->findChild<QQuickItem *>("mappingRows");
+        auto *down=palettePanel->findChild<QQuickItem *>("mappingMoveDown");
+        check(mappingRows && mappingRows->property("count").toInt()==2 && down &&
+              QMetaObject::invokeMethod(down,"click") && palettePanel->property("current").toInt()==1,
+              "reorder the selected colour and follow its new index");
+        check(QMetaObject::invokeMethod(palettePanel,"setMember",
+              Q_ARG(QVariant,QVariant(0)),Q_ARG(QVariant,QVariant("minecraft:gravel")),Q_ARG(QVariant,QVariant(1))) &&
+              palettePanel->property("memberCount").toInt()==2,
+              "add a weighted material to the current sample");
+        check(QMetaObject::invokeMethod(palettePanel,"setMember",
+              Q_ARG(QVariant,QVariant(1)),Q_ARG(QVariant,QVariant("")),Q_ARG(QVariant,QVariant(0))) &&
+              palettePanel->property("memberCount").toInt()==0,
+              "a single material needs no mixture");
         auto *mappingIcon=standalone->findChild<QQuickItem *>("standaloneMappingGlyph");
         check(mappingIcon && !mappingIcon->property("outline").toString().isEmpty(),"standalone material glyph");
         mappingIcon->setProperty("kind","output_water_depth");

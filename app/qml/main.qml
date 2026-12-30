@@ -744,6 +744,7 @@ WorkbenchWindow {
                 content: AssetShelf {
                     id:assetShelf;objectName:"assetShelf";anchors.fill:parent
                     docking:shelfHost
+                    mappingTarget:creationPanel.mappingTarget || null
                     viewport:win.sceneVisible ? sceneViewport.sceneView : null
                     onEditorRequested:id=>win.openAsset(id)
                     onImportRequested:win.importAsset(assetShelf.folder)

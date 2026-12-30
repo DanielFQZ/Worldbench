@@ -242,6 +242,8 @@ bool SharedLibrary::readAsset(const QString &path, QJsonObject &row, World *worl
         found |= a.id == id && row["collection"] == "assets";
     for (const auto &a : world->creation.graphs)
         found |= a.id == id && row["collection"] == "graphs";
+    for(const auto &a:world->creation.mappings)
+        found |= a.id==id && row["collection"]=="mappings" && row["kind"]=="mapping";
     for (const auto &a : world->creation.riverProfiles)
         found |= a.id == id && row["collection"] == "riverProfiles";
     for (const auto &a : world->creation.archivedNetworks.value("roadStyles").toArray())
@@ -446,6 +448,8 @@ bool SharedLibrary::load(const QString &id, World &world, QString &error) const 
     for (auto &a : world.creation.graphs)
         if (a.id == id)
             a.name = row.value("name").toString();
+    for(auto &a:world.creation.mappings)
+        if(a.id==id)a.name=row.value("name").toString();
     for (auto &a : world.creation.riverProfiles)
         if (a.id == id) a.name = row.value("name").toString();
     for (auto &a : world.creation.pcgAssets)

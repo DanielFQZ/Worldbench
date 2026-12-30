@@ -611,6 +611,24 @@ inline void naturalModelChecks() {
             require(crest<.4*count && foot>.75*count,"mature rockfall buried the crest or starved the toe");
         }
 
+        // Two 55-degree faces share a narrow 10-degree floor. Debris
+        // should build an apron without forming a steeper central ridge.
+        for(int z=0;z<side;++z)for(int x=0;x<side;++x) {
+            const double run=std::abs(z-side/2);
+            heights[z*side+x]=float((10.+std::min(run,4.)*.1763+std::max(0.,run-4.)*1.428)/80.);
+        }
+        for(int steps:{16,36}) {
+            p={{"iterations",steps},{"repose",30},{"production",.63},{"massBalance",.2},
+               {"talusSize",.08},{"talusScour",.04},{"applyDisplacement",1}};
+            const auto valley=solve("weather",apronScale);
+            double rise=0;
+            for(int k=side;k<side*side;++k) {
+                rise=std::max(rise,80.*(valley[k]-heights[k]));
+                require(80.*std::abs(valley[k]-valley[k-side])<1.6,"rockfall formed a spike in the gorge");
+            }
+            require(rise>.5 && rise<5.,"confined apron is empty or overfilled");
+        }
+
         // With an open wet deposit, sum the gross exchange independently
         // at each scale. Each returned load appears in both channels.
         surface(0,false);

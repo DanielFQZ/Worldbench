@@ -244,44 +244,33 @@ Rectangle {
  }
  readonly property var paletteSources: {
      if(terrainMode || rangePreset || !(graph?.nodes||[]).some(n=>n.type==="color_blocks"))return []
-     const graphs=(editor.pcgGraphs,editor.mappingGraphs()), result=[]
-     for(const item of graphs) {
-         const src=editor.graphData(item.id)
-         for(const node of src.nodes||[])if(node.type==="color_blocks")
-             result.push({graphId:item.id,nodeId:node.id,name:item.name+" · "+node.id})
-     }
-     return result
+     editor.libraryAssets
+     return editor.colorMappings()
  }
- function openPalette(id) {
-     paletteScript.nodeId=id
-     paletteScript.graphId=root.graphId
-     paletteScript.currentFolder=editor.dialogFolder("wpPalette")
-     paletteScript.open()
+ MappingCreateDialog {id:mappingDialog;onCreated:id=>root.refresh()}
+ function createMapping(nodeId) {
+     const source=paletteSources.find(m=>m.id===node(nodeId)?.parameters?.mappingId)
+     mappingDialog.start({graphId:graphId,nodeId:nodeId},source?source.name+" · "+qsTr("副本"):qsTr("颜色映射"))
  }
- function setPalette(id,op,payload) {
-     if(editor.commandBusy || !graph.id)return
-     const ok=editor.creationEdit(op,Object.assign({graphId:root.graphId,nodeId:id},payload))
+ function bindMapping(nodeId,id) {
+     if(editor.commandBusy || !graph.id || rangePreset || terrainMode || node(nodeId)?.type!=="color_blocks")return false
+     const ok=editor.creationEdit("bindMapping",{graphId:graphId,nodeId:nodeId,id:id})
      message=ok?qsTr("已更新 · Ctrl+Z 撤销"):qsTr("修改未提交，请检查错误提示")
      refresh()
+     return ok
  }
- FileDialog {
-     id:paletteScript
-     property string graphId
-     property string nodeId
-     title:qsTr("选择色表脚本")
-     nameFilters:["ColorToTerrain (*.js)"]
-     onAccepted:{
-         editor.rememberDialogFolder("wpPalette",selectedFile)
-         paletteWorld.currentFolder=currentFolder
-         paletteWorld.open()
+ function dropMapping(id,point) {
+     if(!visible || !canvasView.enabled || !paletteSources.some(m=>m.id===id))return false
+     const view=canvasView.mapFromGlobal(point.x,point.y)
+     const target=canvasView.contains(view) ? canvasView.hit(view).id :
+         inspector.contains(inspector.mapFromGlobal(point.x,point.y)) ? detailId : ""
+     if(!target || node(target)?.type!=="color_blocks"){
+         message=qsTr("请拖到颜色转方块节点")
+         return false
      }
- }
- FileDialog {
-     id:paletteWorld
-     title:qsTr("选择配套的 WorldPainter 工程")
-     nameFilters:["WorldPainter (*.world)"]
-     onAccepted:if(root.graphId===paletteScript.graphId)
-         root.setPalette(paletteScript.nodeId,"importWpPalette",{script:paletteScript.selectedFile.toString(),world:selectedFile.toString()})
+     if(!bindMapping(target,id))return false
+     canvasView.choose([target],target)
+     return true
  }
  function changePalette(id,group,candidates,rule,inherited,legacy) {
      const g=clone(),n=g.nodes.find(node=>node.id===id)
@@ -326,6 +315,7 @@ Rectangle {
      }
      for (const key of Object.keys(Object.assign({},spec.parameters,n.parameters))) {
          if (["uiX","uiY","graph","points","shapes","bitmap","definition"].includes(key)) continue
+         if (kind==="color_blocks" && (key==="mappingId" || n.parameters.mappingId)) continue
          if (kind==="output_surface" && key==="biome") continue
          if (kind==="color_blocks" && (key==="wpOrder" || (key==="wpStrength" && (!n.parameters.wpOrder || n.parameters.smoothRadius!==1)))) continue
          if (kind==="scene_quick" && ["low","middle","high"].includes(key)) continue

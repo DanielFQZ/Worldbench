@@ -31,6 +31,7 @@ bool sameLibraryContent(wb::World a, const wb::World &b) {
     };
     names(a.creation.assets, b.creation.assets);
     names(a.creation.graphs, b.creation.graphs);
+    names(a.creation.mappings, b.creation.mappings);
     names(a.creation.riverProfiles, b.creation.riverProfiles);
     names(a.creation.pcgAssets, b.creation.pcgAssets);
     names(a.heights.instances, b.heights.instances);
@@ -239,6 +240,9 @@ wb::World Editor::libraryPayload(const wb::World &source, const QString &id) {
         state.graphs.push_back(*graph);
         assets = wb::scatterReferences(*graph);
     }
+    const auto mappings=graph?wb::mappingReferences(*graph):QStringList{};
+    for(const auto &m:source.creation.mappings)
+        if(m.id==id || mappings.contains(m.id))state.mappings.push_back(m);
     for (const auto &p:source.creation.riverProfiles)
         if (p.id==id) state.riverProfiles.push_back(p);
     for (const auto &value : source.creation.pcgAssets)
@@ -280,6 +284,8 @@ QJsonObject Editor::libraryRow(const wb::World &world, const QString &id) {
     for (const auto &g : world.creation.graphs)
         if (g.id == id)
             fill(g.name, g.surfaceMaterial ? "material" : "graph", "graphs", 64, 64, 64);
+    for(const auto &m:world.creation.mappings)
+        if(m.id==id)fill(m.name,"mapping","mappings",m.parameters["candidates"].toArray().size(),1,1);
     for (const auto &p:world.creation.riverProfiles)
         if (p.id==id) fill(p.name,"riverProfile","riverProfiles",p.width,p.depth,1);
     for (const auto &a : world.creation.pcgAssets)
@@ -324,10 +330,12 @@ bool Editor::publishLibraryChanges(const wb::World &before, const wb::World &aft
     removed(before.creation.assets, after.creation.assets);
     removed(before.creation.graphs, after.creation.graphs);
     removed(before.creation.pcgAssets, after.creation.pcgAssets);
+    removed(before.creation.mappings, after.creation.mappings);
     removed(before.creation.riverProfiles, after.creation.riverProfiles);
     changed(before.creation.assets, after.creation.assets);
     changed(before.creation.graphs, after.creation.graphs);
     changed(before.creation.pcgAssets, after.creation.pcgAssets);
+    changed(before.creation.mappings, after.creation.mappings);
     changed(before.creation.riverProfiles, after.creation.riverProfiles);
     if (before.creation.caveMarkers != after.creation.caveMarkers) {
         // A marker is serialized only in its owning structure. Avoid rewriting
@@ -530,6 +538,20 @@ bool Editor::prepareLibraryAsset(const QString &id) {
     merge(candidate.creation.graphs, payload.creation.graphs);
     merge(candidate.creation.pcgAssets, payload.creation.pcgAssets);
     merge(candidate.creation.riverProfiles, payload.creation.riverProfiles);
+    // A graph can carry an older snapshot. Resolve its dependencies against
+    // the project before placing it in a new scene, without replacing local edits.
+    QHash<QString,QString> loadedMappings;
+    for(const auto &graph:payload.creation.graphs)for(const auto &ref:wb::mappingReferences(graph)) {
+        if(wb::colorMapping(candidate.creation,ref))continue;
+        if(store.entries().value(ref).toObject().value("kind")=="mapping") {
+            wb::World source;
+            if(!store.load(ref,source,error)){emit failure(error);return false;}
+            merge(candidate.creation.mappings,source.creation.mappings);
+            loadedMappings[ref]=store.entries().value(ref).toObject().value("record").toString();
+        }
+    }
+    merge(candidate.creation.mappings,payload.creation.mappings);
+    wb::resolveMappings(candidate.creation);
     merge(candidate.creation.caveMarkers, payload.creation.caveMarkers);
     for(const auto &t:payload.heights.instances)
         if(!checkSculptPalette(t,payload,candidate,error)){emit failure(error);return false;}
@@ -540,6 +562,7 @@ bool Editor::prepareLibraryAsset(const QString &id) {
         return false;
     }
     m_world = std::move(candidate);
+    m_loadedLibraryVersions.insert(loadedMappings);
     m_loadedLibraryVersions[id] = store.entries()[id].toObject()["record"].toString();
     ++m_revision;
     m_libraryRevision = 0;
@@ -575,6 +598,7 @@ bool Editor::writeLibraryMetadata(const QString &id, const QString &key, const Q
         for (auto &a : m_world.creation.graphs)
             if (a.id == id)
                 a.name = value;
+        for(auto &m:m_world.creation.mappings)if(m.id==id)m.name=value;
         for (auto &a : m_world.creation.riverProfiles)
             if (a.id == id) a.name = value;
         for (auto &a : m_world.creation.pcgAssets)
@@ -593,6 +617,21 @@ bool Editor::writeLibraryMetadata(const QString &id, const QString &key, const Q
 bool Editor::removeLibraryAsset(const QString &id) {
     if (commandBusy() || exportBusy())
         return false;
+    if (libraryScope()=="project" && m_sharedCatalog["entries"].toObject()[id].toObject()["kind"]=="mapping") {
+        const auto reason=libraryDeleteReason(id);
+        if (!reason.isEmpty()) { emit failure(reason); return false; }
+        if (m_parameterStart || !prepareLibraryAsset(id)) return false;
+        auto next=m_world.creation;
+        if (!std::erase_if(next.mappings,[&](const auto &m){return m.id==id;})) return false;
+        next.assetFolders.remove(id);
+        // Use the normal version-checked asset transaction for deletion and
+        // its inverse, even when this session did not create the mapping.
+        const bool owned=m_ownedLibraryIds.contains(id);
+        m_ownedLibraryIds.insert(id);
+        const bool ok=commitCreation(std::move(next),"删除颜色映射");
+        if (!ok && !owned) m_ownedLibraryIds.remove(id);
+        return ok;
+    }
     wb::SharedLibrary store(m_sharedLibraryPath);
     QString error;
     if (!store.begin(error)) {
@@ -971,6 +1010,7 @@ bool Editor::writeDirectoryProject(const QUrl &parent, const QString &name, cons
         ids << a.id;
     for (const auto &a : world.creation.pcgAssets)
         ids << a.id;
+    for(const auto &m:world.creation.mappings)ids << m.id;
     for (const auto &a : world.creation.riverProfiles)
         ids << a.id;
     for (const auto &a : sources.heights.instances)

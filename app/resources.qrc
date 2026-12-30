@@ -59,6 +59,8 @@
 <file alias="MappingPresetBar.qml">qml/Worldbench/UI/MappingPresetBar.qml</file>
 <file alias="CandidateWeightEditor.qml">qml/Worldbench/UI/CandidateWeightEditor.qml</file>
 <file alias="PaletteRulePicker.qml">qml/Worldbench/UI/PaletteRulePicker.qml</file>
+<file alias="MappingSamples.qml">qml/Worldbench/UI/MappingSamples.qml</file>
+<file alias="MappingOptions.qml">qml/Worldbench/UI/MappingOptions.qml</file>
 <file alias="PaletteSourceBar.qml">qml/Worldbench/UI/PaletteSourceBar.qml</file>
 <file alias="BlockPaletteEditor.qml">qml/Worldbench/UI/BlockPaletteEditor.qml</file>
 <file alias="AssetLinkBar.qml">qml/Worldbench/UI/AssetLinkBar.qml</file>
@@ -96,6 +98,8 @@
 <file alias="WorkbenchSlider.qml">qml/Worldbench/UI/WorkbenchSlider.qml</file>
 <file alias="WorkbenchTabButton.qml">qml/Worldbench/UI/WorkbenchTabButton.qml</file>
 <file alias="PanelSplit.qml">qml/PanelSplit.qml</file>
+<file alias="MappingCreateDialog.qml">qml/MappingCreateDialog.qml</file>
+<file alias="ColorMappingEditor.qml">qml/ColorMappingEditor.qml</file>
 <file alias="AssetShelf.qml">qml/AssetShelf.qml</file>
 <file alias="WorldbenchUpdate.ps1">updates/WorldbenchUpdate.ps1</file>
 <file alias="WorldbenchInstallMonitor.ps1">updates/WorldbenchInstallMonitor.ps1</file>

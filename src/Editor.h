@@ -371,6 +371,9 @@ class Editor : public QObject {
     Q_INVOKABLE void endCreationTransform(bool cancel = false);
     Q_INVOKABLE QVariantList rangeDependencies(const QString &id) const;
     QVariantList pcgGraphs() const;
+    Q_INVOKABLE QVariantList colorMappings(const QString &detailsFor = QString()) const;
+    Q_INVOKABLE QString mappingTone(const QString &block) const;
+    Q_INVOKABLE QVariantList mappingCandidates(const QString &graphId,const QString &nodeId) const;
     Q_INVOKABLE QVariantList mappingGraphs() const;
     QVariantList pcgVolumes() const;
     QVariantList structureAssets() const;

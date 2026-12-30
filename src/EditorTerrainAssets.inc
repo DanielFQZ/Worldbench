@@ -193,6 +193,7 @@ bool unpackTerrain(Ground &placed,wb::CreationState &state,QString &error,
         placed.boundVolumes.append(v.id);
         state.volumes.push_back(std::move(v));
     }
+    wb::resolveMappings(state);
     return wb::validateCreation(state,error);
 }
 

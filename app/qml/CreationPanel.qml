@@ -13,19 +13,23 @@ Pane {
  readonly property bool rangePreset:kind==="range" || kind==="materialRange"
  readonly property bool graph:rangePreset || ["graph","material"].includes(kind)
  property Item assetViewport
+ readonly property var mappingTarget: graph ? workspaceLoader.item?.mappingTarget : null
  signal placeRequested()
  signal assetRequested(string id)
  background:Rectangle{color:Theme.panel}
  Loader {
+  id:workspaceLoader
   objectName:"assetWorkspaceLoader"
   anchors.fill:parent
-  sourceComponent:panel.kind==="riverProfile"?riverPage:panel.graph?graphPage:panel.kind==="terrain"?terrainPage:
+  sourceComponent:panel.kind==="mapping"?mappingPage:panel.kind==="riverProfile"?riverPage:panel.graph?graphPage:panel.kind==="terrain"?terrainPage:
                   ["open","closed"].includes(panel.kind)?structurePage:null
  }
+ Component {id:mappingPage;ColorMappingEditor {assetId:panel.asset.id||"";onAssetRequested:id=>panel.assetRequested(id)}}
  Component {id:riverPage;RiverEditor {assetId:panel.asset.id||""}}
  Component {
   id:graphPage
   ColumnLayout {
+   readonly property alias mappingTarget: pcgEditor
    RowLayout {Layout.fillWidth:true;Layout.margins:8
     Label{text:panel.kind==="materialRange"?qsTr("地表材质范围预设"):panel.kind==="material"?qsTr("地表材质"):panel.kind==="range"?qsTr("PCG 范围预设"):qsTr("PCG 节点图");color:Theme.secondary}
     WorkbenchTextField {Layout.fillWidth:true;text:panel.asset.name||"";maximumLength:128
@@ -33,7 +37,7 @@ Pane {
     }
     WorkbenchButton {text:qsTr("在地表放置范围");onClicked:{editor.beginPlacement(panel.asset.id);panel.placeRequested()}}
    }
-   PcgGraphEditor {Layout.fillWidth:true;Layout.fillHeight:true;graphId:panel.asset.id||"";rangePreset:panel.rangePreset;onGraphImported:id=>panel.assetRequested(id)}
+   PcgGraphEditor {id:pcgEditor;Layout.fillWidth:true;Layout.fillHeight:true;graphId:panel.asset.id||"";rangePreset:panel.rangePreset;onGraphImported:id=>panel.assetRequested(id)}
   }
  }
  Component {

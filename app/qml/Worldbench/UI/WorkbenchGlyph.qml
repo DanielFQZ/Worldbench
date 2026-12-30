@@ -137,6 +137,11 @@ Canvas {
             line([5,5,19,19]);line([19,5,5,19]);break
         case "trash":
             line([3,6,21,6]);line([6,7,7,21,17,21,18,7]);line([9,5,9,3,15,3,15,5]);line([10,10,10,17]);line([14,10,14,17]);break
+        case "mapping":
+            for (const y of [3,10,17]) { c.rect(2,y,5,4);line([10,y+2,14,y+2]);c.rect(17,y,5,4) }
+            break
+        case "unlink":
+            line([4,3,21,20]);line([14,4,18,2,22,6,20,10]);line([10,20,6,22,2,18,4,14]);break
         case "link":
             c.moveTo(11,8);c.bezierCurveTo(22,-6,27,8,15,13)
             c.moveTo(13,16);c.bezierCurveTo(2,30,-3,16,9,11);line([8,16,16,8]);break

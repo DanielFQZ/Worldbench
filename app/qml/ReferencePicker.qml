@@ -10,6 +10,7 @@ Item {
     property string thumbnailName:"referenceImage-"+key
     property var controller:editor
     property bool compact:false
+    signal opening()
     function open(){button.clicked()}
     property string selected:""
     property string excludeId:""
@@ -106,6 +107,7 @@ Item {
             Label {text:"▾";color:Theme.secondary;Layout.rightMargin:3}
         }
         onClicked:{
+            root.opening()
             popup.instancesOnly=false
             const p=button.mapToItem(popup.parent,0,0)
             popup.x=Math.max(6,Math.min(p.x,popup.parent.width-popup.width-6))

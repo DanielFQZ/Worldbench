@@ -355,15 +355,18 @@ ColumnLayout {
        PaletteSourceBar {
         Layout.fillWidth:true
         visible:!body.host.rangePreset
-        sources:body.host.paletteSources.filter(s=>s.graphId!==body.host.graphId || s.nodeId!==body.nodeId)
-        onImportRequested:body.host.openPalette(body.nodeId)
-        onReuseRequested:function(graphId,nodeId){
-         body.host.setPalette(body.nodeId,"applyPalette",{sourceGraphId:graphId,sourceNodeId:nodeId})
-        }
+        sources:body.host.paletteSources
+        mappingId:body.current?.parameters.mappingId||""
+        onBindRequested:id=>body.host.bindMapping(body.nodeId,id)
+        onEditRequested:id=>body.host.graphImported(id)
+        onSaveRequested:body.host.createMapping(body.nodeId)
        }
        BlockPaletteEditor {
         id:palette
         objectName:"graphBlockPalette"
+        visible:!body.current?.parameters.mappingId
+        targetId:body.host.graphId+"/"+body.nodeId
+        sampledColor:entry.block ? editor.mappingTone(entry.block) : ""
         Layout.fillWidth:true
         group:body.current?.parameters.paletteGroup??0
         rule:body.current?.parameters.habitatRule??-1

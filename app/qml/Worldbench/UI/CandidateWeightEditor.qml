@@ -7,6 +7,7 @@ import "Arithmetic.js" as Arithmetic
 RowLayout {
     id: root
     property real weight: 1
+    property int minimum: 0
     signal edited(real weight)
     spacing: Theme.rowGap
     Label {
@@ -19,12 +20,14 @@ RowLayout {
     WorkbenchSpinBox {
         id: editor
         objectName: "candidateWeight"
-        Layout.preferredWidth: Math.min(126, root.width * .56)
+        Layout.preferredWidth: 126
         Layout.minimumWidth: 84
-        compact: root.width < 180
+        Layout.maximumWidth: 126
+        Layout.fillWidth: true
+        compact: width < 100
         variableDrag: true
         readonly property int factor: root.weight <= 2000000 ? 1000 : 1
-        from: 0
+        from: root.minimum
         to: Math.min(2000000000, factor * 1000000000)
         value: Math.round(root.weight * factor)
         stepSize: factor === 1 ? 1 : 100

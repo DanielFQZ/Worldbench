@@ -197,6 +197,9 @@ bool creationMetadataOnly(const wb::CreationState &before, const wb::CreationSta
         if (endpoints(before.roadNodes) != endpoints(after.roadNodes)) return false;
         metadata.roadNodes = after.roadNodes;
     }
+    // The affected node snapshots are compared below. Editing an unused
+    // colour table by itself never requires a scene rebuild.
+    metadata.mappings=after.mappings;
     if (before.riverProfiles!=after.riverProfiles) {
         QSet<QString> active;
         for (const auto &n:after.waterNodes)
@@ -1392,7 +1395,7 @@ void Editor::trimHistory() {
                 if (state && snapshots.insert(state.get()).second) {
                     b += sizeof(*state) + bytes(state->graphs) + bytes(state->volumes) + bytes(state->presets) +
                          bytes(state->assets) + bytes(state->pcgAssets) + bytes(state->caveMarkers) +
-                         bytes(state->roadNodes) + bytes(state->roadEdges) + bytes(state->riverProfiles) +
+                         bytes(state->mappings) + bytes(state->roadNodes) + bytes(state->roadEdges) + bytes(state->riverProfiles) +
                          bytes(state->waterNodes) + bytes(state->waterEdges);
                     for (const auto &graph : state->graphs) b += bytes(graph.nodes) + bytes(graph.connections);
                     for (const auto &volume : state->volumes) b += bytes(volume.polygon);

@@ -350,8 +350,9 @@ static void polygonWorkflow(Editor &ed,QQuickWindow *window) {
                 graph->setProperty("graphId",volume().graphId);
                 graph->setProperty("selected","match");
                 settle();
-                auto *importButton=graph->findChild<QQuickItem *>("importWpPalette");
-                check(importButton && importButton->isVisible() && importButton->isEnabled(),"palette import in the active material graph");
+                auto *mappingButton=graph->findChild<QQuickItem *>("mappingCreate");
+                check(mappingButton && mappingButton->isVisible() && mappingButton->isEnabled(),"save a node palette as an asset");
+                check(!graph->findChild<QQuickItem *>("importWpPalette"),"script conversion belongs to the asset library");
                 auto *palette=graph->findChild<QQuickItem *>("graphBlockPalette");
                 auto *group=graph->findChild<QQuickItem *>("paletteGroupBox");
                 auto *add=graph->findChild<QQuickItem *>("addCandidate");
@@ -421,6 +422,69 @@ static void polygonWorkflow(Editor &ed,QQuickWindow *window) {
                 ed.undo();settle();ed.undo();settle();
                 ed.undo();settle();
                 check(ed.world().creation==beforePalette,"undo palette without changing selected polygon");
+                graph->setVisible(true);
+                settle();
+                const auto activeGraph=volume().graphId;
+                const auto start=ed.world().creation.mappings.size();
+                check(QMetaObject::invokeMethod(mappingButton,"click"),"open save mapping dialog");
+                QTest::qWait(120);
+                auto *dialog=graph->findChild<QObject *>("mappingCreateDialog");
+                auto *mappingName=dialog ? dialog->findChild<QQuickItem *>("mappingName") : nullptr;
+                auto *confirmMapping=dialog ? dialog->findChild<QQuickItem *>("mappingConfirm") : nullptr;
+                check(mappingName && confirmMapping && confirmMapping->isVisible(),"name the shared palette");
+                mappingName->setProperty("text","Cliff palette");
+                check(QMetaObject::invokeMethod(confirmMapping,"click"),"save current palette to project assets");
+                settle();
+                check(ed.world().creation.mappings.size()==start+1,"created a native mapping");
+                const auto mappingId=ed.world().creation.mappings.back().id;
+                auto binding=[&]{
+                    for(const auto &g:ed.world().creation.graphs)if(g.id==activeGraph)
+                        for(const auto &n:g.nodes)if(n.id=="match")return n.parameters["mappingId"].toString();
+                    return QString{};
+                };
+                check(binding()==mappingId && !palette->isVisible(),"node references the saved mapping");
+                auto *unbind=graph->findChild<QQuickItem *>("mappingDetach");
+                check(unbind && QMetaObject::invokeMethod(unbind,"click"),"detach to editable embedded table");
+                settle();
+                check(binding().isEmpty() && palette->isVisible(),"inline palette remains editable");
+                auto *inspector=graph->findChild<QQuickItem *>("pcgInspector");
+                check(inspector,"mapping drop inspector");
+                const auto target=inspector->mapToGlobal({10,30});
+                check(QMetaObject::invokeMethod(graph,"dropMapping",Q_ARG(QVariant,QVariant(mappingId)),
+                      Q_ARG(QVariant,QVariant(target))),"drop project mapping into node inspector");
+                settle();
+                check(binding()==mappingId,"dropped mapping restored the shared reference");
+                QQmlComponent mappingPage(engine,QUrl("qrc:/ColorMappingEditor.qml"));
+                std::unique_ptr<QObject> mappingOwner(mappingPage.create(engine->rootContext()));
+                auto *mappingView=qobject_cast<QQuickItem *>(mappingOwner.get());
+                check(mappingView,"load the native mapping workspace");
+                mappingView->setParentItem(window->contentItem());
+                mappingView->setZ(11000);
+                mappingView->setSize({std::min(860.,double(window->width())),double(window->height())});
+                mappingView->setProperty("assetId",mappingId);
+                settle();
+                auto *mappingColor=mappingView->findChild<QQuickItem *>("candidateColor");
+                auto *mappingList=mappingView->findChild<QQuickItem *>("mappingRows");
+                check(mappingColor && mappingColor->isVisible() && mappingList &&
+                      mappingList->property("count").toInt()>1,"target colours and candidate block list");
+                mappingColor->setProperty("text","#875421");
+                check(QMetaObject::invokeMethod(mappingColor,"editingFinished"),"commit asset colour");
+                settle();
+                check(ed.world().creation.mappings.back().parameters["candidates"].toArray()[0].toObject()["color"].toInt()==0x875421 &&
+                      binding()==mappingId,"asset edit keeps the live link");
+                auto *down=mappingView->findChild<QQuickItem *>("mappingMoveDown");
+                check(down && QMetaObject::invokeMethod(down,"click"),"change first match ordering");
+                settle();
+                check(ed.world().creation.mappings.back().parameters["candidates"].toArray()[1].toObject()["color"].toInt()==0x875421,
+                      "swatch moves with its block");
+                mappingView->setSize({342,double(window->height())});
+                settle();
+                check(mappingColor->width()>20 && mappingView->property("narrow").toBool(),"narrow mapping workspace");
+                if(!evidence.isEmpty())capture("mapping-narrow");
+                mappingOwner.reset();
+                graph->setVisible(false);
+                for(int i=0;i<5;++i){ed.undo();settle();}
+                check(ed.world().creation==beforePalette,"undo creation, links, colour and order atomically");
             }
             auto *title=window->findChild<QQuickItem *>("mappingTitle");
             auto *save=window->findChild<QQuickItem *>("mappingSave");

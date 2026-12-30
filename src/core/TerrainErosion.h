@@ -125,10 +125,22 @@ inline void rockfall(const Op &o,const GridMetric &metric,const Grid *hard,const
             const double glide=1.3+3.48*momentum+3.*sq(slopeFoot)+
                 dilation*(13.+4.*momentum+1.7*exposure);
             int last=toe;
-            while(last+1<n && last<toe+glide*span && open(last+1) &&
-                  grade(last)>=-.08 && grade(last)<repose*rise)++last;
-            // A cliff ending at the border or a barrier cannot feed a fan.
-            if(last-toe<span)continue;
+            // A fan meeting the opposite bank has less room to move.
+            // Integrate the usable run in sample units. Ease into a barrier
+            // so a one-cell change does not release an entire cliff at once.
+            const double fall=repose*rise;
+            const double clearance=span*std::min(glide,6.);
+            const double brake=std::max(.01,.2*fall);
+            double run=0,flow=1.;
+            while(last+1<n && last<toe+glide*span && open(last+1)) {
+                const double g=grade(last);
+                flow=std::min(flow,ease(1.+g/brake)*ease((fall-g)/brake));
+                if(flow<=0)break;
+                run+=flow;
+                ++last;
+            }
+            if(run<=0)continue;
+            const double room=ease(run/clearance);
             // Keep at least one source even on short, strongly dilating
             // slopes. The receiving wedge must stay inside the open run.
             const int head=std::max(top+1,toe-int(std::round(span*(1.+7.*dilation))));
@@ -146,9 +158,10 @@ inline void rockfall(const Op &o,const GridMetric &metric,const Grid *hard,const
             for(int i=head;i<=last;++i)sum+=weight(i);
             // Reduce supply on a partially covered receiving area.
             if(sum<=0)continue;
-            // A capped release and an apron of at least one span prevent
-            // a deep chute from piling its entire load into one sample.
-            const double depth=exposure*activity*reach/rise*unit(sum/span);
+            // Restrict detachment at the source as the receiving wedge
+            // narrows in length, width and depth. Unreleased rock stays on
+            // the slope. The same budget drives the cut and the deposit.
+            const double depth=exposure*activity*reach/rise*unit(sum/span)*sq(room)*room;
             const double skin=std::min(.08,.65*dilation);
             const double release=std::max(.5,1.-dilation);
             // A long active run clears loose material from the crest.

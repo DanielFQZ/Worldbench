@@ -48,7 +48,25 @@ WB.WorkbenchWindow {
         }
         WB.PaletteSourceBar {
             Layout.fillWidth: true
-            sources: [{name:"Ridge",graphId:"ridge",nodeId:"palette"}]
+            sources: [{name:"Ridge",id:"ridge",uses:2}]
+            onBindRequested: id=>mappingId=id
+        }
+        WB.MappingSamples {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 160
+            rows: samplePalette.entries
+            current: samplePalette.current
+            toneFor: block=>block==="minecraft:grass_block" ? "#749747" : "#858682"
+            onPicked: index=>samplePalette.selected=index
+        }
+        WB.MappingOptions {
+            Layout.fillWidth: true
+            parameters: ({metric:1,naturalOnly:false,smoothRadius:1,blend:0})
+            onEdited: (key,value)=>{
+                const next=Object.assign({},parameters)
+                next[key]=value
+                parameters=next
+            }
         }
         WB.BlockPaletteEditor {
             id: samplePalette
@@ -67,6 +85,7 @@ WB.WorkbenchWindow {
                 samplePalette.custom=candidates
                 samplePalette.group=groupId
             }
+            sampledColor: entry.block==="minecraft:grass_block" ? "#749747" : "#858682"
             onAddRequested: add("minecraft:gravel")
         }
         WB.MappingPresetBar {
