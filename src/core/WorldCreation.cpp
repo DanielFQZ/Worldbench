@@ -240,8 +240,16 @@ bool PcgVolume::setPolygon(const std::vector<QPointF> &points, QString &error) {
     }
     PcgVolume next;
     next.polygon.reserve(points.size());
-    for (auto p : points)
-        next.polygon.emplace_back((p.x() - x0) / (x1 - x0), (p.y() - z0) / (z1 - z0));
+    // Round-tripping all vertices through world space can perturb the
+    // feather far from a dragged corner. Keep unchanged components verbatim.
+    const auto original=points.size()==polygon.size() ? polygonPoints() : std::vector<QPointF>{};
+    for (size_t k=0;k<points.size();++k) {
+        const auto p=points[k];
+        const bool sameX=!original.empty() && x0==min.x() && x1==max.x() && p.x()==original[k].x();
+        const bool sameZ=!original.empty() && z0==min.z() && z1==max.z() && p.y()==original[k].y();
+        next.polygon.emplace_back(sameX ? polygon[k].x() : (p.x()-x0)/(x1-x0),
+                                  sameZ ? polygon[k].y() : (p.y()-z0)/(z1-z0));
+    }
     if (!next.validPolygon(error)) return false;
     polygon = std::move(next.polygon);
     min = {float(x0), min.y(), float(z0)};

@@ -64,10 +64,20 @@ QJsonObject saveTerrain(const std::vector<TerrainInstance> &instances, bool inli
                                    {"boundVolumes",QJsonArray::fromStringList(i.boundVolumes)},
                                    {"terrainBundle",i.terrainBundle},
                                    {"draft", i.draft},
-                                   {"recipe", i.recipe},
+                                   {"recipe", i.tiled() && i.id!=i.tile.group ? QJsonObject{} : i.recipe},
                                    {"previewEdge", i.previewEdge}, {"buildEdge", i.buildEdge},
                                    {"sampleX", i.sampleX}, {"sampleZ", i.sampleZ},
-                                   {"builtScale", i.builtScale},
+                                   // Older readers require an exact sampling signature. They
+                                   // must reject a cut instead of stretching it to a whole map.
+                                   {"builtScale", [&]() {
+                                       auto scale=i.builtScale;
+                                       const auto &t=i.tile;
+                                       if(i.tiled())scale["domainTile"]=QJsonObject{
+                                           {"version",1},{"group",t.group},{"width",t.width},
+                                           {"depth",t.depth},{"columns",t.columns},{"rows",t.rows},
+                                           {"column",t.column},{"row",t.row}};
+                                       return scale;
+                                   }()},
                                    {"x", i.x},
                                    {"z", i.z},
                                    {"y", i.y},
@@ -160,6 +170,18 @@ bool loadTerrain(const QJsonObject &o, std::vector<TerrainInstance> &out, QStrin
             return fail();
         TerrainInstance i;
         i.id = a["id"].toString();
+        if(a.contains("builtScale") && !a["builtScale"].isObject()) return fail();
+        i.builtScale=a["builtScale"].toObject();
+        if(i.builtScale.contains("domainTile")) {
+            const auto t=i.builtScale.take("domainTile").toObject();
+            const auto group=t["group"].toString();
+            if(t.size()!=8 || t["version"]!=1 || group.isEmpty() || group.size()>80 ||
+               !integer(t["width"],2,16384) || !integer(t["depth"],2,16384) ||
+               !integer(t["columns"],1,2) || !integer(t["rows"],1,2) ||
+               !integer(t["column"],0,1) || !integer(t["row"],0,1)) return fail();
+            i.tile={group,t["width"].toInt(),t["depth"].toInt(),t["columns"].toInt(),
+                    t["rows"].toInt(),t["column"].toInt(),t["row"].toInt()};
+        }
         i.librarySourceId = a["librarySourceId"].toString();
         i.libraryOnly = a["libraryOnly"].toBool(false);
         for(auto key:{"sourceVersion","localBaseline"})
@@ -235,6 +257,12 @@ bool loadTerrain(const QJsonObject &o, std::vector<TerrainInstance> &out, QStrin
         i.draft=a["draft"].toObject();
         i.recipe = a["recipe"].toObject();
         if (a.contains("recipe") && !a["recipe"].isObject()) return fail();
+        if(i.tiled() && i.id!=i.tile.group) {
+            const auto offset=size_t(i.tile.row*i.tile.columns+i.tile.column);
+            if(!i.recipe.isEmpty() || !offset || next.size()<offset ||
+               next[next.size()-offset].id!=i.tile.group)return fail();
+            i.recipe=next[next.size()-offset].recipe;
+        }
         i.x = a["x"].toInt();
         i.z = a["z"].toInt();
         i.width = a["width"].toInt();
@@ -266,8 +294,6 @@ bool loadTerrain(const QJsonObject &o, std::vector<TerrainInstance> &out, QStrin
         i.buildEdge=a["buildEdge"].toInt();
         i.sampleX=a["sampleX"].toInt();
         i.sampleZ=a["sampleZ"].toInt();
-        if(a.contains("builtScale") && !a["builtScale"].isObject()) return fail();
-        i.builtScale=a["builtScale"].toObject();
         if(!i.builtScale.isEmpty()) {
             if(i.width<1 || i.width>16384 || i.depth<1 || i.depth>16384 ||
                i.low < -63 || i.high>318 || i.low>i.high)return fail();

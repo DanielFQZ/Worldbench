@@ -51,6 +51,7 @@ void World::setTerrainEdits(const QString &target, std::shared_ptr<const Terrain
     }
     for (auto &i : heights.instances)
         if (i.id == target && !i.libraryOnly) {
+            if (edits && i.tiled())throw std::runtime_error("请先合并同域分片再修改实例，或在场景图层上绘制");
             i.edits = std::move(edits);
             return;
         }
@@ -74,7 +75,7 @@ void World::refreshTerrainCells(QRect area) {
     sources[0].matrix.translate(float(originX), 0, float(originZ));
     for (size_t n = 0; n < heights.instances.size(); ++n) {
         const auto &i = heights.instances[n];
-        if (!i.enabled || i.libraryOnly || (!heights.soloTarget.isEmpty() && heights.soloTarget != i.id))
+        if (!i.enabled || i.libraryOnly || (!heights.soloTarget.isEmpty() && !i.matchesSource(heights.soloTarget)))
             continue;
         sources[n + 1].edits = i.edits.get();
         if (i.edits)
@@ -160,12 +161,12 @@ void World::refreshTerrainCells(QRect area) {
             value = -63;
         for (size_t n = 0; n < heights.instances.size(); ++n) {
             const auto &i = heights.instances[n];
-            if (i.libraryOnly || !heights.allowsTerrain(i,x,z) || (!heights.soloTarget.isEmpty() && heights.soloTarget != i.id))
+            if (i.libraryOnly || !heights.allowsTerrain(i,x,z) || (!heights.soloTarget.isEmpty() && !i.matchesSource(heights.soloTarget)))
                 continue;
             double surface, u, v, alpha;
             if (!i.surface(x, z, surface, u, v, alpha))
                 continue;
-            const bool owns = heights.soloTarget == i.id || i.blend <= 1 ||
+            const bool owns = i.matchesSource(heights.soloTarget) || i.blend <= 1 ||
                               (i.effectiveBlend() == 2 && surface >= value) ||
                               (i.effectiveBlend() == 3 && surface <= value) ||
                               (i.blend == 4 && (i.inverted ? surface <= value + i.blendSmoothness
@@ -174,7 +175,7 @@ void World::refreshTerrainCells(QRect area) {
                 owner = n + 1;
                 ownerSurface = surface;
             }
-            value = heights.soloTarget == i.id ? surface : i.apply(value, x, z);
+            value = i.matchesSource(heights.soloTarget) ? surface : i.apply(value, x, z);
         }
         const auto &source = sources[owner];
         if (!source.edits || source.edits->cells.empty())
@@ -217,6 +218,7 @@ TerrainStroke::TerrainStroke(World &w, const QString &id) : world(w), target(id)
                                [&](const auto &i) { return i.id == id; });
         if (at == w.heights.instances.end() || at->libraryOnly || !at->enabled || at->opacity == 0)
             throw std::runtime_error("请选择一个可见的场景地形实例；库来源不能直接绘制");
+        if (at->tiled())throw std::runtime_error("请先合并同域分片再修改实例，或在场景图层上绘制");
         instance = *at;
     }
     before = w.terrainEdits(id);

@@ -78,7 +78,7 @@ Rectangle {
                 id: fields
                 y: Math.round((strip.height - height - (strip.contentWidth > strip.width ? rail.implicitHeight : 0)) / 2)
                 spacing: Theme.rowGap
-                enabled: !bar.building
+                enabled: !bar.building && !bar.terrain.tileGroup
                 Field { key: "width"; caption: qsTr("占地宽 X"); minimum: 1; maximum: 16384 }
                 Field { key: "depth"; caption: qsTr("占地深 Z"); minimum: 1; maximum: 16384 }
                 Field { key: "low"; caption: qsTr("黑色映射 Y"); minimum: -63; maximum: bar.terrain.high ?? 318 }

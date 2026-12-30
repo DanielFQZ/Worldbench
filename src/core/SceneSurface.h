@@ -6,8 +6,10 @@ namespace wb {
 inline QRectF layerBounds(const World &w,const PcgVolume &v) {
     if(v.scope=="scene")return {double(w.originX),double(w.originZ),double(w.width),double(w.depth)};
     if(v.scope=="terrain") {
-        for(const auto &i:w.heights.instances)if(i.id==v.sourceId && i.enabled && !i.libraryOnly)return i.bounds();
-        return {};
+        QRectF bounds;
+        for(const auto &i:w.heights.instances)
+            if(i.matchesSource(v.sourceId) && i.enabled && !i.libraryOnly)bounds|=i.bounds();
+        return bounds;
     }
     return v.footprint();
 }
@@ -15,10 +17,10 @@ inline double layerMask(const World &w,const PcgVolume &v,const PcgVolumeMask &s
                         const QVector3D &local,int x,int z) {
     if(v.scope=="scene")return v.strength;
     if(v.scope=="terrain") {
-        for(const auto &i:w.heights.instances)if(i.id==v.sourceId && !i.libraryOnly && i.enabled && w.heights.allowsTerrain(i,x,z)) {
+        for(const auto &i:w.heights.instances)if(i.matchesSource(v.sourceId) && !i.libraryOnly && i.enabled && w.heights.allowsTerrain(i,x,z)) {
             double y,u,t,a;
-            if(!i.surface(x,z,y,u,t,a))return 0;
-            if(v.transition>0)a*=std::clamp(std::min({u*i.width,(1-u)*i.width,t*i.depth,(1-t)*i.depth})/v.transition,0.,1.);
+            if(!i.surface(x,z,y,u,t,a))continue;
+            if(v.transition>0)a*=std::clamp(std::min({u*i.domainWidth(),(1-u)*i.domainWidth(),t*i.domainDepth(),(1-t)*i.domainDepth()})/v.transition,0.,1.);
             return v.opacityAt(a);
         }
         return 0;
@@ -37,7 +39,7 @@ inline void sampleAlbedo(const World &w,PcgSample &s,const QString &source) {
         int mode=i.effectiveBlend();
         const double delta=y-elevation;
         elevation=i.apply(elevation,x,z);
-        if(!source.isEmpty() && source!=i.id)continue;
+        if(!source.isEmpty() && !i.matchesSource(source))continue;
         if(source.isEmpty()) {
             if((mode==2 && delta<0) || (mode==3 && delta>0))continue;
             if(mode==4)alpha*=std::clamp(.5+.5*(i.inverted?-delta:delta)/std::max(1,i.blendSmoothness),0.,1.);

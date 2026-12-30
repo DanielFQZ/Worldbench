@@ -189,9 +189,12 @@ QJsonArray toolList() {
         "Inspect loaded terrain assets and node_types or pass id to read its editable graph. "
         "Use expected_revision with stage (id and graph), build (id, uses latest draft) or create "
         "(preset 1-10, including 7 shelf, 8 islands, 9 basalt, 10 lava rift). Optional edge 2-16384, defaults to stored buildEdge. Inspect reports scale, pending and states. "
+        "Use split with id, columns and rows (2x1, 1x2 or 2x2) for built upright placed terrain without local brush edits. "
+        "Linked tiles share the full domain and graph. Use scale.tileGroup (first id) to inspect, stage and build for all. "
+        "Use merge with any tile id before moving, resizing or editing the source. Both require expected_revision. "
         "Build/create return job_id. Use status/cancel with that job_id for terrain builds. "
         "Check state=completed and re-read revision before editing. Cancel preserves the last successful build.",
-        {{"action",str},{"id",str},{"job_id",str},{"preset",integer},{"edge",integer},
+        {{"action",str},{"id",str},{"job_id",str},{"preset",integer},{"edge",integer},{"columns",integer},{"rows",integer},
          {"graph",QJsonObject{{"type","object"}}},{"expected_revision",revision}},{"action"},false);
     add("terrain_instance",
         "Atomically adjust an existing heightmap instance. Inspect world_info.terrain_instances first. "

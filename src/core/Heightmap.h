@@ -40,6 +40,21 @@ struct HeightmapData {
 };
 struct TerrainInstance {
     QString id, name, sourceName, maskName;
+    // A linked tile owns a disjoint rectangle of scene columns. All group
+    // members sample the same immutable, full-domain rasters, including masks.
+    struct Tile {
+        QString group;
+        int width=0, depth=0, columns=1, rows=1, column=0, row=0;
+        bool operator==(const Tile &) const = default;
+    } tile;
+    bool tiled() const { return !tile.group.isEmpty(); }
+    int domainWidth() const { return tiled() ? tile.width : width; }
+    int domainDepth() const { return tiled() ? tile.depth : depth; }
+    int domainX() const { return tiled() ? x-tile.width*tile.column/tile.columns : x; }
+    int domainZ() const { return tiled() ? z-tile.depth*tile.row/tile.rows : z; }
+    bool matchesSource(const QString &source) const {
+        return id==source || (tiled() && tile.group==source);
+    }
     // Empty on original/legacy library entries; copies retain their library origin.
     QString librarySourceId;
     // Placed terrains keep a three-way comparison base. Only source cards carry
@@ -96,6 +111,11 @@ struct TerrainInstance {
     double apply(double base, int worldX, int worldZ) const;
     bool operator==(const TerrainInstance &other) const;
 };
+// Apply these to a candidate list and publish it through the normal editor
+// transaction only on success. The first tile keeps the original instance ID.
+bool splitTerrain(std::vector<TerrainInstance> &next,const QString &id,int columns,int rows,int sea,QString &error);
+bool mergeTerrainTiles(std::vector<TerrainInstance> &next,const QString &id,QString &error);
+bool publishTerrainTiles(std::vector<TerrainInstance> &next,const TerrainInstance &baked,QString &error);
 QJsonObject terrainDependencies(const QString &type,const QJsonObject &parameters,const QJsonObject &scale);
 QJsonObject terrainRecipe(const TerrainInstance &instance, int style = 0);
 QJsonArray terrainCatalog();

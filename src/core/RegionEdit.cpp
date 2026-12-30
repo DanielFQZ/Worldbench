@@ -13,7 +13,10 @@ bool validateTerrainHeightRegion(const HeightField &field, QRect area, int offse
     }
     if (field.activeTarget == "terrain-foundation") return true;
     for (const auto &i : field.instances)
-        if (i.id == field.activeTarget && !i.libraryOnly && i.enabled && i.opacity > 0 && i.image) return true;
+        if (i.id == field.activeTarget && !i.libraryOnly && i.enabled && i.opacity > 0 && i.image) {
+            if(i.tiled()) {error="请先合并同域分片再修改实例，或在场景图层上绘制";return false;}
+            return true;
+        }
     error = "请先选择可见的场景地形实例"; return false;
 }
 HeightRegionResult prepareTerrainHeightRegion(const HeightField &field, QRect area, int offset,

@@ -353,7 +353,8 @@ bool Editor::publishLibraryChanges(const wb::World &before, const wb::World &aft
                 ids.append(a.id);
     }
     for (const auto &t : after.heights.instances) {
-        if (!t.librarySourceId.isEmpty())
+        // Linked tiles are scene views of a single bake, never new library cards.
+        if (t.tiled() || !t.librarySourceId.isEmpty())
             continue;
         // Restoring a legacy directly imported scene instance must not rewrite
         // its independently stored source asset (which can be a newer version).
@@ -1013,9 +1014,17 @@ bool Editor::writeDirectoryProject(const QUrl &parent, const QString &name, cons
     for(const auto &m:world.creation.mappings)ids << m.id;
     for (const auto &a : world.creation.riverProfiles)
         ids << a.id;
-    for (const auto &a : sources.heights.instances)
-        if (a.librarySourceId.isEmpty())
-            ids << a.id;
+    // If a legacy, unlinked placement needs a source in a *new* project,
+    // create exactly one full-sized card in the private export snapshot.
+    for (auto &a : sources.heights.instances) {
+        if (!a.librarySourceId.isEmpty() || (a.tiled() && a.tile.group!=a.id)) continue;
+        if(a.tiled()) {
+            a.width=a.domainWidth();
+            a.depth=a.domainDepth();
+            a.tile={};
+        }
+        ids << a.id;
+    }
     auto folders = content.catalog["folders"].toArray();
     for (const auto &id : ids) {
         if (content.entries().contains(id))

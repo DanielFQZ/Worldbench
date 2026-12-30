@@ -687,7 +687,7 @@ void PcgPlan::evaluateValues(const PcgSample &s, std::vector<double> &values,
         case Op::NamedMask:
             r=0;
             if(s.terrain)for(const auto &i:*s.terrain) {
-                if(!i.enabled || i.libraryOnly || (s.sourceId && !s.sourceId->isEmpty() && *s.sourceId!=i.id))continue;
+                if(!i.enabled || i.libraryOnly || (s.sourceId && !s.sourceId->isEmpty() && !i.matchesSource(*s.sourceId)))continue;
                 const auto field=i.namedMasks.constFind(n.parameterName);
                 if(field==i.namedMasks.cend())continue;
                 double y,u,v,alpha;

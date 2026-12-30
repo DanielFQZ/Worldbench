@@ -1,4 +1,5 @@
 #include "GraphBuildStates.h"
+#include "TerrainTileTests.h"
 #include "core/Mesh.h"
 #include "core/MinecraftExport.h"
 #include "core/Project.h"
@@ -27,6 +28,7 @@ int main(int argc, char **argv) {
     try {
         const QString base = app.arguments().value(1, temporary.path());
         check(QDir().mkpath(base), "fixture output");
+        terrainTileChecks(check,temporary.path());
         {
             using namespace wb;
             using wb::graphbuild::terrainStates;

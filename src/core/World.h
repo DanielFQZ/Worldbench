@@ -110,8 +110,8 @@ class HeightField {
     bool flat = true;
     std::shared_ptr<const WorldPartitions> partitions;
     bool allowsTerrain(const TerrainInstance &instance, int x, int z) const {
-        return !partitions || partitions->acceptsTerrain(x,z,instance.x + instance.width / 2,
-                                                       instance.z + instance.depth / 2);
+        return !partitions || partitions->acceptsTerrain(x,z,instance.domainX()+instance.domainWidth()/2,
+                                                       instance.domainZ()+instance.domainDepth()/2);
     }
     bool visibleAt(int x, int z) const { return !partitions || partitions->visible(x,z); }
     int generator = 0;

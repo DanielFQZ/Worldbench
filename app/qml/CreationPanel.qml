@@ -111,7 +111,9 @@ Pane {
     objectName:"terrainScaleBar"
     Layout.fillWidth:true
     Layout.minimumWidth:0
-    terrain:workspace.activeTerrain ? workspace.details : ({})
+    terrain:workspace.activeTerrain ? (workspace.details.tileGroup ?
+            Object.assign({},workspace.details,{width:workspace.details.domainWidth,depth:workspace.details.domainDepth}) :
+            workspace.details) : ({})
     enabled:workspace.activeTerrain && (!editor.assetBusy || !!workspace.scaleEditingId || editor.generatingTerrain)
     building:editor.generatingTerrain
     pending:graphView.unbuilt

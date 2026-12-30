@@ -438,7 +438,7 @@ bool decodeProjectMetadata(const QJsonObject &o, World &world, QString &error, P
         for (const auto &value : o["terrainEditLayers"].toArray()) {
             const auto entry = value.toObject(); const auto id = entry["id"].toString();
             const auto at = std::find_if(w.heights.instances.begin(), w.heights.instances.end(), [&](const auto &i) { return i.id == id; });
-            if (id.isEmpty() || targets.contains(id) || (id != "terrain-foundation" && at == w.heights.instances.end()) ||
+            if (id.isEmpty() || targets.contains(id) || (id != "terrain-foundation" && (at == w.heights.instances.end() || at->tiled())) ||
                 !integer(entry["width"], 1, 16384) || !integer(entry["depth"], 1, 16384) ||
                 !integer(entry["heightCount"], 0, 16384 * 16384) || !integer(entry["cellCount"], 0, 4 * 1024 * 1024) ||
                 !entry["heights"].isArray() || !entry["cells"].isArray()) return fail("实例修改目标或尺寸无效");

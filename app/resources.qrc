@@ -33,6 +33,7 @@
 <file alias="TerrainRamp.qml">qml/Worldbench/UI/TerrainRamp.qml</file>
 <file alias="TerrainLayerActions.qml">qml/Worldbench/UI/TerrainLayerActions.qml</file>
 <file alias="TerrainScaleBar.qml">qml/Worldbench/UI/TerrainScaleBar.qml</file>
+<file alias="TerrainTileBar.qml">qml/Worldbench/UI/TerrainTileBar.qml</file>
 <file alias="PlacementCard.qml">qml/Worldbench/UI/PlacementCard.qml</file>
 <file alias="WorkbenchGlyph.qml">qml/Worldbench/UI/WorkbenchGlyph.qml</file>
 <file alias="MenuSurface.qml">qml/Worldbench/UI/MenuSurface.qml</file>

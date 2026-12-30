@@ -265,7 +265,7 @@ class Editor : public QObject {
     bool canDragTerrain() const {
         if (paintBlocked() || m_stroke || m_terrainStart || m_creationStart || m_instanceGroupMove) return false;
         const int i=selectedTerrainIndex();
-        return i>=0 && (!assetBusy() || !m_world.heights.instances[i].libraryOnly);
+        return i>=0 && !m_world.heights.instances[i].tiled() && (!assetBusy() || !m_world.heights.instances[i].libraryOnly);
     }
     bool terrainEditing() const { return bool(m_terrainStart); }
     bool canResumeTerrainTransform() const {
@@ -333,6 +333,7 @@ class Editor : public QObject {
     Q_INVOKABLE QVariantMap terrainGraph(const QString &id) const;
     Q_INVOKABLE QVariantList terrainTypes() const;
     Q_INVOKABLE bool stageTerrain(const QString &id,const QVariantMap &graph);
+    Q_INVOKABLE bool tileTerrain(const QString &id, int columns, int rows);
     Q_INVOKABLE bool terrainPending(const QString &id) const;
     Q_INVOKABLE QVariantMap graphBuildStates(const QString &id, bool terrain) const;
     Q_INVOKABLE void generateTerrain(const QString &id, const QVariantMap &graph, int style = 0,int edge=0);

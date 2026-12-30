@@ -43,6 +43,19 @@ static void polygonWorkflow(Editor &ed,QQuickWindow *window) {
     settle();
     const auto map=tmp.filePath("ridge.wbench");
     auto w=wb::World::create({192,22,-60,10,0,true,192});
+    {
+        wb::PcgVolume base;
+        base.min={-105,-64,-28};base.max={38,320,58};
+        base.polygon={{0,.36},{.32,.07},{.62,0},{1,.27},{.92,.89},{.7,1},{.21,.81}};
+        const auto original=base.polygon;
+        auto points=base.polygonPoints();
+        points[4].rx()+=5;
+        QString issue;
+        check(base.setPolygon(points,issue),"drag one stable contour vertex");
+        for(size_t k=0;k<original.size();++k)
+            check((k==4 || base.polygon[k].x()==original[k].x()) && base.polygon[k].y()==original[k].y(),
+                  "drag does not perturb distant feathered vertices");
+    }
     // A small paint edit crosses page boundaries and excludes vegetation.
     // Its patch must have the same effect as a complete, uncached evaluation.
     {
@@ -624,5 +637,56 @@ static void polygonWorkflow(Editor &ed,QQuickWindow *window) {
         check(top(-112,112)==corner,"undo restores outer paint");
         ed.redo();settle();
         check(top(-112,112)=="minecraft:gravel","redo restores outer paint");
+        // Exercise the scene inspector, using real mouse selection and the
+        // same transaction as the stdio actions. No external project required.
+        auto terrainWorld=wb::World::create({128,51,-60,12,0,true,128});
+        wb::TerrainInstance ridge;
+        ridge.id="hill";ridge.name="Hill";ridge.low=10;ridge.high=86;
+        ridge.x=ridge.z=-64;ridge.width=127;ridge.depth=123;
+        std::atomic_bool stop=false;
+        check(wb::bakeTerrain(ridge,wb::terrainRecipe(ridge,5),error,stop,65,{},-60),"bake a ridge for tiling");
+        terrainWorld.heights.instances.push_back(ridge);
+        const auto path=tmp.filePath("tiles.wbench");
+        check(wb::saveProject(path,terrainWorld,error) && ed.open(QUrl::fromLocalFile(path)),"open ridge for tiling");
+        settle();
+        ed.setSelectedNode("hill");
+        settle();
+        auto findTileItem=[&](auto &&self,QQuickItem *root,const QString &name)->QQuickItem* {
+            if(!root->isVisible())return nullptr;
+            if(root->objectName()==name)return root;
+            for(auto child:root->childItems())if(auto item=self(self,child,name))return item;
+            return nullptr;
+        };
+        auto clickTile=[&](const QString &name) {
+            auto button=findTileItem(findTileItem,window->contentItem(),name);
+            check(button && button->isEnabled(),"enabled terrain tile action");
+            QTest::mouseClick(window,Qt::LeftButton,{},button->mapToScene(button->boundingRect().center()).toPoint());
+            settle();
+        };
+        const auto left=ed.world().height(-2,0),right=ed.world().height(-1,0);
+        capture("tile-before");
+        clickTile("terrainSplit");
+        auto tileCount=[&]{
+            const auto &terrain=ed.world().heights.instances;
+            return std::count_if(terrain.begin(),terrain.end(),[](const auto &t){return t.tile.group=="hill";});
+        };
+        check(tileCount()==2 && ed.world().height(-2,0)==left && ed.world().height(-1,0)==right,
+              "split samples both sides of an odd extent without a seam");
+        capture("tile-pair");
+        ed.undo();settle();
+        check(tileCount()==0,"undo whole split");
+        ed.redo();settle();
+        check(tileCount()==2,"redo whole split");
+        const auto secondary=ed.world().heights.instances[1].id;
+        ed.setSelectedNode(secondary);settle();
+        clickTile("terrainTileEdit");
+        check(window->property("activeId").toString()=="hill" && ed.terrainDetails()["id"]=="hill",
+              "open the full terrain graph from a secondary tile");
+        capture("tile-editor");
+        check(QMetaObject::invokeMethod(window,"closeTab",Q_ARG(QVariant,QVariant("hill"))),"close common terrain graph");
+        settle();
+        ed.setSelectedNode(secondary);settle();
+        clickTile("terrainMerge");
+        check(tileCount()==0 && ed.terrainDetails()["width"].toInt()==127,"merge restores the full editable domain");
     }
 }

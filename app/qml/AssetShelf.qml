@@ -380,7 +380,7 @@ Rectangle {
             }}
         ContextAction{glyph:"edit";text:assetMenu.collection==="terrains"?qsTr("编辑源资产"):qsTr("编辑资产");onTriggered:root.editorRequested(assetMenu.assetId)}
         ContextAction{glyph:"terrain";text:qsTr("编辑当前实例");included:assetMenu.collection==="terrains" && !!editor.terrainDetails.link && editor.terrainDetails.link.id===assetMenu.assetId && !editor.terrainDetails.libraryOnly
-            enabled:included;onTriggered:editor.terrainWorkspaceRequested(editor.terrainDetails.id,false)}
+            enabled:included;onTriggered:editor.terrainWorkspaceRequested(editor.terrainDetails.tileGroup || editor.terrainDetails.id,false)}
         ContextAction{glyph:qsTr("输出");text:qsTr("导出资产…");onTriggered:{root.saveId=assetMenu.assetId;saveAsset.currentFolder=editor.dialogFolder("assetPresetSave");saveAsset.open()}}
         ContextAction{included:assetMenu.collection!=="mappings";text:editor.libraryScope==="shared"?qsTr("复制到项目资产"):qsTr("复制到共享素材库");enabled:included&&(editor.libraryScope!=="shared"||!!editor.projectContentPath);onTriggered:editor.copyLibraryAsset(assetMenu.assetId,editor.libraryScope==="shared"?"project":"shared")}
         ContextAction{glyph:"folder";text:qsTr("在资源管理器中打开");onTriggered:editor.revealLibraryPath("",assetMenu.assetId)}

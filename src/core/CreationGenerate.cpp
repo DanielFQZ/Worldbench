@@ -624,6 +624,37 @@ bool canReuseScatter(const World &w, const AssetPreset &before, const AssetPrese
                 }
     return true;
 }
+// A vertex drag often changes only a small part of a painted volume. Compare
+// the actual centre samples, including the feather, before expanding to pages.
+// This applies only with the same local coordinate frame, vertical interval
+// and graph. The normal neighbourhood expansion still runs afterwards.
+static QRect changedContour(const PcgVolume &a,const PcgVolume &b,QRect bounds) {
+    const auto area=int64_t(bounds.width())*bounds.height();
+    if(area<=4096 || area>262144 || !a.rotation.isNull() || !b.rotation.isNull() ||
+       a.polygon.empty() || b.polygon.empty() || a.polygon==b.polygon ||
+       a.min!=b.min || a.max!=b.max || !a.enabled || !a.visible) return bounds;
+    // Avoid an unbounded pre-pass on many long edges spanning every row.
+    if(size_t(area)*(a.polygon.size()+b.polygon.size())>8*1024*1024)return bounds;
+    auto prior=a;
+    prior.polygon=b.polygon;
+    if(prior!=b) return bounds;
+    const PcgVolumeMask oldShape(a),newShape(b);
+    int left=bounds.right(),right=bounds.left(),top=bounds.bottom(),bottom=bounds.top();
+    bool changed=false;
+    for(int z=bounds.top();z<=bounds.bottom();++z) {
+        for(int x=bounds.left();x<=bounds.right();++x) {
+            const QVector3D p(x+.5f,b.min.y(),z+.5f);
+            if(oldShape.sample(p)==newShape.sample(p))continue;
+            left=std::min(left,x);right=std::max(right,x);
+            top=std::min(top,z);bottom=z;
+            changed=true;
+        }
+    }
+    // Even when the edit is smaller than a voxel preserve the regular
+    // transaction, revision and scatter validation.
+    return changed ? QRect(QPoint(left,top),QPoint(right,bottom)) : bounds;
+}
+
 // The editor supplies the previous state only when the ground, resource
 // library and scene are unchanged. A changed scope must invalidate both its
 // old and its new extent, including deletion and the last enabled layer.
@@ -654,6 +685,10 @@ static QRect volumeEditArea(const World &w, const CreationState &before, QString
         else singlePolygon.clear();
         if(i<left.size())include(left[i]);
         if(i<right.size())include(right[i]);
+    }
+    if(!singlePolygon.isEmpty()) {
+        for(size_t i=0;i<right.size();++i)
+            if(right[i].id==singlePolygon) return changedContour(left[i],right[i],dirty);
     }
     return dirty;
 }
@@ -1650,7 +1685,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 terrain::Grid wear,talus;
                 bool hasWear=false,hasTalus=false;
                 if(rank)for(const auto &i:w.heights.instances) {
-                    if(i.libraryOnly || !i.enabled || (!source.isEmpty() && i.id!=source))continue;
+                    if(i.libraryOnly || !i.enabled || (!source.isEmpty() && !i.matchesSource(source)))continue;
                     hasWear|=bool(i.material[3]);
                     hasTalus|=bool(i.material[5]);
                 }
@@ -1806,12 +1841,12 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                         bool bound = !volume.sourceId.isEmpty(), sourceEnabled = false;
                         if (bound) {
                             for (auto &i : without.instances)
-                                if (i.id == volume.sourceId) {
-                                    sourceEnabled = i.enabled && !i.libraryOnly;
+                                if (i.matchesSource(volume.sourceId)) {
+                                    sourceEnabled |= i.enabled && !i.libraryOnly;
                                     i.enabled = false;
                                 }
                             if (std::none_of(without.instances.begin(), without.instances.end(),
-                                             [&](auto &i) { return i.id == volume.sourceId; }))
+                                             [&](auto &i) { return i.matchesSource(volume.sourceId); }))
                                 throw std::runtime_error("PCG绑定的地貌实例不存在");
                             if (!sourceEnabled)
                                 continue;
@@ -2339,7 +2374,10 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                             fields[j].clear();
                                     }
                                 }
-                                const int count = std::min({workers,last-z,std::max(1,(last-z)*width/8192)});
+                                // Small repaints can still evaluate several expensive colour graphs.
+                                // Keep the original strip size for full builds and simple masks.
+                                const int batch=layerEdit && (sceneFields || mapRelief || useColor) ? 1536 : 8192;
+                                const int count = std::min({workers,last-z,std::max(1,(last-z)*width/batch)});
                                 if (count == 1) commit(rows(z,last));
                                 else {
                                     std::vector<std::future<std::vector<Hit>>> jobs;

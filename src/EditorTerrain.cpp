@@ -137,10 +137,13 @@ QJsonObject Editor::terrainScaleInfo(const wb::TerrainInstance &i) const {
             {"width",i.width},{"depth",i.depth},{"low",i.low},{"high",i.high},
             {"buildWidth",size.width()},{"buildDepth",size.height()},
             {"previewWidth",preview.width()},{"previewDepth",preview.height()},
-            {"spacingX",spacing(i.width,i.scaleX,size.width())},
-            {"spacingZ",spacing(i.depth,i.scaleZ,size.height())},
+            {"spacingX",spacing(i.domainWidth(),i.scaleX,size.width())},
+            {"spacingZ",spacing(i.domainDepth(),i.scaleZ,size.height())},
+            {"tileGroup",i.tile.group},{"tileColumn",i.tile.column},{"tileRow",i.tile.row},
+            {"tileColumns",i.tile.columns},{"tileRows",i.tile.rows},
+            {"domainWidth",i.domainWidth()},{"domainDepth",i.domainDepth()},
             {"rise",(i.high-i.low)*i.scaleY/100.},{"base",i.low+i.y},
-            {"pending",!i.draft.isEmpty() || i.scalePending(m_world.seaLevel)}};
+            {"pending",i.tiled() ? terrainPending(i.tile.group) : !i.draft.isEmpty() || i.scalePending(m_world.seaLevel)}};
 }
 
 QVariantMap Editor::terrainDetails() const {
@@ -316,6 +319,9 @@ void Editor::initializeTerrainImporter() {
 void Editor::importHeightmap(const QUrl &url, bool mask) {
     if (assetBusy() || exportBusy())
         return;
+    if(mask && selectedTerrainIndex()>=0 && m_world.heights.instances[selectedTerrainIndex()].tiled()) {
+        emit failure("请先合并同域分片再调整蒙版");return;
+    }
     if (!url.isLocalFile() || (mask && selectedTerrainIndex() < 0)) {
         emit failure(mask ? "请先选择一个高度图实例" : "请选择本地灰度 PNG");
         return;
@@ -372,6 +378,10 @@ bool Editor::changeTerrain(int index,const QJsonObject &values,QString &error) {
        (values.contains("centerZ") && values.contains("z")))return false;
     auto next=m_world.heights.instances;
     auto &i=next[index];
+    if(i.tiled()) {
+        error="同域分片共用尺度和变换，请先合并再调整";
+        return false;
+    }
     static const QHash<QString,int wb::TerrainInstance::*> numbers{
         {"x",&wb::TerrainInstance::x},
         {"z",&wb::TerrainInstance::z},
@@ -568,7 +578,9 @@ void Editor::setNodeVisible(const QString &id, bool visible) {
     auto next = m_world.heights.instances;
     for (auto &i : next)
         if (i.id == id) {
-            i.enabled = visible;
+            if(i.tiled()) {
+                for(auto &part:next) if(part.tile.group==i.tile.group) part.enabled=visible;
+            } else i.enabled = visible;
             commitTerrain(std::move(next), "切换地貌可见性");
             return;
         }
@@ -659,6 +671,7 @@ void Editor::removeTerrain() {
         return;
     auto next = m_world.heights.instances;
     const auto removed=next[index];
+    if(removed.tiled()){emit failure("请先合并同域分片再移除地形");return;}
     next.erase(next.begin() + index);
     if(!removed.boundVolumes.isEmpty()) {
         auto state=m_world.creation;
@@ -699,6 +712,34 @@ void Editor::focusTerrain() {
     viewport->jumpTo(i.x + i.width / 2, i.z + i.depth / 2);
 }
 
+bool Editor::tileTerrain(const QString &id,int columns,int rows) {
+    if(commandBusy() || generatingTerrain() || exportBusy() || projectReadOnly() || assetBusy()) {
+        emit failure("请在可写场景中结束编辑和构建后再操作");return false;
+    }
+    auto next=m_world.heights.instances;
+    const auto selected=std::find_if(next.begin(),next.end(),[&](const auto &t){return t.id==id;});
+    if(selected==next.end() || selected->libraryOnly){emit failure("请选择场景中的地形实例");return false;}
+    const bool merge=columns==1 && rows==1;
+    const auto leader=merge ? selected->tile.group : id;
+    if(merge && !leader.isEmpty()) {
+        for(const auto &t:next) if(t.tile.group==leader && t.id!=leader)
+            for(const auto &v:m_world.creation.volumes) if(v.sourceId==t.id) {
+                emit failure("请将单片绑定的材质或植被范围改绑首片后再合并");return false;
+            }
+    }
+    QString error;
+    if(!(merge ? wb::mergeTerrainTiles(next,id,error) :
+                 wb::splitTerrain(next,id,columns,rows,m_world.seaLevel,error))) {
+        emit failure(error);return false;
+    }
+    const bool follow=merge && m_selectedNode==id && id!=leader;
+    const auto old=m_state;
+    commitTerrain(std::move(next),merge?"合并同域分片":"拆分同域地形");
+    if(old==m_state)return false;
+    if(follow)setSelectedNode(leader);
+    return true;
+}
+
 QVariantList Editor::terrainTypes() const {return wb::terrainCatalog().toVariantList();}
 QVariantMap Editor::terrainGraph(const QString &id) const {
     for (auto &i:m_world.heights.instances) if (i.id==id) {
@@ -709,7 +750,14 @@ QVariantMap Editor::terrainGraph(const QString &id) const {
     return {};
 }
 bool Editor::terrainPending(const QString &id) const {
-    for(auto &i:m_world.heights.instances)if(i.id==id)return !i.draft.isEmpty() || i.scalePending(m_world.seaLevel);
+    for(const auto &i:m_world.heights.instances) if(i.id==id) {
+        if(i.tiled() && i.id!=i.tile.group) {
+            for(const auto &leader:m_world.heights.instances) if(leader.id==i.tile.group)
+                return !leader.draft.isEmpty() || leader.scalePending(m_world.seaLevel);
+            return true;
+        }
+        return !i.draft.isEmpty() || i.scalePending(m_world.seaLevel);
+    }
     return false;
 }
 QVariantMap Editor::graphBuildStates(const QString &id, bool terrain) const {
@@ -732,6 +780,7 @@ bool Editor::stageTerrain(const QString &id,const QVariantMap &graph) {
     if(draft["id"].toString()!=id || !wb::validateDraft(draft,error)) {emit failure(error);return false;}
     for (const auto &t : m_world.heights.instances) {
         if (t.id != id) continue;
+        if (t.tiled() && t.id!=t.tile.group) {emit failure("请从首片编辑共用地形图");return false;}
         if (t.draft == draft) return true;
         Entry entry{{}, m_state, m_nextState++};
         entry.draftId = id;
@@ -837,6 +886,7 @@ void Editor::generateTerrain(const QString &id,const QVariantMap &graph,int styl
     } else {
         for (auto &t:m_world.heights.instances) if (t.id==id) source=t;
         if (!source.image) return;
+        if(source.tiled() && source.tile.group!=id){emit failure("请从首片构建整幅地形");return;}
     }
     auto recipe=style?wb::terrainRecipe(source,style):QJsonObject::fromVariantMap(graph);
     const auto revision=m_revision;
@@ -864,7 +914,10 @@ void Editor::generateTerrain(const QString &id,const QVariantMap &graph,int styl
         else {
             auto found=std::find(next.begin(),next.end(),source);
             if (found==next.end()) {finish(false,"地形已移除");return;}
-            *found=result.first;
+            if(source.tiled()) {
+                QString issue;
+                if(!wb::publishTerrainTiles(next,result.first,issue)){finish(false,issue);return;}
+            } else *found=result.first;
             // Source builds only change the reusable card. Each placement opts
             // into upgrades through the same command as a manual restore.
         }

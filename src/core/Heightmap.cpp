@@ -2,6 +2,7 @@
 #include <QFileInfo>
 #include <QImageReader>
 #include <QSet>
+#include <QUuid>
 #include <algorithm>
 #include <cmath>
 #include <mutex>
@@ -42,9 +43,14 @@ QRectF TerrainInstance::bounds() const {
 bool TerrainInstance::surface(int worldX, int worldZ, double &value, double &u, double &v, double &alpha) const {
     if (!enabled || !image || opacity == 0)
         return false;
-    const double sx = std::max(1, width - 1) * scaleX / 100., sz = std::max(1, depth - 1) * scaleZ / 100.;
+    // Own the columns [start,end). Derive the UVs and edge fade with exactly
+    // the same arithmetic as the unsplit surface. In particular, an odd
+    // number of intervals must not round a cut to a neighbouring texel.
+    if (tiled() && (worldX<x || worldX>=x+width || worldZ<z || worldZ>=z+depth))
+        return false;
+    const double sx = std::max(1, domainWidth() - 1) * scaleX / 100., sz = std::max(1, domainDepth() - 1) * scaleZ / 100.;
     const double sy = (high - low) * scaleY / 100.;
-    const double cx = x + (width - 1) * .5, cz = z + (depth - 1) * .5;
+    const double cx = domainX() + (domainWidth() - 1) * .5, cz = domainZ() + (domainDepth() - 1) * .5;
     const double pi = 3.14159265358979323846 / 180;
     const double ay = rotationY * pi, c = std::cos(ay), sn = std::sin(ay);
     if (rotationX == 0 && rotationZ == 0) {
@@ -121,7 +127,7 @@ bool TerrainInstance::operator==(const TerrainInstance &o) const {
     if (namedMasks.size()!=o.namedMasks.size()) return false;
     for (auto it=namedMasks.cbegin();it!=namedMasks.cend();++it)
         if (!same(it.value(),o.namedMasks.value(it.key()))) return false;
-    return sourceVersion==o.sourceVersion && localBaseline==o.localBaseline &&
+    return tile==o.tile && sourceVersion==o.sourceVersion && localBaseline==o.localBaseline &&
            boundVolumes==o.boundVolumes && terrainBundle==o.terrainBundle &&
            previewEdge==o.previewEdge && buildEdge==o.buildEdge && sampleX==o.sampleX &&
            sampleZ==o.sampleZ && builtScale==o.builtScale && previewMode==o.previewMode && previewOpacity==o.previewOpacity && same(previewField,o.previewField) &&
@@ -224,6 +230,126 @@ bool sameSceneTerrain(const std::vector<TerrainInstance> &a, const std::vector<T
         ++i; ++j;
     }
 }
+namespace {
+bool validGrid(int nx,int nz,int width,int depth) {
+    return (nx==1 || nx==2) && (nz==1 || nz==2) && nx*nz>1 &&
+           width>=nx*2 && depth>=nz*2 && width<=16384 && depth<=16384;
+}
+TerrainInstance tileAt(const TerrainInstance &first,int index,const QString &id,const QString &name) {
+    TerrainInstance part=first;
+    auto &t=part.tile;
+    t.column=index%t.columns;
+    t.row=index/t.columns;
+    const int dx=t.width*t.column/t.columns, dz=t.depth*t.row/t.rows;
+    part.x=first.x+dx;
+    part.z=first.z+dz;
+    part.width=t.width*(t.column+1)/t.columns-dx;
+    part.depth=t.depth*(t.row+1)/t.rows-dz;
+    part.id=id;
+    part.name=name;
+    if(index) {
+        part.librarySourceId.clear();
+        part.localBaseline.clear();
+        part.sourceVersion.clear();
+        part.boundVolumes.clear();
+        part.draft={};
+    }
+    return part;
+}
+bool validTiles(const std::vector<TerrainInstance> &list) {
+    for(size_t start=0;start<list.size();) {
+        const auto &leader=list[start];
+        const auto &t=leader.tile;
+        if(!leader.tiled()) {
+            if(t!=TerrainInstance::Tile{})return false;
+            ++start;
+            continue;
+        }
+        if(t.group!=leader.id || t.column || t.row || leader.libraryOnly || leader.edits ||
+           leader.rotationX || leader.rotationY || leader.rotationZ ||
+           leader.scaleX!=100 || leader.scaleZ!=100 || !validGrid(t.columns,t.rows,t.width,t.depth) ||
+           start+t.columns*t.rows>list.size())return false;
+        for(int k=0;k<t.columns*t.rows;++k) {
+            const auto &i=list[start+k];
+            // Raster identity is intentional. A snapshot must carry the
+            // whole solve, never a blend of cached and rebuilt fields.
+            if(i.rasters()!=leader.rasters() || i!=tileAt(leader,k,i.id,i.name))return false;
+        }
+        start+=t.columns*t.rows;
+    }
+    return true;
+}
+}
+bool splitTerrain(std::vector<TerrainInstance> &next,const QString &id,int columns,int rows,int sea,QString &error) {
+    error.clear();
+    const auto found=std::find_if(next.begin(),next.end(),[&](const auto &t){return t.id==id;});
+    if(found==next.end() || found->libraryOnly || found->tiled()) {
+        error="请选择尚未分片的场景地形";return false;
+    }
+    if(!validGrid(columns,rows,found->width,found->depth)) {
+        error="请选择两片或四片，每片宽深至少 2 格";return false;
+    }
+    if(found->rotationX || found->rotationY || found->rotationZ || found->scaleX!=100 || found->scaleZ!=100) {
+        error="同域分片需要未旋转且水平缩放为 100% 的地形";return false;
+    }
+    if(found->edits) {
+        error="此实例含局部笔刷记录，已保留原地形，未分片";return false;
+    }
+    if(!found->draft.isEmpty() || found->scalePending(sea)) {
+        error="请先构建完整地形再分片";return false;
+    }
+    if(!validateTerrain(next,error))return false;
+    auto first=*found;
+    first.tile={id,first.width,first.depth,columns,rows};
+    std::vector<TerrainInstance> result(next.begin(),found);
+    for(int k=0;k<columns*rows;++k) {
+        auto key=k?"heightmap-"+QUuid::createUuid().toString(QUuid::Id128):first.id;
+        auto label=k?first.name.left(116)+QString(" · 分片 %1").arg(k+1):first.name;
+        result.push_back(tileAt(first,k,key,label));
+    }
+    result.insert(result.end(),found+1,next.end());
+    if(!validateTerrain(result,error))return false;
+    next.swap(result);
+    return true;
+}
+bool mergeTerrainTiles(std::vector<TerrainInstance> &next,const QString &id,QString &error) {
+    error.clear();
+    if(!validateTerrain(next,error))return false;
+    auto result=next;
+    auto part=std::find_if(result.begin(),result.end(),[&](const auto &t){return t.id==id;});
+    if(part==result.end() || !part->tiled()) {
+        error="请选择同域地形分片";return false;
+    }
+    auto first=part-(part->tile.row*part->tile.columns+part->tile.column);
+    const auto tile=first->tile;
+    first->width=tile.width;
+    first->depth=tile.depth;
+    first->tile={};
+    result.erase(first+1,first+tile.columns*tile.rows);
+    if(!validateTerrain(result,error))return false;
+    next.swap(result);
+    return true;
+}
+bool publishTerrainTiles(std::vector<TerrainInstance> &next,const TerrainInstance &baked,QString &error) {
+    error.clear();
+    auto result=next;
+    auto first=std::find_if(result.begin(),result.end(),[&](const auto &t){return t.id==baked.id;});
+    if(first==result.end() || first->tile!=baked.tile || (baked.tiled() && baked.tile.group!=baked.id)) {
+        error="请从同域分片的首片构建整幅地形";return false;
+    }
+    if(baked.tiled()) {
+        if(!validateTerrain(next,error))return false;
+        const auto &t=baked.tile;
+        for(int k=1;k<t.columns*t.rows;++k) {
+            auto &part=first[k];
+            part=tileAt(baked,k,part.id,part.name);
+        }
+    }
+    *first=baked;
+    if(!validateTerrain(result,error))return false;
+    next.swap(result);
+    return true;
+}
 bool validateTerrain(const std::vector<TerrainInstance> &instances, QString &error) {
     QSet<QString> ids;
     QSet<const HeightmapData *> images;
@@ -274,6 +400,10 @@ bool validateTerrain(const std::vector<TerrainInstance> &instances, QString &err
             images.insert(image.get());
             pixels += image->values.size();
         }
+    }
+    if(!validTiles(instances)) {
+        error="同域地形分片必须连续、同源且使用相同变换，请先合并后再单独编辑";
+        return false;
     }
     if (images.size()>1024) {
         error="地形栅格超过工程允许的 1024 个独立图像，未提交";

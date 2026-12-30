@@ -206,6 +206,29 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
                   "build a different footprint of the same asset")
             inspect_placed=lambda:bridge.call("terrain_graph",{"action":"inspect","id":placed})
             snapshot=inspect_placed()
+            halves={"action":"split","id":placed,"columns":2,"rows":2}
+            for change in ({"rows":True},{"columns":3},{"rows":1,"columns":1},{"id":terrain_id},{"edge":65}):
+                mutate("terrain_graph",{**halves,**change},error=True)
+            check(inspect_placed()["scale"]==snapshot["scale"],"invalid splits keep the original footprint")
+            linked=mutate("terrain_graph",halves)
+            tiles=[item for item in linked["terrain_instances"] if item["scale"]["tileGroup"]==placed]
+            check(len(tiles)==4 and sum(v["width"]*v["depth"] for v in tiles)==343*512 and
+                  all(v["scale"]["domainWidth"]==343 and not v["pending"] for v in tiles),
+                  "non-divisible extent is partitioned without losing columns")
+            child=next(i["id"] for i in tiles if i["id"]!=placed)
+            mutate("terrain_graph",{"action":"build","id":child},error=True)
+            mutate("terrain_instance",{"id":child,"changes":{"x":30}},error=True)
+            mutate("terrain_graph",{"action":"merge","id":child,"rows":1},error=True)
+            check(wait_job(mutate("terrain_graph",{"action":"build","id":placed,"edge":151}))["state"]=="completed",
+                  "single shared rebuild")
+            check(sum(1 for t in ready()["terrain_instances"] if t["scale"]["tileGroup"]==placed and
+                      t["scale"]["buildEdge"]==151 and not t["pending"])==4,"all four tiles publish together")
+            mutate("undo")
+            mutate("terrain_graph",{"action":"merge","id":child})
+            check(inspect_placed()["scale"]==snapshot["scale"],"merged terrain restores its original scale")
+            mutate("undo")
+            mutate("undo")
+            check(inspect_placed()["scale"]==snapshot["scale"],"undo removes all four tiles together")
             check(wait_job(mutate("terrain_graph",{"action":"build","id":terrain_id,"edge":161}))["state"]=="completed",
                   "rebuild library source independently")
             after_copy=inspect_placed()

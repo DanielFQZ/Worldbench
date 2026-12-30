@@ -539,6 +539,14 @@ inline void naturalModelChecks() {
                         close(endpoint(.6,.25,4,f),endpoint(.6,.25,4+e,f)) &&
                         close(endpoint(0,1,12,f),endpoint(e,1-e,12,f)),
                         "unresolved water sheet caused a discontinuous output");
+                // A tiny positive transport value must not reroute an
+                // entire tributary after rounding the intermediate surface.
+                const auto dry=endpoint(0,.25,12,f);
+                const auto full=endpoint(.01,.25,12,f);
+                const auto slight=endpoint(.0001,.25,12,f);
+                for(size_t i=0;i<dry.size();++i)
+                    require(std::abs(slight[i]-dry[i])<=.0003*std::abs(full[i]-dry[i])+1.e-7,
+                            "transport onset changed a distant channel");
             }
             for(double width:{4.5,12.}) {
                 const auto elevation=endpoint(.005,.995,width,0);
@@ -550,6 +558,45 @@ inline void naturalModelChecks() {
                     residual=std::max(residual,std::abs(double(elevation[k])-heights[k]+erosion[k]-sediment[k]));
                 require(residual<1.e-6,"sheet transition lost material");
             }
+            p=saved;
+        }
+        // Follow a finite load on an open plain and a shallow bowl. Only
+        // the latter has room to receive sediment. No water or soil stock
+        // may create additional sediment, even at a masked boundary.
+        {
+            const auto saved=p;
+            const auto before=heights;
+            p={{"field",3},{"pathLength",10},{"soilDepth",0}};
+            auto unload=[&](bool basin,bool wall,double reach) {
+                p["pathLength"]=reach;
+                Grid soil(side*side),landed(soil),load(soil),next(soil),low(soil),
+                     scratch(soil),arrivals(soil),barrier(side*side,1.f);
+                for(int z=0;z<side;++z)for(int x=0;x<side;++x) {
+                    const auto k=z*side+x;
+                    heights[k]=basin?float(.3+.003*std::hypot(x-32.,z-32.)):.5f;
+                    if(x==27)barrier[k]=0;
+                }
+                sample.mask=wall?&barrier:nullptr;
+                sample.out=heights;
+                load[32*side+17]=1.f;
+                natural::settleRunout(sample,cells,soil,landed,load,next,low,scratch,arrivals,
+                                      5,5,5,.5,.25,5);
+                double total=0,landedDownstream=0;
+                for(int i=0;i<side*side;++i) {
+                    require(landed[i]>=0 && landed[i]==soil[i] &&
+                            std::abs(sample.out[i]-heights[i]-landed[i])<1.e-6,
+                            "runout bed, soil and sediment do not agree");
+                    total+=landed[i]*cells.weight(i);
+                    if(i%side>=27)landedDownstream+=landed[i]*cells.weight(i);
+                }
+                require(total<=1.+1.e-6,"a confined basin gained unsupported material");
+                sample.mask=nullptr;
+                return landedDownstream;
+            };
+            require(unload(true,false,10)>0 && unload(true,true,10)==0 &&
+                    unload(false,false,10)==0 && unload(true,false,0)==0,
+                    "suspended sediment missed the basin or crossed a barrier");
+            heights=before;
             p=saved;
         }
         p["maskStrength"]=0;

@@ -165,6 +165,8 @@ int benchmarkPolygon(Editor &editor, QQuickWindow *window, Viewport *view, const
                          {"scatter_samples",double(generated->sampledScatterColumns)},
                          {"reused_objects",double(generated->reusedScatterObjects)},
                          {"scatter",int(generated->scatterPoints.size())}};
+        edit["contour_before"]=previous.toJson();
+        edit["contour_after"]=volume().toJson();
         edit["local_usage_mib"]=metrics->localUsageBytes.load()/1048576.;
         edit["upload_peak_kib"]=metrics->uploadPeakBytes.load()/1024.;
 #ifdef _WIN32

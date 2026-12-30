@@ -7,6 +7,7 @@ ColumnLayout {
  id:panel;objectName:"terrainInstanceControls";spacing:10
  property var instance:editor.terrainDetails
  property bool showScale:true
+ readonly property bool linkedTiles:!!instance.tileGroup
  enabled:!editor.assetBusy || (!panel.instance.libraryOnly && editor.canResumeTerrainTransform)
  PanelHeading {
   Layout.leftMargin:12;Layout.rightMargin:8
@@ -16,16 +17,25 @@ ColumnLayout {
        +(panel.instance.inverted?qsTr("沿黑色映射高度向下延伸。调整竖直偏移 Y 可让坑口与地面对齐。\n"):"")
        +(panel.instance.coverage?qsTr("实例蒙版已连接。黑色保留下层，白色使用当前实例。PNG 和边缘羽化会进一步限制范围。"):qsTr("连接「实例蒙版输出」控制与下层的衔接。上方实例后计算，叠加模式把高度作为增量。"))
  }
+ TerrainTileBar {
+  objectName:"terrainTiles"
+  visible:panel.showScale && !!panel.instance.valid && !panel.instance.libraryOnly
+  Layout.fillWidth:true;Layout.leftMargin:Theme.panelInset;Layout.rightMargin:Theme.panelInset
+  terrain:panel.instance
+  onLayoutRequested:function(columns,rows) {editor.tileTerrain(panel.instance.id,columns,rows)}
+  onEditRequested:editor.terrainWorkspaceRequested(panel.instance.tileGroup,false)
+ }
  SurfaceLayerBar {
   objectName:"assignTerrainMaterial"
   visible:!!panel.instance.valid && !panel.instance.libraryOnly
   Layout.fillWidth:true;Layout.leftMargin:Theme.panelInset;Layout.rightMargin:Theme.panelInset
   creating:true;quickOnly:true
   layerData:({scope:"terrain"})
-  onApply:function(preset,scope){editor.creationEdit("surfacePreset",{preset:preset,scope:scope,sourceId:panel.instance.id})}
+  onApply:function(preset,scope){editor.creationEdit("surfacePreset",{preset:preset,scope:scope,sourceId:panel.instance.tileGroup || panel.instance.id})}
  }
  AssetLinkBar {
   objectName:"terrainAssetLink"
+  visible:!panel.linkedTiles
   Layout.leftMargin:12;Layout.rightMargin:12;Layout.fillWidth:true
   property var link:panel.instance.link || ({})
   status:link.status || "missing"
@@ -74,6 +84,17 @@ ColumnLayout {
   }
   onAccepted:if(targetId===panel.instance.id)editor.terrainAsset(targetId,action,assetName.text.trim(),includeSculpt.checked,pack.checked,true)
  }
+ Label {
+  visible:panel.linkedTiles
+  Layout.fillWidth:true;Layout.leftMargin:Theme.panelInset;Layout.rightMargin:Theme.panelInset
+  wrapMode:Text.Wrap
+  color:Theme.secondary
+  text:panel.showScale ? qsTr("本片 %1 × %2 格 · 可在场景图层上绘制").arg(panel.instance.width ?? 0).arg(panel.instance.depth ?? 0)
+                       : qsTr("正在编辑共用地形图。构建会更新全部分片，合并请返回场景。")
+ }
+ ColumnLayout {
+ Layout.fillWidth:true;spacing:panel.spacing
+ visible:!panel.linkedTiles
  WorkbenchTextField {enabled:!editor.assetBusy;objectName:"terrainName";text:panel.instance.name||"";Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;maximumLength:128;selectByMouse:true;onEditingFinished:if(panel.instance.valid && !editor.renameLibraryAsset(panel.instance.id,text))text=panel.instance.name}
  Label{text:(panel.instance.source||"")+"\n"+(panel.instance.pixelsX||0)+" × "+(panel.instance.pixelsZ||0)+qsTr(" 像素 · 已嵌入工程");wrapMode:Text.WrapAnywhere;Layout.fillWidth:true;Layout.margins:12;color:Theme.secondary}
  WorkbenchCheckBox {enabled:!editor.assetBusy;text:panel.instance.libraryOnly?qsTr("放置后默认启用"):qsTr("启用此实例");checked:panel.instance.enabled||false;Layout.leftMargin:8;onToggled:editor.setTerrainOption("enabled",checked)}
@@ -121,5 +142,6 @@ ColumnLayout {
  WorkbenchButton {text:qsTr("移除蒙版");enabled:!editor.assetBusy&&!!panel.instance.mask;Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;onClicked:editor.clearTerrainMask()}
  WorkbenchButton {enabled:!editor.assetBusy;objectName:"removeTerrainButton";text:panel.instance.libraryOnly?qsTr("移除库资产"):qsTr("移除实例");Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;onClicked:editor.removeTerrain()}
  Label{text:qsTr("选中此场景实例后，笔刷修改保存在实例本地并随变换移动；源 PNG 和库资产不改变。笔刷半径按实例局部格计。被其他地形覆盖时，可独显绘制目标检查。旧全局修改仍保留为兼容层。");Layout.fillWidth:true;Layout.margins:12;wrapMode:Text.WordWrap;color:Theme.secondary}
+ }
  FileDialog{id:maskDialog;title:qsTr("选择灰度蒙版（白色影响、黑色保留）");fileMode:FileDialog.OpenFile;nameFilters:[qsTr("灰度 PNG (*.png)")];onAccepted:{editor.rememberDialogFolder("terrainMask",selectedFile);editor.importHeightmap(selectedFile,true)}onRejected:editor.rememberDialogFolder("terrainMask",currentFolder,true)}
 }

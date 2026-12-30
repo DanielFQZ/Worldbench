@@ -86,6 +86,12 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                     property string operation
                     onRequested: function(action) { operation=action }
                 }
+                WB.TerrainTileBar {
+                    objectName: "standaloneTiles"
+                    width: 196
+                    property string choice
+                    onLayoutRequested: function(columns, rows) {choice = columns + "/" + rows}
+                }
                 WB.TerrainScaleBar {
                     id: scaleBar
                     objectName: "standaloneScale"
@@ -400,6 +406,19 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
         editColor("008877");
         check(QMetaObject::invokeMethod(rock,"editingFinished") && palette->property("lastEdit")=="colorC=34935",
               "six digit input submits an opaque RGB24 value for the requested swatch");
+        auto *tiles=standalone->findChild<QQuickItem *>("standaloneTiles");
+        auto *gridChoice=standalone->findChild<QQuickItem *>("terrainTileGrid");
+        auto *splitTile=standalone->findChild<QQuickItem *>("terrainSplit");
+        auto *mergeTile=standalone->findChild<QQuickItem *>("terrainMerge");
+        check(tiles && gridChoice && splitTile && mergeTile && splitTile->isEnabled(),"independent tiling controls");
+        gridChoice->setProperty("currentIndex",2);
+        check(QMetaObject::invokeMethod(splitTile,"clicked") && tiles->property("choice")=="2/2","choose four tiles");
+        tiles->setProperty("terrain",QVariantMap{{"pending",true}});
+        check(!splitTile->isEnabled(),"pending bake blocks splitting");
+        tiles->setProperty("terrain",QVariantMap{{"tileGroup","source"},{"tileColumn",0},{"tileRow",1},
+            {"tileColumns",2},{"tileRows",2},{"domainWidth",513},{"domainDepth",513}});
+        check(tiles->property("linked").toBool() && QMetaObject::invokeMethod(mergeTile,"clicked") &&
+              tiles->property("choice")=="1/1","merge returns to the shared domain");
         auto *bar=standalone->findChild<QQuickItem *>("standaloneScale");
         auto *strip=standalone->findChild<QQuickItem *>("terrainScaleStrip");
         auto *sample=standalone->findChild<QQuickItem *>("terrainScale_sampleX");

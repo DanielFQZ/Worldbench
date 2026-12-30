@@ -271,7 +271,7 @@ bool World::applyLayout(const QJsonObject &next, QString &error) {
                 return QVector3D(float(d.x()),0,float(d.y()));
             };
             for (auto &t : w.heights.instances) if (!t.libraryOnly) {
-                const auto d = translation(t.x+t.width/2,t.z+t.depth/2);
+                const auto d = translation(t.domainX()+t.domainWidth()/2,t.domainZ()+t.domainDepth()/2);
                 t.x += d.x(); t.z += d.y();
             }
             for (auto &p : w.creation.presets) p.position += move(p.position);

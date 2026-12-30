@@ -97,8 +97,8 @@ double compose(const HeightField &f, int i, double value) {
     if (!f.soloTarget.isEmpty() && f.soloTarget != "terrain-foundation")
         value = -63;
     for (const auto &instance : f.instances)
-        if (!instance.libraryOnly && (f.soloTarget.isEmpty() || f.soloTarget == instance.id) && f.allowsTerrain(instance, x, z)) {
-            if (f.soloTarget == instance.id) {
+        if (!instance.libraryOnly && (f.soloTarget.isEmpty() || instance.matchesSource(f.soloTarget)) && f.allowsTerrain(instance, x, z)) {
+            if (instance.matchesSource(f.soloTarget)) {
                 double surface, u, v, alpha;
                 if (instance.surface(x, z, surface, u, v, alpha))
                     value = surface;

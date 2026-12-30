@@ -120,6 +120,14 @@ WB.WorkbenchWindow {
             sourceName: qsTr("山地")
             onRequested: function(action) { status = action==="edit_instance" ? "local" : "synced" }
         }
+        WB.TerrainTileBar {
+            Layout.fillWidth: true
+            terrain: ({})
+            onLayoutRequested: function(columns, rows) {
+                terrain = {tileGroup: columns * rows > 1 ? "preview" : "", tileColumns: columns,
+                           tileRows: rows, tileColumn: 0, tileRow: 0, domainWidth: 1024, domainDepth: 512}
+            }
+        }
         WB.TerrainScaleBar {
             Layout.fillWidth: true
             Layout.minimumWidth: 0

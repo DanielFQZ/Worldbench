@@ -423,8 +423,9 @@ QVariantList Editor::libraryAssets() const {
         add(p.id,p.name,"riverProfile","riverProfiles",p.width,p.depth,1,qHash(p.toJson()));
     QSet<QString> representedTerrain;
     for (const auto &t : m_world.heights.instances)
-        if (t.librarySourceId.isEmpty()) representedTerrain.insert(t.id);
+        if (t.librarySourceId.isEmpty() && (!t.tiled() || t.id==t.tile.group)) representedTerrain.insert(t.id);
     for (const auto &t : m_world.heights.instances) {
+        if (t.tiled() && t.tile.group!=t.id) continue;
         if (!t.librarySourceId.isEmpty()) {
             if (representedTerrain.contains(t.librarySourceId)) continue;
             // If the original scene instance was deleted, retain one usable
@@ -1853,7 +1854,7 @@ Editor::InstanceClipboard Editor::selectedInstances() const {
     for (const auto &v : m_world.creation.volumes)
         if (ids.contains(v.id)) clip.volumes.push_back(v);
     for (const auto &t : m_world.heights.instances)
-        if (!t.libraryOnly && ids.contains(t.id)) clip.terrains.push_back(t);
+        if (!t.libraryOnly && !t.tiled() && ids.contains(t.id)) clip.terrains.push_back(t);
     if (clip.presets.size() + clip.volumes.size() + clip.terrains.size() != size_t(ids.size()))
         return {};
     return clip;
@@ -1898,7 +1899,7 @@ QSet<QString> Editor::instanceMoveIds() const {
     for (const auto &n : state.waterNodes) pending.remove(n.id);
     for (const auto &n : state.roadNodes) pending.remove(n.id);
     for (const auto &t : m_world.heights.instances)
-        if (!t.libraryOnly) pending.remove(t.id);
+        if (!t.libraryOnly && !t.tiled()) pending.remove(t.id);
     if (pending.isEmpty()) {
         for(const auto &t:m_world.heights.instances)if(ids.contains(t.id))
             for(const auto &v:state.volumes)if(t.boundVolumes.contains(v.id) &&
@@ -2730,7 +2731,7 @@ static QVariantMap renderFields(const wb::World &m_world, const QString &graphId
     bool sourceEnabled = !bound;
     if (bound)
         for (auto &source : without.instances)
-            if (source.id == volume.sourceId) {
+            if (source.matchesSource(volume.sourceId)) {
                 sourceEnabled = source.enabled && !source.libraryOnly;
                 source.enabled = false;
             }
@@ -2872,6 +2873,14 @@ void Editor::displayRelief(wb::TerrainInstance previewTerrain) {
     auto inspector=assetInspector();
     const auto id=previewTerrain.id;
 
+        // The graph preview always shows the complete sampled domain.
+        if(previewTerrain.tiled()) {
+            previewTerrain.x=previewTerrain.domainX();
+            previewTerrain.z=previewTerrain.domainZ();
+            previewTerrain.width=previewTerrain.domainWidth();
+            previewTerrain.depth=previewTerrain.domainDepth();
+            previewTerrain.tile={};
+        }
         previewTerrain.libraryOnly = false;
         if (inspector->m_inspectionId == id && !inspector->m_world.heights.instances.empty() &&
             inspector->m_world.heights.instances.front() == previewTerrain)

@@ -348,8 +348,8 @@ struct Raster {
         geometry=i.sampling(sea);
         geometry["nx"]=w;
         geometry["nz"]=h;
-        scale={std::max(1,i.width-1)*i.scaleX/(100.*std::max(1,w-1)),
-               std::max(1,i.depth-1)*i.scaleZ/(100.*std::max(1,h-1)),
+        scale={std::max(1,i.domainWidth()-1)*i.scaleX/(100.*std::max(1,w-1)),
+               std::max(1,i.domainDepth()-1)*i.scaleZ/(100.*std::max(1,h-1)),
                (i.high-i.low)*i.scaleY/100.,double(i.rotationY)};
     }
     TerrainProgress progress;
@@ -757,7 +757,7 @@ QSize TerrainInstance::gridSize(int edge) const {
     if(!edge && !buildEdge && image) return {image->width,image->depth};
     if(!edge)edge=targetEdge();
     edge=std::clamp(edge,2,MaxHeightmapEdge);
-    const double x=(width-1)*double(scaleX), z=(depth-1)*double(scaleZ);
+    const double x=(domainWidth()-1)*double(scaleX), z=(domainDepth()-1)*double(scaleZ);
     const double longest=std::max({1.,x,z});
     auto count=[&](double length){
         return length<=0?1:1+std::max(1,int(std::round((edge-1)*length/longest)));
@@ -768,7 +768,7 @@ QSize TerrainInstance::gridSize(int edge) const {
 QJsonObject TerrainInstance::sampling(int sea,int edge) const {
     auto grid=gridSize(edge);
     // Integer hundredths of a block keep a saved signature lossless.
-    return {{"nx",grid.width()},{"nz",grid.height()},{"lx",(width-1)*scaleX},{"lz",(depth-1)*scaleZ},
+    return {{"nx",grid.width()},{"nz",grid.height()},{"lx",(domainWidth()-1)*scaleX},{"lz",(domainDepth()-1)*scaleZ},
             {"rise",(high-low)*scaleY},{"base",low+y},{"sea",sea},{"yaw",rotationY},
             {"sampleX",sampleX},{"sampleZ",sampleZ}};
 }
@@ -1267,7 +1267,7 @@ QString terrainPreview(const TerrainInstance &i,const QString &id,const std::ato
 std::array<double,15> terrainChannelsAt(const std::vector<TerrainInstance> &instances,int x,int z,const QString &source) {
     std::array<double,15> values{};
     for(auto &i:instances) {
-        if(i.libraryOnly || !i.enabled || (!source.isEmpty() && i.id!=source))continue;
+        if(i.libraryOnly || !i.enabled || (!source.isEmpty() && !i.matchesSource(source)))continue;
         double y,u,v,alpha;
         if(i.surface(x,z,y,u,v,alpha) && alpha>0) {
             for(size_t k=0;k<i.channels.size();++k)
@@ -1289,7 +1289,7 @@ std::array<double,15> terrainChannelsAt(const std::vector<TerrainInstance> &inst
 double regionAt(const std::vector<TerrainInstance> &instances,int x,int z,const QString &source) {
     double result=0;
     for (const auto &i:instances) {
-        if (i.libraryOnly || !i.region || (!source.isEmpty() && i.id!=source)) continue;
+        if (i.libraryOnly || !i.region || (!source.isEmpty() && !i.matchesSource(source))) continue;
         double y,u,v,alpha;
         if (i.surface(x,z,y,u,v,alpha)) result=std::lerp(result,i.region->sample(u,v),alpha);
     }

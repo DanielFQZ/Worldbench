@@ -27,7 +27,7 @@ bool writeSceneIndex(const QString &folder, const QJsonObject &index, QString &e
 QSet<QString> sceneDependencies(const wb::World &w) {
     QSet<QString> ids;
     for (const auto &t : w.heights.instances)
-        if (!t.libraryOnly) ids << (t.librarySourceId.isEmpty() ? t.id : t.librarySourceId);
+        if (!t.libraryOnly && (!t.tiled() || t.tile.group==t.id)) ids << (t.librarySourceId.isEmpty() ? t.id : t.librarySourceId);
     for (const auto &n : w.creation.roadNodes)
         for (auto style : {&n.common, &n.settings})
             for (const auto &a : style->assets) ids << a.assetId;

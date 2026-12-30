@@ -66,16 +66,22 @@ QVariantList Editor::sceneNodes() const {
         glyphs.insert(graph.id, graph.surfaceMaterial ? "material" : "graph");
     for (const auto &preset : state.pcgAssets)
         glyphs.insert(preset.id, glyphs.value(preset.volume.graphId) == "material" ? "materialRange" : "range");
+    QHash<QString,QString> groupSources;
+    for(const auto &t:m_world.heights.instances)
+        if(t.tiled() && t.tile.group==t.id)
+            groupSources.insert(t.id,t.librarySourceId.isEmpty()?t.id:t.librarySourceId);
     for (auto it = m_world.heights.instances.rbegin(); it != m_world.heights.instances.rend(); ++it)
-        if (!it->libraryOnly)
+        if (!it->libraryOnly) {
+            const QString key=it->tiled()?groupSources.value(it->tile.group):
+                                it->librarySourceId.isEmpty()?it->id:it->librarySourceId;
             nodes << QVariantMap{{"id", it->id},
                              {"name", it->name + (it->enabled ? "" : "（隐藏）")},
                              {"kind", "heightmap"},
                              {"glyph", "terrain"},
-                             {"assetId", locate(it->librarySourceId.isEmpty() ? it->id : it->librarySourceId)},
-                             {"librarySourceId", it->librarySourceId.isEmpty() ? it->id : it->librarySourceId},
+                             {"assetId", locate(key)},{"librarySourceId",key},
                              {"visible", it->enabled},
                              {"active", it->id == m_world.heights.activeTarget}};
+        }
     for (auto it = m_world.heights.layers.rbegin(); it != m_world.heights.layers.rend(); ++it)
         nodes << QVariantMap{{"id", it->id},
                              {"name", it->id == "terrain-base-1" ? QString("兼容全局雕刻层") : it->name},
@@ -962,6 +968,23 @@ QJsonObject Editor::executeTool(const QString &name, const QJsonObject &args) {
         throw std::runtime_error("revision 已过期；请先读取 world_info，不得盲目重试写入");
     if(name=="terrain_graph") {
         const auto action=args["action"].toString(),id=args["id"].toString();
+        if(action=="split" || action=="merge") {
+            const bool split=action=="split";
+            for(auto it=args.begin();it!=args.end();++it) {
+                if(it.key()=="action" || it.key()=="id" || it.key()=="expected_revision")continue;
+                if(!split || (it.key()!="columns" && it.key()!="rows"))
+                    throw std::runtime_error("分片参数无效");
+            }
+            const int columns=split?integer(args["columns"],1,2):1;
+            const int rows=split?integer(args["rows"],1,2):1;
+            if(split && columns*rows==1)throw std::runtime_error("请选择两片或四片");
+            QObject receiver;
+            QString error;
+            connect(this,&Editor::failure,&receiver,[&](const QString &message){error=message;});
+            if(!tileTerrain(id,columns,rows))
+                throw std::runtime_error(error.isEmpty()?"地形分片操作未提交":error.toStdString());
+            return worldInfo();
+        }
         if(action=="stage") {
             const auto graph=args["graph"].toObject();
             QString error;

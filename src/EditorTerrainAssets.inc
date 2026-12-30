@@ -208,6 +208,13 @@ bool checkSculptPalette(const Ground &t,const wb::World &from,const wb::World &t
 }
 
 QVariantMap Editor::terrainLink(const wb::TerrainInstance &t) const {
+    if(t.tiled()) {
+        if(t.tile.group!=t.id)
+            for(const auto &first:m_world.heights.instances)if(first.id==t.tile.group)return terrainLink(first);
+        auto full=t;
+        full.width=t.domainWidth();full.depth=t.domainDepth();full.tile={};
+        return terrainLink(full);
+    }
     const auto id=terrainSourceKey(t);
     const auto row=m_sharedCatalog["entries"].toObject()[id].toObject();
     const bool local=!t.draft.isEmpty() || t.localBaseline.isEmpty() ||
@@ -268,7 +275,11 @@ QString Editor::terrainAsset(const QString &id,const QString &operation,const QS
     if(index>=int(m_world.heights.instances.size()) || m_world.heights.instances[index].libraryOnly)
         return fail("请选择场景中的地形实例");
     const auto current=m_world.heights.instances[index];
-    if(operation=="edit_instance")return id;
+    if(operation=="edit_instance") {
+        if(current.tiled() && current.tile.group!=id)return fail("请从首片编辑共用地形图");
+        return id;
+    }
+    if(current.tiled())return fail("请先合并同域分片再操作源资产");
     if(!m_projectContentPath.isEmpty() && libraryScope()!="project")return fail("请先切回项目资产库");
     const bool saveAs=operation=="save_as",restore=operation=="restore";
     const QString key=saveAs?terrainKey():terrainSourceKey(current);
