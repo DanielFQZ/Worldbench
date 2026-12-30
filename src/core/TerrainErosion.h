@@ -1,4 +1,5 @@
 #pragma once
+#include <limits>
 #include "Drainage.h"
 #include "Snow.h"
 
@@ -531,7 +532,7 @@ inline void weather(const Op &o,const GridMetric &metric,const Grid *hard) {
 // and exchanges mass with the whole footprint rather than skipping cells.
 // Changes are committed in a fixed seed order for deterministic cold builds.
 inline void parcels(const Op &o,const GridMetric &m,Grid &soil,Grid &process,
-                    const Grid *rain,const Grid *water,const Grid *hard,int iteration) {
+                    const Grid *rain,const Grid *water,const Grid *hard,int iteration,double transport,double settle) {
     const double strength=unit(o.num("particleShare",.35))*unit(o.num("strength",.45));
     const double reach=std::max(0.,o.num("pathLength",24));
     if(strength<=0 || reach<=0 || o.w<3 || o.h<3)return;
@@ -544,7 +545,6 @@ inline void parcels(const Op &o,const GridMetric &m,Grid &soil,Grid &process,
         --scales;
     }
     const int field=int(o.num("field"));
-    const double settle=unit(o.num("depositRate",.25)),transport=unit(o.num("transport",1));
     const double resistant=1.-unit(o.num("bedStrength",.75));
     const unsigned seed=unsigned(int(o.num("seed",42)))+0xa511e9b3u*unsigned(iteration);
     const double dx=m.scale.dx,dz=m.scale.dz;
@@ -656,7 +656,7 @@ inline double crossSlope(const Op &o,const GridMetric &m,int x,int z) {
 // shrink a full trip into a one-pixel drop. Merge the two inventories
 // after transport to preserve the per-cell bed and soil identities.
 inline void sheetWash(const Op &o,const GridMetric &m,const Grid *hard,
-                      Grid &soil,Grid &process,int duration,double feature,const Grid &waterFlux,double footprint,Grid &maskFactor) {
+                      Grid &soil,Grid &process,int duration,double feature,const Grid &waterFlux,double footprint,Grid &maskFactor,double sheetWeight) {
     const int field=int(o.num("field"));
     const double dx=m.scale.dx,dz=m.scale.dz,rise=m.scale.rise,pitch=std::sqrt(dx*dz);
     const auto rain=o.get("rain"),channels=o.get("water"),stock=o.get("soil");
@@ -665,7 +665,7 @@ inline void sheetWash(const Op &o,const GridMetric &m,const Grid *hard,
     // At high intensity the sheet breaks into incised rills that are
     // more sensitive to local discharge and pocket retention.
     const double rills=unit(2.*(strength-.5));
-    const double mix=std::max(0.,1.-(2.+2.5*rills)*pitch/feature)*(1.-settling*settling);
+    const double mix=std::max(0.,1.-(2.+2.5*rills)*pitch/feature)*(1.-settling*settling)*sheetWeight;
     const double shelter=unit(o.num("bedStrength",.75));
     if(!duration || !strength || !mix || field==1 || o.w<3 || o.h<3 || o.num("transport",1)<=0)return;
     const auto size=o.out.size();
@@ -1146,27 +1146,49 @@ inline void hydraulic(const Op &o,const GridMetric &metric,const Grid *hard) {
     }
     const int duration=std::clamp(int(o.num("iterations",4)),0,32);
     const double strength=unit(o.num("strength",.45));
-    const double transport=unit(o.num("transport",1));
-    const double settling=unit(o.num("depositRate",.25));
+    const double amount=unit(o.num("transport",1));
+    const double retention=unit(o.num("depositRate",.25));
     const double travel=std::max(0.,o.num("pathLength",24));
     const double rise=metric.scale.rise;
     const double area=metric.scale.dx*metric.scale.dz;
     const double pitch=std::sqrt(area);
     const double carryLength=std::max(1.,travel/pitch);
+    const double extent=std::min((o.w-1)*metric.scale.dx,(o.h-1)*metric.scale.dz);
+    const double feature=std::clamp(o.num("featureScale",24),0.,extent*.25);
+    const double span=std::max(0.,(feature-4.*pitch)/pitch);
+    // Fade the sheet across the first resolved cell. Don't enable new
+    // optical neighbours until their weight is representable on a float grid.
+    const auto coverage=[](double x) {
+        constexpr double eps=std::numeric_limits<float>::epsilon();
+        return std::max(0.,(ease(ease(x))-eps)/(1.-eps));
+    };
+    // Ease the nearest percentage point. Taper that interval to zero
+    // at each other closed face so its existing no-sheet solve stays exact.
+    const auto support=[&](double value,double other) {
+        const double width=std::min(.01,std::sqrt(std::min(span,other)));
+        return value>=width?1.:coverage(value/width);
+    };
+    const double carry=support(amount,1.-retention),mobile=support(1.-retention,amount);
+    const double transport=amount*carry;
+    const double settling=std::lerp(1.,retention,mobile);
+    const double sheet=field!=1 && strength>0 && duration>0 && amount>0 && retention<1?
+        coverage(span)*carry*mobile:0.;
+    const bool sheets=sheet>0.;
     // Settling is a fraction per trip. Compose the survival fraction
     // along each physical segment, including diagonals on stretched maps.
     const auto segment=[&](double length) {
-        return length<travel?1.-std::pow(1.-settling,length/travel):settling;
+        // Fade survival after taking the root. Applying the fade inside
+        // pow makes a long trip unload abruptly at full retention.
+        return length<travel?1.-mobile*std::pow(1.-retention,length/travel):settling;
     };
-    const double extent=std::min((o.w-1)*metric.scale.dx,(o.h-1)*metric.scale.dz);
-    const double feature=std::clamp(o.num("featureScale",24),0.,extent*.25);
-    const bool sheets=feature>4*pitch && field!=1 && settling<1 && transport>0 && strength>0 && duration>0;
+
     // At high resolution a sheet crosses more cells per trip. Normalize
     // the routed area per unit width by the narrowest resolved rill.
     const double footprint=pitch/std::max(pitch,feature/16.);
     const bool diagnostic=field!=0 && field!=4;
     const double rockRate=1.-unit(o.num("bedStrength",.75));
-    const double travelFactor=sheets?std::lerp(std::sqrt(carryLength),carryLength,.55*unit(2.*strength-1.)):carryLength;
+    const double sheetTravel=std::lerp(std::sqrt(carryLength),carryLength,.55*unit(2.*strength-1.));
+    const double travelFactor=std::lerp(carryLength,sheetTravel,sheet);
     // Routing needs four grids, sediment, backfill space and soil.
     // Once the basin is freed, sheet routing uses five scratch grids.
     // Soil, runoff history, the diagnostic and a visual mask factor
@@ -1183,7 +1205,7 @@ inline void hydraulic(const Op &o,const GridMetric &metric,const Grid *hard) {
     Grid waterFlux;
     for(int pass=0;pass<duration;++pass) {
         if(o.stop.load())return;
-        parcels(o,metric,soil,process,rain,channels,hard,pass);
+        parcels(o,metric,soil,process,rain,channels,hard,pass,transport,settling);
         if(o.stop.load() || !bedOrder(o,metric,basin))return;
         // Replace dependency counts with cell runoff in area units.
         for(int k=0;k<int(size);++k) {
@@ -1257,9 +1279,9 @@ inline void hydraulic(const Op &o,const GridMetric &metric,const Grid *hard) {
     basin={};
     Grid maskFactor;
     if(sheets) {
-        sheetWash(o,metric,hard,soil,process,duration,feature,waterFlux,footprint,maskFactor);
+        sheetWash(o,metric,hard,soil,process,duration,feature,waterFlux,footprint,maskFactor,sheet);
         if(o.stop.load())return;
-        reworkSediment(o,metric,soil,process,waterFlux,feature,transport,strength,duration);
+        reworkSediment(o,metric,soil,process,waterFlux,feature,transport*sheet,strength,duration);
     }
     if(o.stop.load())return;
     if(field==6 || field==7) {
@@ -1287,6 +1309,7 @@ inline void hydraulic(const Op &o,const GridMetric &metric,const Grid *hard) {
             for(int z=begin;z<end && !o.stop.load();++z)for(int x=0;x<o.w;++x) {
                 const int k=z*o.w+x;
                 double signal=process[k]*sensitivity/reference;
+                const double direct=signal;
                 if(!waterFlux.empty()) {
                     double supply=waterFlux[k],weight=1.;
                     metric.adjacent(x,z,[&](int j,double length){
@@ -1332,6 +1355,7 @@ inline void hydraulic(const Op &o,const GridMetric &metric,const Grid *hard) {
                         const double response=std::clamp(.83+.22*concentration+.10*retained,.75,1.22);
                         signal*=std::lerp(1.,response,unit(2.*strength-1.));
                     }
+                    signal=std::lerp(direct,signal,sheet);
                 }
                 // Raw exchange remains available in fields 2 and 3. Only
                 // the visual response is clipped and area sampled.

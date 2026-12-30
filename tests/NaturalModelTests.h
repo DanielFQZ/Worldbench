@@ -516,6 +516,42 @@ inline void naturalModelChecks() {
                     "normalized erosion output lost the exchange footprint");
         }
         require(budget>0,"open erosion created sediment");
+        // Crossing any one of the sheet-activation limits must not change
+        // the whole solve or light up a distant visual mask. Use the same
+        // input and seed for each pair, including the closed corner.
+        {
+            const auto saved=p;
+            auto endpoint=[&](double carry,double settling,double width,int channel) {
+                p["transport"]=carry;
+                p["depositRate"]=settling;
+                p["featureScale"]=width;
+                p["field"]=channel;
+                return solve("erode",normal);
+            };
+            const double e=1.e-6;
+            for(int f:{0,2,3,4,5,6,7}) {
+                const auto close=[&](const Grid &a,const Grid &b) {
+                    return std::equal(a.begin(),a.end(),b.begin(),
+                        [](float x,float y){return std::abs(x-y)<2.e-5;});
+                };
+                require(close(endpoint(0,.25,12,f),endpoint(e,.25,12,f)) &&
+                        close(endpoint(.6,1,12,f),endpoint(.6,1-e,12,f)) &&
+                        close(endpoint(.6,.25,4,f),endpoint(.6,.25,4+e,f)) &&
+                        close(endpoint(0,1,12,f),endpoint(e,1-e,12,f)),
+                        "unresolved water sheet caused a discontinuous output");
+            }
+            for(double width:{4.5,12.}) {
+                const auto elevation=endpoint(.005,.995,width,0);
+                const auto erosion=endpoint(.005,.995,width,2);
+                const auto sediment=endpoint(.005,.995,width,3);
+                require(elevation==endpoint(.005,.995,width,0),"transition is not repeatable");
+                double residual=0;
+                for(int k=0;k<side*side;++k)
+                    residual=std::max(residual,std::abs(double(elevation[k])-heights[k]+erosion[k]-sediment[k]));
+                require(residual<1.e-6,"sheet transition lost material");
+            }
+            p=saved;
+        }
         p["maskStrength"]=0;
         const auto quiet=solve("erode",normal);
         require(*std::max_element(quiet.begin(),quiet.end())==0,"deposit mask gain ignored");
