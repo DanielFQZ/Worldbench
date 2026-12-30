@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.3.0-pre.17",
+      "tag_name": "v1.3.0-pre.18",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.17",
-      "body": "工程资产库新增颜色映射。可以从空白创建、从颜色转方块节点提取，或将已有表转换为独立工程资产。双击即可编辑色样、方块状态与混合权重。多个节点可以共用资产，也可以解除引用后单独修改。\n旧工程的内嵌色表继续可用。已有格式转换仅在导入时读取数据，之后无需外部脚本和配套工程。请使用工程副本体验预览版本。\n热风化根据坡脚可接收的碎石量调整剥离量，减少狭窄峡谷汇入处的尖峰。受限坡脚的堆积也会变化。建议在工程副本上重新构建对照。\n",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.18",
+      "body": "颜色映射资产里，同一色样添加多种方块后可调整「成片大小（格）」。0 或 1 保留逐格混合，试试 14 格让岩石成片分布。这个设置不会替换整张色表或改变其他色样。\n阶地新增单侧坡台，能在缓坡与陡坎间保留连续层理。旧图沿用平顶阶地。地形跨分区时，建议用同一实例覆盖两侧，单独构建两个互不重叠的实例仍可能产生接缝。\n建议用工程副本体验本次预览。",
       "assets": [
         {
-          "name": "Worldbench-1.3.0-pre.17-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.17/Worldbench-1.3.0-pre.17-setup.exe",
-          "size": 52129104,
-          "digest": "sha256:2890402a5d89dd9aa173ca644bbdb491efdaf426f0a0d988b91dc6e61bfa9cc4"
+          "name": "Worldbench-1.3.0-pre.18-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.18/Worldbench-1.3.0-pre.18-setup.exe",
+          "size": 52131064,
+          "digest": "sha256:926e7acbee8e071b73db1adedb12da98f256dd814012b8612005c574f00480f0"
         },
         {
-          "name": "Worldbench-1.3.0-pre.17-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.17/Worldbench-1.3.0-pre.17-win-x64.zip",
-          "size": 67703372,
-          "digest": "sha256:3e830dad2ba94874a94dd2d587fc82d24ce2403cdc446814d24b2b5c36fd69bb"
+          "name": "Worldbench-1.3.0-pre.18-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.18/Worldbench-1.3.0-pre.18-win-x64.zip",
+          "size": 67706365,
+          "digest": "sha256:45b658d411fb00e8d565821b5dcecbaca155ab88211b8d003fa807bd001ca458"
         }
       ]
     }
