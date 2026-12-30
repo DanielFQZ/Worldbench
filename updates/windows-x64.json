@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.3.0-pre.19",
+      "tag_name": "v1.3.0-pre.20",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.19",
-      "body": "连续拖动同一个局部材质多边形时，可复用下方已经计算好的地表。移动到新区域、更改图层顺序或地基时会重新计算相应范围。\n颜色映射资产分开标出「色样内的方块」和「色样之间」。高级选项里的混合比例为 0 时，只选最接近的色样。该色样内的多种方块仍按权重和成片大小铺设。旧工程保持原规则。\n修正更换共享映射时外围方块未及时刷新的问题。整场景与指定地形的显示范围和重开后一致。\n流水侵蚀在搬运比例接近 0、沉积比例接近 1 和片流刚达到可计算宽度时逐渐过渡。这些范围内的旧工程重算可能与上版不同。\n建议使用工程副本体验本次预览。独立生成两幅相邻地形仍可能出现接缝，建议用同一实例跨分区。",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.20",
+      "body": "流水侵蚀会把部分未落地泥沙继续带往低速洼地和坡脚。搬运量从零开始微调时，局部山形变化更平缓。旧工程保留原构建结果，重新构建后高度与材质可能改变。\n\n选中已构建的地形，在右侧「同域分片」拆成左右、前后或四片。从任一片可编辑共用图，构建一次更新整组，分界处保持原有地表和植被绑定。各自独立摆放的实例仍独立生成。\n\n分片要求未旋转、水平缩放 100% 且无实例笔刷。移动、雕刻实例或改源资产前请合并。旧版无法打开含分片的工程，请用副本体验预览。\n\n局部材质多边形只拖动一角时，减少不相关区域的地表重算。撤销和重新打开后保留选区效果。\n实测首笔耗时缩短，连续拖动的后续耗时受负载影响，部分轮次慢于上一版。部分高分辨率长坡的泥沙落点仍有偏差。",
       "assets": [
         {
-          "name": "Worldbench-1.3.0-pre.19-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.19/Worldbench-1.3.0-pre.19-setup.exe",
-          "size": 52138424,
-          "digest": "sha256:31799cdff380be0ea44f8d8767ba6d9e3b29019d4863b06eb6201a6cbfc281d3"
+          "name": "Worldbench-1.3.0-pre.20-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.20/Worldbench-1.3.0-pre.20-setup.exe",
+          "size": 52153784,
+          "digest": "sha256:57056dce904adadba5c0408ffddb7268816663717d73da45dcfda2637004a1a9"
         },
         {
-          "name": "Worldbench-1.3.0-pre.19-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.19/Worldbench-1.3.0-pre.19-win-x64.zip",
-          "size": 67710819,
-          "digest": "sha256:a56bcad75c0f7535f1999b657938c6b50093c9326e6c35f408b8689461fec28c"
+          "name": "Worldbench-1.3.0-pre.20-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.20/Worldbench-1.3.0-pre.20-win-x64.zip",
+          "size": 67733982,
+          "digest": "sha256:771ab46fb2330eaf50530fa6e95a444ad537d67b5d00a844925c43a1ff48ee9b"
         }
       ]
     }
