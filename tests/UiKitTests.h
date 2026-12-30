@@ -134,6 +134,7 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                     onForgetRequested: forgotten++
                     onTrashRequested: trashed++
                 }
+                property bool graphCapacity: WB.GraphLimits.terrainFits(128,384) && !WB.GraphLimits.terrainFits(129,384) && !WB.GraphLimits.terrainFits(128,385)
                 property real graphZoom: .20
                 property bool showOutline: true
                 property bool labelsShown: node.showLabel && group.showLabel
@@ -227,6 +228,7 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
         check(!outline->property("checked").toBool(), "standalone menu follows the host visibility setting");
         standalone->setProperty("showOutline",true);
         check(outline->property("checked").toBool(), "standalone menu follows default restoration");
+        check(standalone->property("graphCapacity").toBool(), "independent terrain graph capacity");
         check(standalone->property("labelsShown").toBool(), "group and node names remain at 20 percent");
         standalone->setProperty("graphZoom",.19);
         check(standalone->property("overview").toBool(), "overview hides both group and node labels");

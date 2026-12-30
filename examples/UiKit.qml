@@ -321,7 +321,7 @@ WB.WorkbenchWindow {
         WB.GraphGroupFrame {
             Layout.fillWidth: true
             Layout.preferredHeight: 148
-            title: qsTr("节点组")
+            title: qsTr("节点组") + "  ·  3 / " + WB.GraphLimits.terrainNodes()
             description: notes.text
             WB.GraphPortHint {
                 portKey: "mask"

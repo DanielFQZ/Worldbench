@@ -16,6 +16,7 @@
 #include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQmlExpression>
 #include <QQuickItemGrabResult>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -147,6 +148,34 @@ int main(int argc, char **argv) {
                 if(layers.empty() || !layers.front().image)return QSize{};
                 return QSize(layers.front().image->width,layers.front().image->depth);
             };
+            {
+                // Exercise the same QML save path as a graph edit. Rejection
+                // must leave the current draft intact, with one undo for it.
+                QQmlExpression expression(qmlContext(board),board,QStringLiteral(R"JS(
+                    (function() {
+                        const draft=JSON.parse(JSON.stringify(graph))
+                        draft.nodes=[{id:"source",type:"perlin",parameters:{firstStyle:2,firstStyleCount:2}}]
+                        draft.connections=[]
+                        for(let i=1;i<128;++i) {
+                            draft.nodes.push({id:"n"+i,type:i===127?"output_height":"invert",
+                                              parameters:{uiX:250*(i%16),uiY:170*Math.floor(i/16)}})
+                            draft.connections.push({fromNode:i===1?"source":"n"+(i-1),fromPort:"value",
+                                                    toNode:"n"+i,toPort:"value"})
+                        }
+                        if(!save(draft))return false
+                        const overflow=JSON.parse(JSON.stringify(draft))
+                        overflow.nodes.push({id:"extra",type:"constant",parameters:{value:0}})
+                        return !save(overflow) && message.indexOf("128")>=0
+                    })()
+                )JS"));
+                const auto result=expression.evaluate();
+                check(!expression.hasError() && result.toBool() &&
+                      editor.terrainGraph(id)["nodes"].toList().size()==128,
+                      "editor accepts 128 terrain nodes and refuses the 129th");
+                editor.undo();
+                check(QTest::qWaitFor([&]{return editor.terrainGraph(id)==graph && !bar->property("pending").toBool();},5000),
+                      "undo large draft restores the initial terrain");
+            }
             const auto originalScale=editor.terrainDetails();
             typeScale("previewEdge","137");
             check(QTest::qWaitFor([&]{return previewSize()==QSize(137,137);},10000) &&

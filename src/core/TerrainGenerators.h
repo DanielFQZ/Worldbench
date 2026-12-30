@@ -146,6 +146,7 @@ inline void perlinField(const Op &o) {
     const int count=int(std::ceil(layers));
     const int global=std::clamp(int(o.num("noiseStyle")),0,8);
     const int first=std::clamp(int(o.num("firstStyle")),0,9);
+    const int styledCount=std::clamp(int(o.num("firstStyleCount",1)),1,10);
     const double firstAmplitude=std::clamp(o.num("firstAmplitude",1),0.,4.);
     const auto curve=PerlinCurve{unit(o.num("steepness",.5)),unit(o.num("elevation",.5))};
     const int lead=std::clamp(int(o.num("leadIn")),0,10);
@@ -157,7 +158,7 @@ inline void perlinField(const Op &o) {
     const double originX=o.num("anchorX"),originZ=o.num("anchorZ");
     double frequency=1./scale;
     for(int i=0;i<count;++i,frequency*=lac) {
-        const int profile=(i==0 && first)?first-1:global;
+        const int profile=(i<styledCount && first)?first-1:global;
         const double f=(profile>=1 && profile<=5) ? .5*frequency : frequency;
         octaves[i]={f,profile};
     }

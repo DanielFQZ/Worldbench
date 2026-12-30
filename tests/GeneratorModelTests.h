@@ -24,6 +24,28 @@ inline void generatorModelChecks() {
                       {"detailPower",.28},{"detailGain",.61},{"detailOffset",.55}};
         auto solve=[&](QJsonObject params) {return bake("perlin",params,65,33,1,1);};
         const auto edited=solve(p);
+        {
+            auto leading=p;
+            leading["firstStyleCount"]=1;
+            require(solve(leading)==edited,"old projects retain a single overridden octave");
+            leading["firstStyleCount"]=2;
+            const auto two=solve(leading);
+            require(two!=edited && solve(leading)==two,"a second styled octave changes detail deterministically");
+            leading["firstStyleCount"]=10;
+            auto all=p;
+            all["firstStyle"]=0;
+            all["noiseStyle"]=0;
+            require(solve(leading)==solve(all),"style count cannot add octaves");
+            leading["firstStyle"]=0;
+            auto inherited=p;
+            inherited["firstStyle"]=0;
+            require(solve(leading)==solve(inherited),"global style ignores the count");
+            for(double invalid:{0.,1.5,11.}) {
+                leading["firstStyleCount"]=invalid;
+                QString reason;
+                require(!validateParams("perlin",leading,reason) && !reason.isEmpty(),"invalid leading style count");
+            }
+        }
         p["firstStyle"]=0;
         const auto flattened=solve(p);
         require(flattened!=edited,"overriding the first band's style changes the macro relief");

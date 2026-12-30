@@ -7,6 +7,8 @@
 
 namespace wb {
 namespace {
+constexpr int terrainNodeLimit=128;
+constexpr int terrainLinkLimit=384;
 bool isId(const QString &s) {
     static const QRegularExpression id("^[A-Za-z0-9_.-]{1,96}$");
     return id.match(s).hasMatch();
@@ -18,7 +20,7 @@ bool validBody(const QJsonObject &d,bool terrain,QString &error,int depth=1) {
     const auto nodes=d["nodes"].toArray(), links=d["connections"].toArray();
     if(d["version"].toInt()!=1 || !isId(d["id"].toString()) || name.isEmpty() || name.size()>64 ||
        !d["terrain"].isBool() || d["terrain"].toBool()!=terrain || nodes.isEmpty() ||
-       nodes.size()>(terrain?64:256) || links.size()>(terrain?192:1024) ||
+       nodes.size()>(terrain?terrainNodeLimit:256) || links.size()>(terrain?terrainLinkLimit:1024) ||
        !d["inputs"].isArray() || d["inputs"].toArray().size()>32 ||
        !d["fields"].isArray() || d["fields"].toArray().size()>128 ||
        !d["connections"].isArray())return fail("宏的名称、类型、格式或大小不正确");
@@ -96,7 +98,7 @@ bool validBody(const QJsonObject &d,bool terrain,QString &error,int depth=1) {
 
 bool expandMacros(QJsonObject &graph,bool terrain,QString &error,const QString &only) {
     const auto nodes=graph["nodes"].toArray(),links=graph["connections"].toArray();
-    if(nodes.size()>(terrain?64:256) || links.size()>(terrain?192:1024)) {
+    if(nodes.size()>(terrain?terrainNodeLimit:256) || links.size()>(terrain?terrainLinkLimit:1024)) {
         error="节点图超过容量";return false;
     }
     QSet<QString> ids;
@@ -146,7 +148,7 @@ bool expandMacros(QJsonObject &graph,bool terrain,QString &error,const QString &
         }
         for(const QJsonValue p:def["inputs"].toArray())
             inputs.insert(id+":"+p["key"].toString(),{rename.value(p["node"].toString()),p["port"].toString()});
-        if(expanded.size()>(terrain?64:256) || connections.size()>(terrain?192:1024)) {
+        if(expanded.size()>(terrain?terrainNodeLimit:256) || connections.size()>(terrain?terrainLinkLimit:1024)) {
             error="宏展开后超过节点图容量";return false;
         }
     }
@@ -162,7 +164,7 @@ bool expandMacros(QJsonObject &graph,bool terrain,QString &error,const QString &
         }
         connections.append(link);
     }
-    if(expanded.size()>(terrain?64:256) || connections.size()>(terrain?192:1024)) {
+    if(expanded.size()>(terrain?terrainNodeLimit:256) || connections.size()>(terrain?terrainLinkLimit:1024)) {
         error="宏展开后超过节点图容量";return false;
     }
     graph["nodes"]=expanded;graph["connections"]=connections;

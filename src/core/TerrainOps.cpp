@@ -131,7 +131,7 @@ bool validateParams(const QString &type,QJsonObject &p,QString &error) {
                (!integer || value.toDouble()==value.toInt());
     };
     if(type=="perlin" && (!range("anchorX",-30000000,30000000) || !range("anchorZ",-30000000,30000000) ||
-       !range("noiseStyle",0,8,true) || !range("firstStyle",0,9,true) ||
+       !range("noiseStyle",0,8,true) || !range("firstStyle",0,9,true) || !range("firstStyleCount",1,10,true) ||
        !range("firstAmplitude",0,4) || !range("steepness",0,1) || !range("elevation",0,1) ||
        !range("detailPower",0,1) || !range("detailGain",0,1) || !range("detailOffset",0,1) ||
        !range("leadIn",0,10,true)))return reject("柏林噪波的风格、首层或细节参数超出范围");

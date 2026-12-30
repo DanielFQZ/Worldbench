@@ -184,7 +184,7 @@ QJsonArray catalog() {
     QJsonArray styles{"基础","山脊","云团","柔和山脊","柔和云团","锐利山脊","中段平缓","阶梯","窄峰"};
     auto firstStyles=styles;
     firstStyles.prepend("跟随全局");
-    extend({"perlin"},{{"anchorX",0},{"anchorZ",0},{"noiseStyle",0},{"firstStyle",0},{"firstAmplitude",1},{"steepness",.5},{"elevation",.5},
+    extend({"perlin"},{{"anchorX",0},{"anchorZ",0},{"noiseStyle",0},{"firstStyle",0},{"firstStyleCount",1},{"firstAmplitude",1},{"steepness",.5},{"elevation",.5},
                        {"detailPower",0},{"detailGain",.5},{"detailOffset",.5},{"leadIn",0}},{},
                       {{"noiseStyle",styles},{"firstStyle",firstStyles}});
     extend({"ridge"},{{"sharpness",2},{"continuity",.75}});
@@ -377,7 +377,8 @@ struct Raster {
         if(g.contains("terrainAlgorithm") && g["terrainAlgorithm"]!=1)
             return fail("未知的地形算法版本");
         auto ns=g["nodes"].toArray(), cs=g["connections"].toArray();
-        if (ns.isEmpty() || ns.size()>64 || cs.size()>192) return fail("地形图支持 1–64 个节点");
+        // expandMacros validates the node and connection budgets, including plain graphs.
+        if (ns.isEmpty()) return fail("地形图至少需要一个节点");
         for (auto v:terrainCatalog()) specs.insert(v.toObject()["type"].toString(),v.toObject());
         for (auto v:ns) {
             auto n=v.toObject();

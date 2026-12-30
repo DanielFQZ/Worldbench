@@ -10,6 +10,7 @@ MenuHighlight 1.0 MenuHighlight.qml
 MenuSurface 1.0 MenuSurface.qml
 NodeBuildLight 1.0 NodeBuildLight.qml
 NodeGlyph 1.0 NodeGlyph.qml
+GraphLimits 1.0 GraphLimits.js
 GraphPorts 1.0 GraphPorts.js
 NodePaths 1.0 NodePaths.js
 PanelHeading 1.0 PanelHeading.qml

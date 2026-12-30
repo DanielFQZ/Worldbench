@@ -1,4 +1,5 @@
 #include "GraphBuildStates.h"
+#include "core/WorldCreation.h"
 #include "TerrainTileTests.h"
 #include "core/Mesh.h"
 #include "core/MinecraftExport.h"
@@ -29,6 +30,37 @@ int main(int argc, char **argv) {
         const QString base = app.arguments().value(1, temporary.path());
         check(QDir().mkpath(base), "fixture output");
         terrainTileChecks(check,temporary.path());
+        {
+            wb::TerrainInstance test;
+            test.id=test.name="chain";
+            test.width=test.depth=64;
+            test.low=0;test.high=32;
+            wb::PcgGraph chain;
+            chain.id=test.id;
+            chain.nodes.push_back({"0","constant",{{"value",.25}}});
+            for(int i=1;i<128;++i) {
+                chain.nodes.push_back({QString::number(i),i==127?"output_height":"invert",{}});
+                chain.connections.push_back({QString::number(i-1),"value",QString::number(i),"value"});
+            }
+            QString failure;
+            std::atomic_bool cancelled=false;
+            check(wb::bakeTerrain(test,chain.toJson(),failure,cancelled,65) && test.image &&
+                  test.image->values.front()==16384,"bake a full 128 node chain");
+            QJsonArray nodes, links;
+            for(int i=0;i<128;++i)nodes.append(QJsonObject{{"id",QString::number(i)}});
+            for(int i=0;i<384;++i)links.append(QJsonObject{});
+            QJsonObject graph{{"nodes",nodes},{"connections",QJsonArray{}}};
+            QString error;
+            check(wb::expandMacros(graph,true,error),"128 terrain nodes accepted by the structural gate");
+            nodes.append(QJsonObject{{"id","extra"}});
+            graph["nodes"]=nodes;
+            check(!wb::expandMacros(graph,true,error),"129 terrain nodes rejected before expansion");
+            nodes.removeLast();
+            graph["nodes"]=nodes;
+            links.append(QJsonObject{});
+            graph["connections"]=links;
+            check(!wb::expandMacros(graph,true,error),"385 terrain links rejected before expansion");
+        }
         {
             using namespace wb;
             using wb::graphbuild::terrainStates;
