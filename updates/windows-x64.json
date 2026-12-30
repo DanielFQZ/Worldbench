@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.3.0-pre.21",
+      "tag_name": "v1.3.0-pre.22",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.21",
-      "body": "打开项目中的颜色映射资产，在选色方式中选择「按资源配色」。软件会读取当前资源的方块顶面，考虑混合成员的权重和片内反差。星号表示使用了备用颜色。原来的 RGB、感知色差和手填颜色保留，旧图不会自动换表。旧版无法识别新模式，建议先另存项目副本。\n\n流水侵蚀调整坡脚留沙和谷口输运。已保存的地形保留构建结果，主动重建可能改变沟谷、沉积和选块。部分冲积扇与盆地仍沉积不足。\n\n密集实例场景减少了指针拾取和静态线框的重复计算。不同显卡与后台负载下的慢帧仍有差异。群系范围继续独立显色。",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.22",
+      "body": "地形图现在可放 128 个节点、384 条连接。原有栅格和内存预算不变。大图建议先低分辨率预览，再正式构建。\n\n高级柏林噪波可以控制开头几层使用指定风格。例如只让前两层生成平滑山脊，后续细节跟随全局风格。默认仍只覆盖第一层，首层振幅的作用范围不变。\n\n保留旧工程副本。pre.21 及更早版本无法加载超出旧容量的图，也不理解新的风格层数。\n\n这是预览版。地形节点对照工程与第三方素材不随包发布。",
       "assets": [
         {
-          "name": "Worldbench-1.3.0-pre.21-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.21/Worldbench-1.3.0-pre.21-setup.exe",
-          "size": 52160072,
-          "digest": "sha256:28ba3df2790bef3aa54e638301c5f126780273d6432d9f7a8a70fcb0b9236bd3"
+          "name": "Worldbench-1.3.0-pre.22-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.22/Worldbench-1.3.0-pre.22-setup.exe",
+          "size": 52160680,
+          "digest": "sha256:dc2b3521149354ac72496f1947b5f674ddeef65f04c59faf4cf24169ce6342d7"
         },
         {
-          "name": "Worldbench-1.3.0-pre.21-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.21/Worldbench-1.3.0-pre.21-win-x64.zip",
-          "size": 67740019,
-          "digest": "sha256:fd60bf6a16679a5e094c308bff305175e4888a5c9f070610a20f91f6d71cec6b"
+          "name": "Worldbench-1.3.0-pre.22-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.22/Worldbench-1.3.0-pre.22-win-x64.zip",
+          "size": 67740552,
+          "digest": "sha256:7505a85e5fba7a288a3366b2bd46aa2d397330e393c1020782f8efa209cb0c31"
         }
       ]
     }
