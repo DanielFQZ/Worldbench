@@ -60,6 +60,8 @@ QJsonArray toolList() {
         "name for save_as, bundle=true captures the instance ranges, include_edits=true includes source brush data "
         "or false keeps local edits on restore, confirm=true for legacy publish or discarding local changes). "
         "Inspect world_info.terrain_instances[].asset for status and ranges. "
+        "color_blocks metric=0 uses OKLab, 1 RGB, 2 current resource top colours including weighted mixture "
+        "means and internal contrast. Metric 2 ignores but retains manual colours and excludes biome markers. "
         "A candidate with weighted mixture entries accepts mixtureSize in world blocks (integer 0..65536, "
         "0 or 1 keeps per-block draws). Project color mapping assets live in creation.mappings. edit(operation=createMapping,data={name,folder?,"
         "parameters?,graphId?,nodeId?,script?,world?}) creates a native mapping, optionally extracting and binding a "

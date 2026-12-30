@@ -13,6 +13,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
@@ -277,8 +278,11 @@ class World {
     Block blockAtHeight(int x, int y, int z, int height) const;
     Block blockAtHeight(int x, int y, int z, int h, const GeneratedCreation *layer) const;
     void setBlock(int x, int y, int z, Block value);
+    // Optional first Y above the terrain per 16x16 page of this exact world.
+    // MaxY disables the bound on a page. Overrides and structures remain live.
     Hit raycast(QVector3D origin, QVector3D direction, float maxDistance = 1500,
-                bool terrainOnly = false, bool generatedOnly = false) const;
+                bool terrainOnly = false, bool generatedOnly = false,
+                std::span<const int16_t> terrainCeilings = {}) const;
     void apply(const Command &command, bool forward);
 };
 

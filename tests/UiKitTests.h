@@ -281,6 +281,12 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
         auto *options=standalone->findChild<QQuickItem *>("mappingOptions");
         check(metric && options && QMetaObject::invokeMethod(metric,"activated",Q_ARG(int,1)) &&
               options->property("eventKey").toString()=="metric=1","change native colour metric");
+        check(metric->property("count").toInt()==3 &&
+              QMetaObject::invokeMethod(metric,"activated",Q_ARG(int,2)) &&
+              options->property("eventKey").toString()=="metric=2","resource colours in standalone UI");
+        options->setProperty("parameters",QVariantMap{{"metric",2}});
+        auto *hint=options->findChild<QQuickItem *>("mappingResourceHint");
+        check(hint && hint->isVisible(),"resource mode explains retention of manual swatches");
         auto *groupBox=standalone->findChild<QQuickItem *>("paletteGroupBox");
         auto *weight=standalone->findChild<QQuickItem *>("candidateWeight");
         auto *resetWeight=standalone->findChild<QQuickItem *>("resetCandidateWeight");

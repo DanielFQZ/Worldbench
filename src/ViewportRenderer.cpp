@@ -271,6 +271,20 @@ class Renderer final : public QQuickRhiItemRenderer {
     std::unique_ptr<QRhiBuffer> m_boundsBuffer;
     std::vector<wb::Vertex> m_boundsVertices;
     bool m_boundsDirty = true;
+    // Unselected PCG prisms are world-space geometry. Their vertices do not
+    // change with the camera, projection, hovered block or visibility of badges.
+    struct StaticPrism {
+        QVector3D lo, hi, rotation;
+        std::vector<QPointF> ring;
+        bool matches(const wb::PcgVolume &v) const {
+            return lo==v.min && hi==v.max && rotation==v.rotation &&
+                ring.size()==v.polygon.size() &&
+                std::equal(ring.begin(),ring.end(),v.polygon.begin(),[](QPointF a,QPointF b){
+                    return a.x()==b.x() && a.y()==b.y();
+                });
+        }
+    };
+    std::vector<StaticPrism> m_staticPrisms;
     std::shared_ptr<const wb::MapOverlayMesh> m_savedOverlay, m_draftOverlay;
     std::array<Target, 2> m_shadows;
     Target m_reflection, m_selectionMask;
@@ -800,8 +814,31 @@ class Renderer final : public QQuickRhiItemRenderer {
         };
         std::vector<wb::Vertex> fills;
         // Bounds are recorded during synchronize(), while the GUI thread is
-        // blocked. Keep only the emitted vertices, not a copy of every ring.
+        // blocked. Bound reuse to static volumes with identical contours.
         const auto &creation = viewport.editor()->renderCreation();
+        // A saved or draft marker shares the buffer. Even an unchanged
+        // prism set must not suppress a tint update or a removed overlay.
+        const auto saved=viewport.mapOverlayMesh(false), draft=viewport.mapOverlayMesh(true);
+        const bool canReuse = vertices.empty() && !saved && !draft && !m_savedOverlay && !m_draftOverlay &&
+            viewport.showInstanceBounds() && !m_builderActive && !m_comparePoses &&
+            !viewport.hasGhostBounds() && m_motion.group.isNull() && m_duplicateOffset.isNull() &&
+            viewport.editor()->tool()!=8 && creation.volumes.size()>=32 &&
+            std::none_of(creation.volumes.begin(),creation.volumes.end(),[&](const auto &v){
+                return m_selectedIds.contains(v.id) || &viewport.volumeForDisplay(v)!=&v;
+            });
+        if (canReuse) {
+            size_t index=0;
+            for (const auto &v:creation.volumes) {
+                if (!v.visible || v.scope!="polygon") continue;
+                if (index==m_staticPrisms.size() || !m_staticPrisms[index].matches(v)) {
+                    index=0;
+                    break;
+                }
+                ++index;
+            }
+            if (index && index==m_staticPrisms.size()) return;
+        }
+        m_staticPrisms.clear();
         auto prism = [&](const std::vector<QPointF> &ring, float low, float high, const QMatrix4x4 &pose,
                          bool selected, bool cap, bool surface) {
             if (ring.size() < 3) return;
@@ -845,6 +882,7 @@ class Renderer final : public QQuickRhiItemRenderer {
         if (viewport.showInstanceBounds()) for (const auto &stored : creation.volumes) {
             if (!stored.visible || stored.scope!="polygon") continue;
             const auto &v = viewport.volumeForDisplay(stored);
+            if (canReuse) m_staticPrisms.push_back({v.min,v.max,v.rotation,v.polygon});
             const auto pose = v.orientation();
             const bool selected = m_selectedIds.contains(v.id);
             const bool active = selected && m_selectedIds.size()==1 && !m_builderActive &&
@@ -889,7 +927,6 @@ class Renderer final : public QQuickRhiItemRenderer {
             if (surface.append(editor->pickWorld(),creation,*m_scene,m_motion))
                 m_previewSource=editor->revision();
         }
-        const auto saved=viewport.mapOverlayMesh(false), draft=viewport.mapOverlayMesh(true);
         if (saved || draft) {
             // Retain the combined GPU buffer while navigating. Compare just
             // the independent native line prefix and fill suffix, never copy
@@ -1047,7 +1084,7 @@ class Renderer final : public QQuickRhiItemRenderer {
             m_duplicateOffset = v->duplicateOffset();
             // No per-node hash allocation or preview sampling during ordinary flight.
             m_comparePoses = !m_builderActive && m_scene && m_scene->epoch==m_requestedScene->epoch &&
-                (m_editingSurface || v->editor()->assetBusy() || m_scene->provisional || m_scene->sourceRevision!=v->editor()->revision() ||
+                (m_editingSurface || v->editor()->assetBusy() || m_scene->provisional || !v->editor()->matchesIconTerrainRevision(m_scene->sourceRevision) ||
                  m_scene->generated!=ground.generated || &creation!=&ground.creation || m_stagingScene);
             m_motion.synchronize(creation, v->editor()->instanceMoveIds(),v->groupMoveOffset(),m_comparePoses);
             m_proxy = v->selectionProxy();

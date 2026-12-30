@@ -1,6 +1,8 @@
 #pragma once
 #include "World.h"
 #include <QColor>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <cmath>
 namespace wb {
 inline QRectF layerBounds(const World &w,const PcgVolume &v) {
@@ -115,7 +117,8 @@ struct BlockTone {
         return .72*dl*dl+da*da+db*db+1.75*loss*loss+cross*cross/(.001+saturation);
     }
 };
-inline QRgb surfaceTone(const World &w,const QString &name,bool side=false) {
+inline QRgb surfaceTone(const World &w,const QString &name,bool side=false,bool *usedFallback=nullptr) {
+    if(usedFallback)*usedFallback=true;
     static const QHash<QString,QRgb> defaults{{"stone",0x818181},{"grass_block",0x749747},{"sand",0xdecf97},
         {"dirt",0x856044},{"gravel",0x887f7b},{"terracotta",0x9e6347},{"sandstone",0xd9ca9b},
         {"red_sand",0xc46e30},{"red_terracotta",0x913b2e},{"orange_terracotta",0xb05429},
@@ -152,9 +155,54 @@ inline QRgb surfaceTone(const World &w,const QString &name,bool side=false) {
             if(c.alpha()<128)continue;
             sum+=QVector3D(c.red(),c.green(),c.blue())*f.color.toVector3D();++count;
         }
+        if(count && usedFallback)*usedFallback=false;
         if(count)return qRgb(qBound(0,qRound(sum.x()/count),255),qBound(0,qRound(sum.y()/count),255),qBound(0,qRound(sum.z()/count),255));
     }
     return fallback;
+}
+// Match the colour of the material that is actually placed. A mixture
+// replaces its parent block. Marker tints and viewport lighting are display only.
+struct MaterialTone {
+    QRgb color;
+    double spread;
+    bool fallback;
+    static double cost(const BlockTone &a,const BlockTone &b) {
+        const double l=a.l-b.l,u=a.a-b.a,v=a.b-b.b;
+        // Preserve warm/cool transitions even when the palette also
+        // contains a brighter neutral stone. Compare reflectance before light.
+        return .4*l*l+2.*(u*u+v*v);
+    }
+};
+inline MaterialTone materialTone(const World &w,const QJsonObject &row,bool side=false) {
+    const auto parts=row["mixture"].toArray();
+    MaterialTone out{0,0,false};
+    if(parts.isEmpty()) {
+        out.color=surfaceTone(w,row["block"].toString(),side,&out.fallback);
+        return out;
+    }
+    double r=0,g=0,b=0,total=0;
+    std::vector<std::pair<BlockTone,double>> samples;
+    samples.reserve(parts.size());
+    for(const auto &part:parts) {
+        const auto item=part.toObject();
+        const double weight=item["weight"].toDouble();
+        if(!(weight>0))continue;
+        bool fallback=false;
+        const auto c=surfaceTone(w,item["block"].toString(),side,&fallback);
+        out.fallback|=fallback;
+        samples.emplace_back(BlockTone::from(c),weight);
+        r+=weight*qRed(c);
+        g+=weight*qGreen(c);
+        b+=weight*qBlue(c);
+        total+=weight;
+    }
+    // Incomplete editor rows can be inspected before the transaction is validated.
+    if(total<=0)return {surfaceTone(w,row["block"].toString(),side),0,true};
+    out.color=qRgb(qRound(r/total),qRound(g/total),qRound(b/total));
+    const auto center=BlockTone::from(out.color);
+    for(const auto &[sample,weight]:samples)
+        out.spread+=weight/total*MaterialTone::cost(center,sample);
+    return out;
 }
 inline QRgb columnTone(const World &w, int x, int z, int h, bool continuous, QHash<int, QRgb> &swatches) {
     const int u=x-w.originX, v=z-w.originZ;

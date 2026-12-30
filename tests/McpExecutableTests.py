@@ -818,11 +818,11 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             for target in [first_target,second_target]:surface_edit("bindMapping",dict(target,id=key))
             check(len(linked(key))==2 and all(p["uiX"]==214 for p in linked(key)),"two shared colour nodes keep layout")
             original_rules=mapping_info(key)["parameters"]
-            edit=dict(original_rules,blend=.375,patchSize=32,candidates=[dict(block="minecraft:oak_log[axis=x]",color=0x9c602e),
+            edit=dict(original_rules,metric=2,blend=.375,patchSize=32,candidates=[dict(block="minecraft:oak_log[axis=x]",color=0x9c602e),
                 dict(block="minecraft:stone",color=0x91a2ab,mixtureSize=14,mixture=[dict(block="minecraft:tuff",weight=2),
                      dict(block="minecraft:stone",weight=3)])])
             surface_edit("editMapping",dict(id=key,parameters=edit))
-            check(all(p["candidates"]==edit["candidates"] and p["blend"]==.375 and p["patchSize"]==32
+            check(all(p["metric"]==2 and p["candidates"]==edit["candidates"] and p["blend"]==.375 and p["patchSize"]==32
                       for p in linked(key)),"shared candidates, mixture size, independent transitions and axis")
             surface_edit("editMapping",dict(id=key,parameters=dict(edit,blend=0)))
             check(all(p["blend"]==0 and p["patchSize"]==32 and p["candidates"][1]["mixtureSize"]==14
@@ -834,6 +834,7 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             mutate("redo")
             revision=ready()["revision"]
             surface_edit("editMapping",dict(id=key,parameters=dict(edit,candidates=[])),True)
+            surface_edit("editMapping",dict(id=key,parameters=dict(edit,metric=3)),True)
             invalid=dict(edit["candidates"][1],mixtureSize=-7)
             surface_edit("editMapping",dict(id=key,parameters=dict(edit,candidates=[invalid])),True)
             surface_edit("bindMapping",dict(first_target,id="missing-palette"),True)

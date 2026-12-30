@@ -284,7 +284,7 @@ static bool compileGraphDepth(const PcgGraph &g, PcgPlan &plan, QString &error, 
                (p.contains("inheritedRule") && !p["inheritedRule"].isBool()) ||
                (p["inheritedRule"].toBool() && rule!=2 && rule!=4 && !terrainPalette(rule)))
                 return fail("地貌规则无效");
-            if(!integer("paletteGroup",lastPaletteGroup) || !integer("metric",1) || !integer("smoothRadius",3) ||
+            if(!integer("paletteGroup",lastPaletteGroup) || !integer("metric",2) || !integer("smoothRadius",3) ||
                 (p.contains("landformAware") && !p["landformAware"].isBool()) ||
                 (p.contains("preserveSlope") && (p["preserveSlope"].toDouble(-1)<0 || p["preserveSlope"].toDouble()>90)))
                 return fail("方块候选组、距离算法或保边参数无效");

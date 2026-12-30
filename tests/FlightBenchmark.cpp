@@ -262,6 +262,39 @@ int main(int argc, char **argv) {
         // most of the markers around it overlap in the overview.
         if (app.arguments().contains("--verify-badges")) {
             v->setShowInstanceIcons(true);
+            // Keep actual pointer results identical to a full column raycast,
+            // including the final edge columns excluded by far tile bounds.
+            const auto &world=editor.world();
+            int hitCount=0;
+            for (int i=0;i<48;++i) {
+                const float x=world.originX+.5f+(i%7 ? (i*367)%world.width : world.width-1);
+                const float z=world.originZ+.5f+(i%5 ? (i*509)%world.depth : world.depth-1);
+                const QVector3D origin{x+float(i%5-2)*22,460.f,z+float(i%3-1)*63};
+                const QVector3D direction=QVector3D(x,0,z)-origin;
+                const float pitch=qRadiansToDegrees(std::asin(direction.normalized().y()));
+                if (pitch < -89)continue;
+                v->applyCamera({{"position",QJsonArray{origin.x(),origin.y(),origin.z()}},
+                                {"yaw",qRadiansToDegrees(std::atan2(direction.x(),-direction.z()))},
+                                {"pitch",pitch}});
+                const QPoint center=v->mapToScene(v->boundingRect().center()).toPoint();
+                QTest::mouseMove(window, center+QPoint(1,0));
+                QTest::mouseMove(window, center);
+                const auto pos=v->mapFromScene(center);
+                const auto farPoint=v->viewProjection().inverted()*QVector4D(float(pos.x()/v->width()*2-1),
+                                                 float(1-pos.y()/v->height()*2),1,1);
+                const QVector3D mid(world.originX+world.width/2,128,world.originZ+world.depth/2);
+                const auto limit=(origin-mid).length()+std::hypot(float(world.width),float(world.depth))+1024.f;
+                const auto exact=world.raycast(origin,farPoint.toVector3DAffine()-origin,limit);
+                const auto shown=v->hit();
+                if (shown.valid!=exact.valid || (exact.valid && (shown.x!=exact.x || shown.y!=exact.y ||
+                    shown.z!=exact.z || shown.block!=exact.block || shown.normal!=exact.normal ||
+                    shown.position!=exact.position))) return 42;
+                hitCount+=exact.valid;
+            }
+            if (!hitCount) return 43;
+            std::cout<<"Exact dense picking hits: "<<hitCount<<std::endl;
+            overview(0);
+            QTest::qWait(150);
             const auto initialOptions=v->instanceIconOptions();
             const auto initialSelection=editor.selectedNode();
             const auto initialBounds=v->showInstanceBounds();
@@ -342,18 +375,44 @@ int main(int argc, char **argv) {
             qint64 last=0;
             // The original metric uses the GUI event loop. Also record swap
             // times directly to expose dispatch stalls and coalesced updates.
+            struct RenderStats {
+                qint64 sync = 0, render = 0, post = 0;
+                int submit = 0, upload = 0, draws = 0, graphics = 0;
+                uint64_t mesh = 0;
+            };
             struct SwapTimes {
+                std::vector<RenderStats> stats;
+                RenderStats active;
+                std::vector<std::pair<int,int>> work;
                 QElapsedTimer timer;
                 std::vector<qint64> ticks;
                 std::atomic_int written{0};
             };
             auto swaps=std::make_shared<SwapTimes>();
             swaps->ticks.resize(total);
+            swaps->stats.resize(total);
+            swaps->work.reserve(samples);
             swaps->timer.start();
+            QObject::connect(window,&QQuickWindow::beforeSynchronizing,&loop,[swaps] {
+                swaps->active.sync=swaps->timer.nsecsElapsed();
+            },Qt::DirectConnection);
+            QObject::connect(window,&QQuickWindow::beforeRendering,&loop,[swaps] {
+                swaps->active.render=swaps->timer.nsecsElapsed();
+            },Qt::DirectConnection);
+            QObject::connect(window,&QQuickWindow::afterRendering,&loop,[swaps,metrics=v->renderMetrics()] {
+                auto &active=swaps->active;
+                active.post=swaps->timer.nsecsElapsed();
+                active.submit=metrics->submitMicros;
+                active.upload=metrics->uploadKiB;
+                active.draws=metrics->draws;
+                active.graphics=metrics->gpuMicros;
+                active.mesh=metrics->renderedMeshRevision;
+            },Qt::DirectConnection);
             QObject::connect(window,&QQuickWindow::frameSwapped,&loop,[swaps] {
                 const auto index=swaps->written.load();
                 if (index<int(swaps->ticks.size())) {
                     swaps->ticks[index]=swaps->timer.nsecsElapsed();
+                    swaps->stats[index]=swaps->active;
                     swaps->written=index+1;
                 }
             },Qt::DirectConnection);
@@ -366,7 +425,9 @@ int main(int argc, char **argv) {
                 overview(++n);
                 if (n>warm) {
                     calls.push_back((elapsed.nsecsElapsed()-start)/1e6);
-                    icons.push_back(v->renderMetrics()->iconMicros.load()/1e3);
+                    const auto metrics=v->renderMetrics();
+                    icons.push_back(metrics->iconMicros.load()/1e3);
+                    swaps->work.emplace_back(metrics->detailMicros.load(),metrics->pickMicros.load());
                 }
                 if(n>=total)loop.quit();
             },Qt::QueuedConnection);
@@ -382,7 +443,12 @@ int main(int argc, char **argv) {
                 const auto delta=swaps->ticks[warm+i]-swaps->ticks[warm+i-1];
                 intervals.push_back(delta/1e6);
                 duration+=frames[i];
-                raw.append(QJsonArray{frames[i],intervals.back(),icons[i],calls[i]});
+                const auto &stage=swaps->stats[warm+i];
+                const auto &work=swaps->work[i];
+                raw.append(QJsonArray{frames[i],intervals.back(),icons[i],calls[i],work.first/1e3,work.second/1e3,
+                                      (stage.sync-swaps->ticks[warm+i-1])/1e6,(stage.render-stage.sync)/1e6,
+                                      (stage.post-stage.render)/1e6,(swaps->ticks[warm+i]-stage.post)/1e6,
+                                      stage.submit/1e3,stage.upload,stage.draws,stage.graphics/1e3,double(stage.mesh)});
             }
             QJsonObject report{{"fps",1000*frames.size()/duration},{"frames",distribution(frames)},
                 {"swap",distribution(intervals)},{"projection",distribution(icons)},{"camera",distribution(calls)},
@@ -392,7 +458,10 @@ int main(int argc, char **argv) {
             QFile output(path+".json");
             if(!output.open(QIODevice::WriteOnly))return 15;
             std::cout<<QJsonDocument(report).toJson(QJsonDocument::Compact).constData()<<std::endl;
-            report["columns"]=QJsonArray{"gui_ms","swap_ms","projection_ms","camera_ms"};
+            report["columns"]=QJsonArray{"gui_ms","swap_ms","projection_ms","camera_ms",
+                                       "detail_ms","pick_ms","swap_to_sync_ms","sync_to_render_ms",
+                                       "render_ms","render_to_swap_ms","submit_ms","upload_kib",
+                                       "draws","gpu_ms","mesh_revision"};
             report["raw"]=raw;
             auto data=QJsonDocument(report).toJson(QJsonDocument::Compact);
             if (output.write(data)!=data.size()) return 15;

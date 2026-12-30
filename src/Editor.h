@@ -374,6 +374,7 @@ class Editor : public QObject {
     QVariantList pcgGraphs() const;
     Q_INVOKABLE QVariantList colorMappings(const QString &detailsFor = QString()) const;
     Q_INVOKABLE QString mappingTone(const QString &block) const;
+    Q_INVOKABLE QVariantMap mappingMaterial(const QVariantMap &row) const;
     Q_INVOKABLE QVariantList mappingCandidates(const QString &graphId,const QString &nodeId) const;
     Q_INVOKABLE QVariantList mappingGraphs() const;
     QVariantList pcgVolumes() const;

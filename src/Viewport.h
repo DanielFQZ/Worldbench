@@ -398,6 +398,8 @@ class Viewport : public QQuickRhiItem, public QAbstractNativeEventFilter {
     };
     mutable std::vector<OcclusionCell> m_iconHeights;
     mutable std::vector<int16_t> m_iconTerrainCeilings;
+    mutable uint64_t m_ceilingRevision = ~uint64_t(0);
+    mutable std::weak_ptr<const wb::GeneratedCreation> m_ceilingGeneration;
     // First unoccupied Y above every authored block, structure and paint layer in a chunk.
     mutable std::vector<int16_t> m_iconObjectCeilings;
     std::weak_ptr<const wb::MeshScene> m_invalidIconScene;

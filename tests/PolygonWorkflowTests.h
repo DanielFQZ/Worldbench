@@ -558,6 +558,16 @@ static void polygonWorkflow(Editor &ed,QQuickWindow *window) {
                 mappingReady();
                 check(ed.world().creation.mappings.back().parameters["candidates"].toArray()[0].toObject()["mixtureSize"].toInt()==14,
                       "commit a world-space material patch");
+                auto *metric=visible("mappingMetric");
+                check(metric && QMetaObject::invokeMethod(metric,"activated",Q_ARG(int,2)),
+                      "select resource colours in the active editor");
+                mappingReady();
+                check(ed.world().creation.mappings.back().parameters["metric"].toInt()==2 &&
+                      !mappingColor->isEnabled() && binding()==mappingId,"calibration preserves the shared binding");
+                if(!evidence.isEmpty())capture("mapping-resource");
+                ed.undo();mappingReady();
+                check(mappingColor->isEnabled() && ed.world().creation.mappings.back().parameters["candidates"]
+                      .toArray()[0].toObject()["color"].toInt()==0x875421,"undo restores hand-painted colour");
                 auto *advanced=mappingView->findChild<QQuickItem *>("mappingAdvanced");
                 check(advanced && QMetaObject::invokeMethod(advanced,"click"),"inspect blend options in the active asset");
                 mappingReady();

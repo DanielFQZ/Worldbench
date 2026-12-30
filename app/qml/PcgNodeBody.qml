@@ -366,6 +366,7 @@ ColumnLayout {
         objectName:"graphBlockPalette"
         visible:!body.current?.parameters.mappingId
         targetId:body.host.graphId+"/"+body.nodeId
+        resourceMatch: body.current?.parameters.metric === 2
         sampledColor:entry.block ? editor.mappingTone(entry.block) : ""
         Layout.fillWidth:true
         group:body.current?.parameters.paletteGroup??0

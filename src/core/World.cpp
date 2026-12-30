@@ -503,7 +503,8 @@ static bool boxIntersect(QVector3D o, QVector3D d, QVector3D lo, QVector3D hi, f
     normal = n;
     return true;
 }
-Hit World::raycast(QVector3D o, QVector3D d, float maxDistance, bool terrainOnly, bool generatedOnly) const {
+Hit World::raycast(QVector3D o, QVector3D d, float maxDistance, bool terrainOnly, bool generatedOnly,
+                   std::span<const int16_t> terrainCeilings) const {
     if (d.lengthSquared() < 1e-12f || !std::isfinite(d.lengthSquared()) ||
         !std::isfinite(o.lengthSquared()) || !std::isfinite(maxDistance) || maxDistance < 0)
         return {};
@@ -532,6 +533,12 @@ Hit World::raycast(QVector3D o, QVector3D d, float maxDistance, bool terrainOnly
         delta[a] = std::abs(d[a]) < 1e-8 ? 1e30f : std::abs(1 / d[a]);
         next[a] = std::abs(d[a]) < 1e-8 ? 1e30f : ((c[a] + (step[a] > 0 ? 1 : 0)) - o[a]) / d[a];
     }
+    // A full-resolution terrain range is an upper bound, not a proxy hit.
+    // Above it only the bed height is irrelevant. The ordinary voxel walk still
+    // visits water, authored blocks and generated structures. Imported maps
+    // and active previews always take the original path.
+    const bool bounded = !terrainOnly && !generatedOnly && !imported && bedPreview.isEmpty() &&
+                         terrainCeilings.size() == size_t(chunksX()) * chunksZ();
     int lastX = originX - 1, lastZ = originZ - 1, columnHeight = MinY;
     for (int i = 0; i < width + depth + (MaxY - MinY) + 3 &&
          c[0] >= originX && c[0] < originX + width && c[1] >= MinY && c[1] < MaxY &&
@@ -539,9 +546,20 @@ Hit World::raycast(QVector3D o, QVector3D d, float maxDistance, bool terrainOnly
         // Instance blending and sculpt layers are evaluated once per crossed
         // column, not once per Y cell. Explicit air and model faces remain exact.
         if (c[0] != lastX || c[2] != lastZ) {
-            lastX = c[0];
-            lastZ = c[2];
-            columnHeight = generatedOnly ? MinY : terrainOnly ? brushHeight(c[0], c[2]) : height(c[0], c[2]);
+            // Far tiles use the last row and column as vertex endpoints.
+            // They are not covered by their interior min/max ranges.
+            columnHeight = MaxY;
+            if (bounded && c[0] < originX + width - 1 && c[2] < originZ + depth - 1) {
+                const int page = (c[2] - originZ) / 16 * chunksX() + (c[0] - originX) / 16;
+                columnHeight = terrainCeilings[page] - 1;
+            }
+            // Leave lastX/lastZ unchanged while above the bed so descending
+            // through the bound in the same column triggers an exact sample.
+            if (!bounded || c[1] <= columnHeight) {
+                lastX = c[0];
+                lastZ = c[2];
+                columnHeight = generatedOnly ? MinY : terrainOnly ? brushHeight(c[0], c[2]) : height(c[0], c[2]);
+            }
         }
         const auto sample = [&](int x, int y, int z) -> Block {
             if (!contains(x,y,z) || !heights.visibleAt(x,z)) return Air;

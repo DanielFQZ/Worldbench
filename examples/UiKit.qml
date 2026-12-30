@@ -51,7 +51,14 @@ WB.WorkbenchWindow {
             sources: [{name:"Ridge",id:"ridge",uses:2}]
             onBindRequested: id=>mappingId=id
         }
+        WB.MappingMetric {
+            id: metricPicker
+            Layout.fillWidth: true
+            metric: 2
+            onEdited: value=>metric=value
+        }
         WB.MappingSamples {
+            resourceMatch: metricPicker.metric === 2
             Layout.fillWidth: true
             Layout.preferredHeight: 160
             rows: samplePalette.entries
@@ -69,6 +76,7 @@ WB.WorkbenchWindow {
             onEdited: n => sizeInBlocks=n
         }
         WB.MappingOptions {
+            showMetric: false
             Layout.fillWidth: true
             parameters: ({metric:1,naturalOnly:false,smoothRadius:1,blend:.25,patchSize:32})
             onEdited: (key,value)=>{
@@ -79,6 +87,7 @@ WB.WorkbenchWindow {
         }
         WB.BlockPaletteEditor {
             id: samplePalette
+            resourceMatch: metricPicker.metric === 2
             group: 9
             groups: ({
                 5: [{block:"minecraft:stone"},{block:"minecraft:grass_block"},{block:"minecraft:tuff"}],

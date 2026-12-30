@@ -6,6 +6,7 @@ import "Theme.js" as Theme
 
 ColumnLayout {
     id: root
+    property bool resourceMatch: false
     property bool assetMode: false
     property string targetId: ""
     property string sampledColor: ""
@@ -233,7 +234,15 @@ ColumnLayout {
             onClicked: root.change(-1, true)
         }
     }
+    Label {
+        visible: root.resourceMatch && !root.assetMode
+        Layout.fillWidth: true
+        wrapMode: Text.Wrap
+        text: qsTr("按当前资源的顶面色和混合权重选块。手填色已保留，切回原方式即可使用。")
+        color: Theme.secondary
+    }
     RowLayout {
+        enabled: !root.resourceMatch
         spacing: Theme.rowGap
         Layout.fillWidth: true
         WorkbenchButton {

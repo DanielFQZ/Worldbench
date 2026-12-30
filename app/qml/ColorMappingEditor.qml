@@ -79,6 +79,8 @@ ColumnLayout {
             SplitView.minimumWidth: page.narrow ? 0 : 295
             SplitView.minimumHeight: 92
             rows: palette.entries
+            materialFor: row=>editor.mappingMaterial(row)
+            resourceMatch: page.params.metric === 2
             current: palette.current
             toneFor: block=>editor.mappingTone(block)
             thumbnailFor: block=>editor.materialReference(block).thumbnail || ""
@@ -97,6 +99,11 @@ ColumnLayout {
                 width: Math.max(0,inspector.availableWidth-Theme.panelInset)
                 x: Theme.panelInset
                 spacing: Theme.rowGap
+                MappingMetric {
+                    Layout.fillWidth: true
+                    metric: page.params.metric ?? 0
+                    onEdited: value=>page.change({metric:value})
+                }
                 ReferencePicker {
                     id: replacement
                     objectName: "mappingBlock"
@@ -115,6 +122,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     assetMode: true
+                    resourceMatch: page.params.metric === 2
                     targetId: page.assetId
                     group: page.params.paletteGroup ?? 6
                     rule: page.params.habitatRule ?? -1
@@ -161,6 +169,7 @@ ColumnLayout {
                     text: qsTr("高级选项")
                 }
                 MappingOptions {
+                    showMetric: false
                     visible: advanced.checked
                     Layout.fillWidth: true
                     parameters: page.params

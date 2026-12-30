@@ -9,13 +9,15 @@ ColumnLayout {
     property var parameters: ({})
     signal edited(string key, var value)
     spacing: Theme.rowGap
-    Label { Layout.fillWidth: true; text: qsTr("选色方式"); color: Theme.secondary }
-    WorkbenchComboBox {
-        objectName: "mappingMetric"
+    property bool showMetric: true
+    Loader {
+        active: root.showMetric
+        visible: active
         Layout.fillWidth: true
-        model: [qsTr("感知色差 · OKLab"),qsTr("RGB 距离")]
-        currentIndex: root.parameters.metric ?? 0
-        onActivated: i => root.edited("metric",i)
+        sourceComponent: MappingMetric {
+            metric: root.parameters.metric ?? 0
+            onEdited: value => root.edited("metric",value)
+        }
     }
     WorkbenchCheckBox {
         Layout.fillWidth: true

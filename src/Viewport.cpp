@@ -810,8 +810,17 @@ void Viewport::pick(QPointF pos) {
     // publish their own geometry, so picking must not depend on camera residency.
     QElapsedTimer timer;
     timer.start();
+    const bool brush = m_editor->tool() >= 0 && m_editor->tool() <= 5;
+    std::span<const int16_t> ceilings;
+    if (!brush && !m_builder && !m_editor->commandBusy() && !m_editor->terrainSolo() &&
+        world.heights.instances.size() >= 8 && &world == &m_editor->world()) {
+        // The terrain ranges are valid independently of the icon visibility
+        // setting. Never carry them across edits, resets or generated layers.
+        cacheIconTerrainCeilings(world);
+        ceilings = m_iconTerrainCeilings;
+    }
     m_hit = world.raycast(m_camera, farPoint.toVector3DAffine() - m_camera, distance,
-                          m_editor->tool() >= 0 && m_editor->tool() <= 5, bool(m_builder));
+                          brush, bool(m_builder), ceilings);
     m_metrics->pickMicros = int(timer.nsecsElapsed()/1000);
     update();
     emit cameraChanged();
@@ -2552,6 +2561,12 @@ int Viewport::iconObjectCeiling(const wb::World &world, int page) const {
 }
 
 void Viewport::cacheIconTerrainCeilings(const wb::World &world) const {
+    if (m_ceilingRevision != m_editor->revision() || m_ceilingGeneration.lock() != world.generated) {
+        m_ceilingRevision = m_editor->revision();
+        m_ceilingGeneration = world.generated;
+        m_iconTerrainCeilings.clear();
+    }
+    if (!m_iconTerrainCeilings.empty()) return;
     const auto scene=m_editor->scene();
     // Exact cutouts retain the full-resolution min/max of each terrain chunk.
     // Reuse them across navigation snapshots. A late or provisional snapshot
@@ -2616,7 +2631,6 @@ bool Viewport::projectMarkers() const {
     // overlapping rays without allocating a world-sized visibility buffer.
     if (m_iconHeights.empty() || generationChanged || m_iconWorldRevision!=m_editor->revision()) {
         m_iconGeneration=world.generated;
-        m_iconTerrainCeilings.clear();
         m_iconObjectCeilings.clear();
         // Small editing projects use a proportionally smaller cache.
         if (m_markerGroups.size()>1 || (!m_markerGroups.empty() && !m_markerGroups.front().items.empty()))
@@ -2625,7 +2639,7 @@ bool Viewport::projectMarkers() const {
             m_iconHeights.clear();
         m_iconWorldRevision=m_editor->revision();
     }
-    if (!m_iconHeights.empty() && m_iconTerrainCeilings.empty())
+    if (!m_iconHeights.empty())
         cacheIconTerrainCeilings(world);
     const bool useCeilings=m_iconTerrainCeilings.size()==size_t(world.chunksX())*world.chunksZ() &&
                            world.bedPreview.isEmpty() && !m_editor->terrainSolo();

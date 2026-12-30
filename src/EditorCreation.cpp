@@ -303,6 +303,10 @@ QVariantList Editor::rangeDependencies(const QString &id) const {
 QVariantList Editor::pcgGraphs() const {
     return creationState()["graphs"].toList();
 }
+QVariantMap Editor::mappingMaterial(const QVariantMap &row) const {
+    const auto sample=wb::materialTone(m_world,QJsonObject::fromVariantMap(row));
+    return {{"color",QColor::fromRgb(sample.color).name()},{"fallback",sample.fallback}};
+}
 QString Editor::mappingTone(const QString &block) const {
     return QColor::fromRgb(wb::surfaceTone(m_world,block)).name();
 }

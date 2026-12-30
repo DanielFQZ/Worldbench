@@ -325,7 +325,7 @@ Rectangle {
          if (kind==="palette" && (key==="stops" ||
              (n.parameters.colors===4 && (key==="colorA" || key==="colorB")))) continue
          const value=n.parameters?.[key]??spec.parameters[key]
-         const choices=kind==="color_blocks" && key==="metric"?[qsTr("感知色差 · OKLab"),qsTr("RGB 距离")]:
+         const choices=kind==="color_blocks" && key==="metric"?[qsTr("感知色差 · OKLab"),qsTr("RGB 距离"),qsTr("按资源配色")]:
              kind==="color_blocks" && key==="smoothRadius"?[qsTr("关闭平滑"),"3 × 3","5 × 5","7 × 7"]:
              kind==="color_layers" && key==="mode"?[qsTr("正常"),qsTr("正片叠底"),qsTr("滤色")]:
              kind==="rgb_split" && key==="channel"?["R","G","B"]:spec.choices?.[key]||fallback[key]

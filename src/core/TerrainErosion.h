@@ -657,7 +657,7 @@ inline double crossSlope(const Op &o,const GridMetric &m,int x,int z) {
 inline void settleRunout(const Op &o,const GridMetric &m,Grid &soil,Grid &process,
                           Grid &load,Grid &next,Grid &bed,Grid &scratch,Grid &arrival,
                           int rx,int rz,double feature,double settling,double suspension,int duration) {
-    const double step=2.*std::min(feature,std::max(0.,o.num("pathLength",24)));
+    const double step=2.25*std::min(feature,std::max(0.,o.num("pathLength",24)));
     if(step<=0 || duration<2)return;
     const double dx=m.scale.dx,dz=m.scale.dz,rise=m.scale.rise;
     const int field=int(o.num("field"));
@@ -667,14 +667,26 @@ inline void settleRunout(const Op &o,const GridMetric &m,Grid &soil,Grid &proces
     smoothCatchment(o,scratch,bed,rz,false);
     if(o.stop.load())return;
     std::fill(arrival.begin(),arrival.end(),0.f);
-    // On a four degree grade the capture factor falls to about half.
+    // A four-degree grade defines the transition to rapid transport.
     // The moving layer is thinner where a stock of soil is already present.
     constexpr double alpha=.07;
     const double stock=std::max(0.,o.num("soilDepth"));
     const auto stockMap=o.get("soil");
     const double activeDepth=.5*alpha*feature;
     const double transient=1.-suspension*(1.-settling);
-    for(int pass=0;pass<std::min(duration,8);++pass) {
+    auto blocked=[&](int x,int z,double tx,double tz) {
+        if(!o.mask)return false;
+        const int n=int(std::ceil(std::max(std::abs(tx-x),std::abs(tz-z))));
+        for(int i=1;i<=n;++i) {
+            if((i&255)==0 && o.stop.load())return true;
+            const int j=int(std::round(x+(tx-x)*i/n))+o.w*int(std::round(z+(tz-z)*i/n));
+            if((*o.mask)[j]<=0)return true;
+        }
+        return false;
+    };
+    // Resolve two transport segments per rain pulse. The finite horizon
+    // bounds both work and the physical transport distance on long storms.
+    for(int pass=0;pass<std::min(2*duration,10);++pass) {
         std::fill(next.begin(),next.end(),0.f);
         for(int z=0;z<o.h;++z) {
             if(o.stop.load())return;
@@ -690,30 +702,47 @@ inline void settleRunout(const Op &o,const GridMetric &m,Grid &soil,Grid &proces
                 const double gx=fall(k-int(x>0),k+int(x+1<o.w),dx);
                 const double gz=fall(k-o.w*int(z>0),k+o.w*int(z+1<o.h),dz);
                 const double speed=std::sqrt(gx*gx+gz*gz+alpha*alpha);
-                const double slow=sq(alpha/speed);
-                const double trapped=pass?mask*slow*unit(2.*settling):0.;
-                arrival[k]+=float(load[k]*trapped);
                 const double dt=step/speed;
-                const double tx=x+dt*gx/dx,tz=z+dt*gz/dz;
-                if(tx<0 || tx>o.w-1 || tz<0 || tz>o.h-1)continue;
-                if(o.mask) {
-                    const int n=int(std::ceil(std::max(std::abs(tx-x),std::abs(tz-z))));
-                    bool blocked=false;
-                    for(int i=1;i<=n && !blocked;++i) {
-                        if((i&255)==0 && o.stop.load())return;
-                        const int j=int(std::round(x+(tx-x)*i/n))+o.w*int(std::round(z+(tz-z)*i/n));
-                        blocked=(*o.mask)[j]<=0;
-                    }
-                    if(blocked)continue;
+                double tx=x+dt*gx/dx,tz=z+dt*gz/dz;
+                // Predict the bed drop over the proposed physical step.
+                // A grade break compresses the horizontal travel, while
+                // a uniform slope retains its full transport distance.
+                const bool outside=tx<0 || tx>o.w-1 || tz<0 || tz>o.h-1;
+                const bool barrier=!outside && blocked(x,z,tx,tz);
+                if(barrier && o.stop.load())return;
+                if(!outside && !barrier) {
+                    const int a=int(tx),b=int(tz);
+                    const int i=a+b*o.w,j=i+(a+1<o.w),r=b+1<o.h?o.w:0;
+                    auto sample=[&](int at){return readAt(o.mask,at,1)>0?bed[at]:bed[k];};
+                    const double end=std::lerp(std::lerp(sample(i),sample(j),tx-a),
+                                               std::lerp(sample(i+r),sample(j+r),tx-a),tz-b);
+                    const double expected=dt*(gx*gx+gz*gz);
+                    const double drop=(bed[k]-end)*rise;
+                    const double ratio=unit(drop/std::max(1.e-10,expected));
+                    const double brake=std::lerp(.5+.5*ease(ratio),1.,ease(speed-1.));
+                    tx=std::lerp(double(x),tx,brake);
+                    tz=std::lerp(double(z),tz,brake);
                 }
+                const double inverse=alpha/speed;
+                const double slow=inverse*inverse*inverse;
+                // Material approaching an open outlet can leave before settling.
+                const double margin=std::min(std::min(x,o.w-1-x)*dx,std::min(z,o.h-1-z)*dz);
+                const double interior=ease(margin/(2.*step));
+                const double trapped=pass?mask*slow*unit(3.*settling)*interior:0.;
+                arrival[k]+=float(load[k]*trapped);
+                if(outside || barrier)continue;
                 const double mass=load[k]*(1.-trapped)*m.weight(k);
                 const int ix=int(tx),iz=int(tz);
                 for(int j=iz;j<=std::min(iz+1,o.h-1);++j)
                     for(int i=ix;i<=std::min(ix+1,o.w-1);++i) {
                         const int b=j*o.w+i;
-                        if(readAt(o.mask,b,1)<=0 || bed[b]>bed[k])continue;
+                        if(readAt(o.mask,b,1)<=0)continue;
                         const double frac=(1.-std::abs(i-tx))*(1.-std::abs(j-tz));
-                        next[b]+=float(mass*frac/m.weight(b));
+                        if(bed[b]>bed[k]) {
+                            // The upslope share stops here. Retain only the amount
+                            // which can settle in this wetted footprint.
+                            arrival[k]+=float(load[k]*(1.-trapped)*frac*settling*slow*interior*mask);
+                        } else next[b]+=float(mass*frac/m.weight(b));
                     }
             }
         }
@@ -722,20 +751,29 @@ inline void settleRunout(const Op &o,const GridMetric &m,Grid &soil,Grid &proces
         smoothCatchment(o,scratch,load,sz,false,true);
         if(o.stop.load())return;
     }
-    smoothCatchment(o,*o.src,scratch,5*rx,true);
+    // Measure how much room the surrounding valley offers independently
+    // of the small bed used for advection. Supply remains the hard limit.
+    smoothCatchment(o,*o.src,scratch,8*rx,true);
     if(o.stop.load())return;
-    smoothCatchment(o,scratch,next,5*rz,false);
+    smoothCatchment(o,scratch,next,8*rz,false);
     if(o.stop.load())return;
-    smoothCatchment(o,arrival,scratch,rx,true,true);
-    if(o.stop.load())return;
-    smoothCatchment(o,scratch,load,rz,false,true);
-    if(o.stop.load())return;
+    // Spread the incoming volume. Two passes avoid a square
+    // edge on a concentrated plume at the bottom of a hollow.
+    for(int pass=0;pass<2;++pass) {
+        smoothCatchment(o,pass?load:arrival,scratch,2*rx,true,true);
+        if(o.stop.load())return;
+        smoothCatchment(o,scratch,load,2*rz,false,true);
+        if(o.stop.load())return;
+    }
     for(int k=0;k<int(load.size());++k) {
         if((k&8191)==0 && o.stop.load())return;
         const double room=std::max(0.,double(next[k]-bed[k]));
         const double cover=stock*unit(readAt(stockMap,k,1));
-        const double tail=transient*activeDepth/(activeDepth+cover);
-        const float added=float(std::min(double(load[k])*tail,room)*unit(readAt(o.mask,k,1)));
+        const double fraction=activeDepth/(activeDepth+cover);
+        const double tail=transient*fraction*std::lerp(.25,1.,std::sqrt(fraction));
+        // A sliding sum may undershoot zero by a few ulps after a
+        // concentrated pulse passes. It cannot remove material here.
+        const float added=float(std::clamp(double(load[k])*tail,0.,room)*unit(readAt(o.mask,k,1)));
         o.out[k]+=added;
         soil[k]+=added;
         if(field==3 || field==7)process[k]+=added;
@@ -794,6 +832,8 @@ inline void sheetWash(const Op &o,const GridMetric &m,const Grid *hard,
     const double initial=std::max(0.,o.num("soilDepth"))/rise;
     const double rate=std::sqrt(1.-unit(o.num("bedStrength",.75)));
     const double width=feature/rise;
+    // Only the upper fraction of a loose cover is exposed to moving rills.
+    const double activeSkin=width*.125;
     const double energy=std::min(2.,std::sqrt(strength)*duration*.25)*std::pow(capacity,.35);
     bands(o.w,o.h,[&](int first,int last){
         for(int z=first;z<last && !o.stop.load();++z)for(int x=0;x<o.w;++x) {
@@ -837,6 +877,7 @@ inline void sheetWash(const Op &o,const GridMetric &m,const Grid *hard,
                 maskFactor[k]=float(std::clamp(field==6?wear:settled,.35,2.5)*
                     (field==7?tributary:1.));
             }
+            const double rim=std::max(0.,double((*o.src)[k])-blanket[k]);
             blanket[k]=float(basin);
             const double relief=(*o.src)[k]-low[k];
             const double localRelief=(*o.src)[k]-supply[k];
@@ -897,7 +938,17 @@ inline void sheetWash(const Op &o,const GridMetric &m,const Grid *hard,
             const double channelGain=std::lerp(1.-.85*unit(1.-fine),1.,rills);
             const double rill=channelGain*focus*std::min(.25*sheet,.5*pitch/rise);
             const double spur=std::max(0.,localRelief)*unit(1.-6.*std::abs(relief)/width);
-            const double demand=std::min(sheet+rill+.5*(1.-rills)*drive*spur,force);
+            // On uninterrupted slopes a shallow sheet has a longer reach
+            // over exposed rock. Limit additional entrainment on soil and
+            // where the sediment is already efficiently transported.
+            const double mobileSkin=activeSkin/(activeSkin+soil0);
+            const double bare=sq(rills*mobileSkin);
+            const double sweep=steady*ease(grade*3.)*bare*(1.-capacity);
+            const double budget=std::min(sheet+rill+.5*(1.-rills)*drive*spur,force)*(1.+.5*sweep);
+            // A high, steep headwall also sheds material from the upper
+            // face. Use only the remaining relief above the catchment.
+            const double head=ease(grade-1.)*ease(rim/width)*bare*(1.-capacity);
+            const double demand=budget+head*unit(drive)*std::max(0.,rim-budget);
             const double loose=std::min(demand,soil0);
             const double rock=(demand-loose)*rate*(1.-unit(readAt(hard,k)));
             cut[k]=float(loose+rock);

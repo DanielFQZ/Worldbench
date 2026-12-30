@@ -6,6 +6,7 @@
 #include "core/Project.h"
 #include "core/SurfaceElevation.h"
 #include "core/BlockPalette.h"
+#include "core/SceneSurface.h"
 #include "core/SkyImage.h"
 #include "core/WorldCreation.h"
 #include "third_party/tinyexr.h"
@@ -250,6 +251,30 @@ int main(int argc, char **argv) {
                 world.block(0,22,0)==Sand,"custom top swatches span pages and preserve depth");
             auto &params=world.creation.graphs.front().nodes.back().parameters;
             auto beforeTable=params;
+            {
+                QJsonObject grass{{"block","minecraft:grass_block"},{"color",0xff0000}};
+                QJsonObject redSoil{{"block","minecraft:stone"},{"color",0x0000ff},
+                    {"mixture",QJsonArray{QJsonObject{{"block","minecraft:red_terracotta"},{"weight",3}},
+                                          QJsonObject{{"block","minecraft:terracotta"},{"weight",1}}}}};
+                const auto tone=materialTone(world,redSoil);
+                check(tone.fallback && tone.spread>0 && tone.color==qRgb(148,69,52),
+                      "mixture replaces the parent and uses the weighted top colour");
+                params["candidates"]=QJsonArray{grass,redSoil};
+                params["metric"]=2;
+                check(world.rebuildCreation(error) && world.block(-1,24,0)!=Grass &&
+                      world.block(0,24,0)!=Stone && world.block(0,22,0)==Sand,
+                      "resource matching uses the actual warm mixture across pages");
+                auto copy=world;
+                const auto file=dir.filePath("resource-match.wbench");
+                check(saveProject(file,copy,error) && loadProject(file,copy,error) &&
+                      copy.creation.graphs.front().nodes.back().parameters==params &&
+                      copy.rebuildCreation(error) && copy.block(-1,24,0)==world.block(-1,24,0),
+                      "resource match keeps original manual colours through reopen");
+                params["metric"]=0;
+                check(world.rebuildCreation(error) && world.block(0,24,0)==Grass,
+                      "switching back recovers the original manual match");
+                params=beforeTable;
+            }
             const auto initialCreation=world.creation;
             QJsonArray table;
             for(int i=0;i<70;++i)table.append(QJsonObject{{"block",i?"minecraft:grass_block":"minecraft:stone"},{"color",0xff0000}});

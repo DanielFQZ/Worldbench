@@ -48,6 +48,7 @@ CandidateWeightEditor 1.0 CandidateWeightEditor.qml
 PaletteRulePicker 1.0 PaletteRulePicker.qml
 MappingSamples 1.0 MappingSamples.qml
 MappingBlendHeading 1.0 MappingBlendHeading.qml
+MappingMetric 1.0 MappingMetric.qml
 MappingOptions 1.0 MappingOptions.qml
 MixtureSizeEditor 1.0 MixtureSizeEditor.qml
 PaletteSourceBar 1.0 PaletteSourceBar.qml

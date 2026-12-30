@@ -2012,7 +2012,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 const PcgInstruction *mapping=nullptr;
                                 int group=0, rule=0, radius=0;
                                 bool allowArtificial=false;
-                                bool rgb=false, aware=false;
+                                bool rgb=false, aware=false, resourceMatch=false;
+                                std::vector<double> spread;
                                 double preserve=32;
                                 bool tableOrder=false;
                                 double tableSmooth=.3;
@@ -2053,6 +2054,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                     m.allowArtificial=explicitHabitatRule(cfg) && !cfg["naturalOnly"].toBool(true);
                                     m.aware=cfg["landformAware"].toBool();
                                     m.rgb=cfg["metric"].toInt()==1;
+                                    m.resourceMatch=cfg["metric"].toInt()==2;
                                     m.tableOrder=m.group==6 && cfg["wpOrder"].toBool();
                                     m.tableSmooth=cfg["wpStrength"].toDouble(.3);
                                     m.radius=cfg["smoothRadius"].toInt();
@@ -2074,12 +2076,20 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                     }
                                     for(int j=0;j<int(m.top.size());++j) {
                                         const auto &name=m.top[j].name;
-                                        const bool custom=m.group==6 && entries.at(j).toObject().contains("color");
-                                        const QRgb c=custom?(0xff000000u|unsigned(entries.at(j).toObject()["color"].toInt())):surfaceTone(w,name);
-                                        m.tones.push_back(BlockTone::match(c,m.rgb));
+                                        const bool regional=terrainPalette(m.rule) && m.aware;
+                                        if(m.resourceMatch) {
+                                            const auto row=m.group?entries.at(j).toObject():QJsonObject{{"block",name}};
+                                            const auto sample=materialTone(w,row);
+                                            m.tones.push_back(BlockTone::from(sample.color));
+                                            m.spread.push_back(sample.spread);
+                                            if(regional)m.sides.push_back(BlockTone::from(materialTone(w,row,true).color));
+                                        } else {
+                                            const bool custom=m.group==6 && entries.at(j).toObject().contains("color");
+                                            const QRgb c=custom?(0xff000000u|unsigned(entries.at(j).toObject()["color"].toInt())):surfaceTone(w,name);
+                                            m.tones.push_back(BlockTone::match(c,m.rgb));
+                                            if(regional)m.sides.push_back(custom?m.tones.back():BlockTone::match(surfaceTone(w,name,true),m.rgb));
+                                        }
                                         m.habitatTypes.push_back(habitat(name,m.rule));
-                                        if(terrainPalette(m.rule) && m.aware)
-                                            m.sides.push_back(custom?m.tones.back():BlockTone::match(surfaceTone(w,name,true),m.rgb));
                                         m.order.push_back(j);
                                         m.natural.push_back(!cfg["naturalOnly"].toBool(true) || naturalSurface(name,legacyNaturalList(cfg),m.rule));
                                     }
@@ -2238,7 +2248,11 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                                     if(!m.natural[j] || (m.top[j].weight<=0 && (m.group || j)))continue;
                                                     // Range markers tint visible material only, never its identity.
                                                     const auto &tone=m.tones[j];
-                                                    double distance=target.distance(tone,m.aware && !m.rgb && !regional);
+                                                    // A mean between very different materials is only a good
+                                                    // match from afar. Charge part of the close-up variance.
+                                                    double distance=m.resourceMatch?
+                                                        MaterialTone::cost(target,tone)+.45*m.spread[j]:
+                                                        target.distance(tone,m.aware && !m.rgb && !regional);
                                                     if(m.rgb) {
                                                         // Integer squared channel distances avoid floating-point tie drift.
                                                         distance=std::round(distance*65025.)/65025.;
@@ -2246,8 +2260,9 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                                     if(regional) {
                                                         // Exposed sides are visible at grazing angles. Custom swatches
                                                         // describe the whole block and are never biome tinted.
-                                                        distance=std::lerp(distance,target.distance(m.sides[j]),exposed);
-                                                        if(!m.rgb) {
+                                                        distance=std::lerp(distance,m.resourceMatch?MaterialTone::cost(target,m.sides[j]):
+                                                                           target.distance(m.sides[j]),exposed);
+                                                        if(!m.rgb && !m.resourceMatch) {
                                                             const double dl=target.l-tone.l;
                                                             // Keep a coherent surface on coloured, sunlit terrain.
                                                             // An achromatic stone is not an adequate substitute for a
@@ -2280,7 +2295,10 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                                     const double window=m.mix*(.0025*scale+std::min(.009*scale,nearest*.8));
                                                     double total=0;
                                                     for(int j:m.order) {
-                                                        const double gap=scores[j]-nearest;
+                                                        // Two distant colours can be equally wrong. Do not
+                                                        // randomly alternate them across a flat target.
+                                                        const double gap=scores[j]-nearest+(m.resourceMatch?
+                                                            .25*MaterialTone::cost(m.tones[j],m.tones[which]):0.);
                                                         const double falloff=gap<window?1.-gap/window:0.;
                                                         const double weight=m.top[j].weight;
                                                         scores[j]=(weight>0?weight:1.)*falloff*falloff;

@@ -627,6 +627,45 @@ inline void naturalModelChecks() {
                                        "hillslope wash changed a protected column");
         sample.mask=nullptr;
 
+        // A sediment pulse moving down a long face should spread onto
+        // the shallower apron. Its position, width and integrated volume
+        // should stay comparable when the same extent is sampled twice.
+        {
+            auto apron=[&](int n) {
+                const double pitch=128./(n-1);
+                Grid slope(n*n),out(n*n),soil(n*n),sediment(n*n),load(n*n),
+                     next(n*n),bed(n*n),scratch(n*n),arrivals(n*n);
+                for(int z=0;z<n;++z)for(int x=0;x<n;++x) {
+                    const double u=x*pitch-64.;
+                    slope[z*n+x]=float(.4+(.3*std::max(-u,0.)-.02*std::max(u,0.))/64.);
+                }
+                out=slope;
+                QJsonObject params{{"field",3},{"pathLength",6}};
+                QString message;
+                Op event{n,n,stop,params,empty,&slope,nullptr,out,1ull<<24,message,0,64,0};
+                const natural::GridMetric samples(n,n,{pitch,pitch,64,0});
+                load[(n/2)*n+(n-1)/8]=float(1./(pitch*pitch));
+                const int radius=int(6./pitch);
+                natural::settleRunout(event,samples,soil,sediment,load,next,bed,scratch,arrivals,
+                                      radius,radius,6,.25,.25,5);
+                double total=0,foot=0,moment=0;
+                for(int k=0;k<n*n;++k) {
+                    const double mass=sediment[k]*samples.weight(k)*pitch*pitch;
+                    const double x=(k%n)*pitch;
+                    require(mass>=0 && sediment[k]==soil[k],"transport deposited negative sediment");
+                    total+=mass;
+                    moment+=x*mass;
+                    if(x>=64)foot+=mass;
+                }
+                require(total<=1.+1.e-6 && foot>.25,"pulse failed to reach the apron or created mass");
+                return std::pair{total,moment/total};
+            };
+            const auto coarse=apron(129);
+            const auto fine=apron(257);
+            require(std::abs(coarse.first-fine.first)<.02 && std::abs(coarse.second-fine.second)<1.,
+                    "doubling the sampling density changed the runout on a fixed slope");
+        }
+
         // The two receiving faces must follow the true fall line, including
         // a 22.5 degree direction midway between cardinal and diagonal edges.
         const auto originalCliff=heights;
