@@ -2072,6 +2072,7 @@ void Editor::rememberGeneration(uint64_t state, const std::shared_ptr<const wb::
         cost += sizeof(*page) + page->layers.capacity()*sizeof(wb::GeneratedCreation::PaintTile::Layer) +
                 page->baseColors.capacity()*sizeof(uint32_t);
     cost += g->scatterMarks.size()*sizeof(wb::GeneratedCreation::MarkPage);
+    if (g->paintPrefix) cost += g->paintPrefix->bytes;
     for (const auto &grid : {g->fields.wet,g->fields.quick,g->fields.rank})
         if(grid)cost+=grid->capacity()*sizeof(float);
     for (const auto &s : g->scatterLists)

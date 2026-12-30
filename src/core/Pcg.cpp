@@ -199,6 +199,7 @@ QJsonArray pcgNodeCatalog() {
             for(int j=0;j<=lastPaletteGroup;++j)groups.append(paletteEntries({{"paletteGroup",j}}));
             auto item=a.last().toObject();
             item["palettes"]=groups;
+            item["labels"]=QJsonObject{{"blend","色样间混合比例"},{"patchSize","过渡斑块（格）"}};
             a.replace(a.size()-1,item);
         }
         if(type=="output_surface" || type=="output_scatter") {

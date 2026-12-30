@@ -15,6 +15,13 @@
 #include <QTimer>
 #include <atomic>
 #include <iostream>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <psapi.h>
+#endif
 #include <kddockwidgets/Config.h>
 #include <kddockwidgets/qtquick/Platform.h>
 
@@ -153,7 +160,18 @@ int benchmarkPolygon(Editor &editor, QQuickWindow *window, Viewport *view, const
                          {"present_ms",meshes.back()}, {"swapped_mesh",double(shown->mesh.load())},
                          {"swapped_source",double(shown->source.load())},
                          {"evaluated_columns",double(generated->evaluatedSurfaceColumns)},
+                         {"reused_layers",double(generated->reusedSurfaceLayers)},
+                         {"prefix_bytes",double(generated->paintPrefix ? generated->paintPrefix->bytes : 0)},
+                         {"scatter_samples",double(generated->sampledScatterColumns)},
+                         {"reused_objects",double(generated->reusedScatterObjects)},
                          {"scatter",int(generated->scatterPoints.size())}};
+        edit["local_usage_mib"]=metrics->localUsageBytes.load()/1048576.;
+        edit["upload_peak_kib"]=metrics->uploadPeakBytes.load()/1024.;
+#ifdef _WIN32
+        PROCESS_MEMORY_COUNTERS_EX mem{};
+        if(GetProcessMemoryInfo(GetCurrentProcess(),reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&mem),sizeof(mem)))
+            edit["private_mib"]=mem.PrivateUsage/1048576.;
+#endif
         edits.append(edit);
         std::cout << QJsonDocument(edit).toJson(QJsonDocument::Compact).constData() << std::endl;
     }

@@ -627,9 +627,10 @@ bool canReuseScatter(const World &w, const AssetPreset &before, const AssetPrese
 // The editor supplies the previous state only when the ground, resource
 // library and scene are unchanged. A changed scope must invalidate both its
 // old and its new extent, including deletion and the last enabled layer.
-static QRect volumeEditArea(const World &w, const CreationState &before) {
+static QRect volumeEditArea(const World &w, const CreationState &before, QString &singlePolygon) {
     const auto &after=w.creation;
-    if(before.graphs!=after.graphs || before.assets!=after.assets || before.presets!=after.presets ||
+    if(before.graphs!=after.graphs || before.mappings!=after.mappings ||
+       before.assets!=after.assets || before.presets!=after.presets ||
        before.roadNodes!=after.roadNodes || before.roadEdges!=after.roadEdges ||
        before.waterNodes!=after.waterNodes || before.waterEdges!=after.waterEdges ||
        before.riverProfiles!=after.riverProfiles || before.bedEdits!=after.bedEdits ||
@@ -641,13 +642,73 @@ static QRect volumeEditArea(const World &w, const CreationState &before) {
             dirty |= layerBounds(w,v).toAlignedRect().intersected(bounds);
     };
     const auto &left=before.volumes,&right=after.volumes;
+    size_t changes=0;
     for(size_t i=0;i<std::max(left.size(),right.size());++i) {
         if(i<left.size() && i<right.size() && left[i]==right[i])continue;
+        // A foundation can feed masks in *earlier* layers. A reorder can
+        // change which layers preceded this one, even on the same pages.
+        if(++changes==1 && left.size()==right.size() && left[i].id==right[i].id &&
+           left[i].priority==right[i].priority && !left[i].foundation && !right[i].foundation &&
+           left[i].scope=="polygon" && right[i].scope=="polygon" && right[i].visible && right[i].enabled)
+            singlePolygon=right[i].id;
+        else singlePolygon.clear();
         if(i<left.size())include(left[i]);
         if(i<right.size())include(right[i]);
     }
     return dirty;
 }
+
+namespace {
+// Reuse only an exact, complete stack before a single polygon. A frame can
+// contain holes, different layer depths, biome samples and PCG exclusions.
+// Copy on the way in and out so a cancelled edit cannot change an older world.
+template<class Visit> static void visitPaintPages(const World &w,const QRect &area,Visit visit) {
+    for(int z=area.top();z<=area.bottom();z+=64)
+        for(int x=area.left();x<=area.right();x+=64)
+            visit(GeneratedCreation::tileKey(x-w.originX,z-w.originZ));
+}
+
+static void savePaintPrefix(const World &w, GeneratedCreation &out, const QString &id, const QRect &area) {
+    using G=GeneratedCreation;
+    constexpr size_t limit=16u<<20;
+    size_t bytes=sizeof(G::PaintPrefix);
+    visitPaintPages(w,area,[&](int key) {
+        auto it=out.paint.find(key);
+        if(it!=out.paint.end()) {
+            const auto &tile=*it->second;
+            bytes+=sizeof(tile)+tile.baseColors.size()*sizeof(uint32_t)+tile.layers.size()*sizeof(G::PaintTile::Layer)+128;
+        }
+        if(out.scatterMarks.contains(key))bytes+=sizeof(G::MarkPage)+128;
+    });
+    if(bytes>limit)return;
+    auto copy=std::make_shared<G::PaintPrefix>();
+    copy->volume=id;
+    copy->area=area;
+    copy->bytes=bytes;
+    visitPaintPages(w,area,[&](int key) {
+        if(auto it=out.paint.find(key);it!=out.paint.end())
+            copy->paint.emplace(key,std::make_shared<G::PaintTile>(*it->second));
+        if(auto it=out.scatterMarks.find(key);it!=out.scatterMarks.end())
+            copy->marks.emplace(key,std::make_shared<G::MarkPage>(*it->second));
+    });
+    out.paintPrefix=std::move(copy);
+}
+
+static size_t restorePaintPrefix(const World &w,GeneratedCreation &out,const QRect &area) {
+    using G=GeneratedCreation;
+    const auto &base=*out.paintPrefix;
+    size_t layers=0;
+    visitPaintPages(w,area,[&](int key) {
+        if(auto it=base.paint.find(key);it!=base.paint.end()) {
+            layers+=it->second->layers.size();
+            out.paint.emplace(key,std::make_shared<G::PaintTile>(*it->second));
+        }
+        if(auto it=base.marks.find(key);it!=base.marks.end())
+            out.scatterMarks.emplace(key,std::make_shared<G::MarkPage>(*it->second));
+    });
+    return layers;
+}
+} // namespace
 std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &error,
                                                           const CreationProgress &progress,
                                                           bool reuseMaterials, bool reuseScatter, QRect terrainDirty,
@@ -680,9 +741,10 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
         if(n.type=="color_blocks")neighborRadius=std::max(neighborRadius,1+n.parameters["smoothRadius"].toInt());
     }
     QRect layerArea;
+    QString singlePolygon;
     if(previousLayers && w.generated && w.generated->procedural && w.generated->materialRuns &&
        w.generated->compositeMarks==composited && !w.generated->paint.empty() && w.generated->materialRuns->empty())
-        layerArea=volumeEditArea(w,*previousLayers);
+        layerArea=volumeEditArea(w,*previousLayers,singlePolygon);
     const bool layerEdit=!layerArea.isEmpty();
     out->compositeMarks=composited;
     if(layerEdit) {
@@ -1085,6 +1147,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
             out->geometryIdentity = std::make_shared<const char>(0);
             out->objectIdentity = std::make_shared<const char>(0);
             out->evaluatedSurfaceColumns = out->sampledScatterColumns = 0;
+            out->paintPrefix.reset();
+            out->reusedSurfaceLayers=0;
         } else {
             const auto cachedChannels=!terrainDirty.isEmpty() && w.generated ? w.generated->channels : nullptr;
             if (cachedChannels && cachedChannels->layer && cachedChannels->layer->matches(w)) {
@@ -1543,6 +1607,19 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                     if(!terrainDirty.intersects(tile))marks.emplace(key,page);
                 }
             }
+            // Bound work and retention even for a very large selected shape.
+            // An expanded or shifted footprint misses and captures fresh pages.
+            if(!layerEdit || !tiled || int64_t(terrainDirty.width())*terrainDirty.height()>64*4096)
+                singlePolygon.clear();
+            if(!singlePolygon.isEmpty()) {
+                const auto &last=w.generated->paintPrefix;
+                if(last && last->volume==singlePolygon && last->area.contains(terrainDirty)) {
+                    out->paintPrefix=last;
+                    out->reusedSurfaceLayers=restorePaintPrefix(w,*out,terrainDirty);
+                    paintLayers+=out->reusedSurfaceLayers;
+                    if(paintLayers>335544320ull) throw std::runtime_error("地表叠层超过 3.35 亿条，请减少重复输出");
+                }
+            }
             const auto markAt=[&](int x,int z) {
                 auto page=marks.find(GeneratedCreation::tileKey(x-w.originX,z-w.originZ));
                 return page==marks.end()?Mark{}:(*page->second)[GeneratedCreation::tileIndex(x-w.originX,z-w.originZ)];
@@ -1640,8 +1717,14 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 if (phase == 1 && replay.base)
                     for (const auto &r : replay.bounds)
                         if (!r.isEmpty() && r.intersects(scatterDirty)) replay.changed(w,r);
-                for (const auto &volume : ordered)
-                    if (volume.enabled && volume.visible) {
+                auto first=ordered.cbegin();
+                if(phase==0 && out->paintPrefix)
+                    first=std::find_if(first,ordered.cend(),[&](const auto &v){return v.id==singlePolygon;});
+                for(auto current=first;current!=ordered.cend();++current)
+                    if (current->enabled && current->visible) {
+                        const auto &volume=*current;
+                        if(phase==0 && !singlePolygon.isEmpty() && !out->paintPrefix && volume.id==singlePolygon)
+                            savePaintPrefix(w,*out,singlePolygon,terrainDirty);
                         auto graph = std::find_if(w.creation.graphs.begin(), w.creation.graphs.end(),
                                                   [&](auto &g) { return g.id == volume.graphId; });
                         if (graph == w.creation.graphs.end() || !graph->enabled)
@@ -2440,6 +2523,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                 auto replacePaint = [&](const auto &previous) {
                     auto next = std::make_shared<GeneratedCreation>(*previous);
                     next->paint = out->paint;
+                    next->paintPrefix.reset();
+                    next->reusedSurfaceLayers=0;
                     next->fields = out->fields;
                     next->scatterMarks = out->scatterMarks;
                     next->compositeMarks = out->compositeMarks;

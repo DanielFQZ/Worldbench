@@ -581,6 +581,17 @@ struct GeneratedCreation {
     using MarkPage=std::array<Mark,4096>;
     std::unordered_map<int,std::shared_ptr<MarkPage>> scatterMarks;
     bool compositeMarks=false;
+    // One transient snapshot just before the last polygon being edited.
+    // Only the affected paint pages are retained. Never persisted.
+    struct PaintPrefix {
+        QString volume;
+        QRect area;
+        PaintTiles paint;
+        std::unordered_map<int,std::shared_ptr<MarkPage>> marks;
+        size_t bytes=0;
+    };
+    std::shared_ptr<const PaintPrefix> paintPrefix;
+    uint64_t reusedSurfaceLayers=0;
     static int tileKey(int x,int z) {return (z>>6)*256+(x>>6);}
     static int tileIndex(int x,int z) {return (z&63)*64+(x&63);}
     const uint32_t *paintAt(int x,int y,int z) const {

@@ -59,6 +59,10 @@ WB.WorkbenchWindow {
             toneFor: block=>block==="minecraft:grass_block" ? "#749747" : "#858682"
             onPicked: index=>samplePalette.selected=index
         }
+        WB.MappingBlendHeading {
+            Layout.fillWidth: true
+            withinSwatch: true
+        }
         WB.MixtureSizeEditor {
             Layout.fillWidth: true
             sizeInBlocks: 14
@@ -66,7 +70,7 @@ WB.WorkbenchWindow {
         }
         WB.MappingOptions {
             Layout.fillWidth: true
-            parameters: ({metric:1,naturalOnly:false,smoothRadius:1,blend:0})
+            parameters: ({metric:1,naturalOnly:false,smoothRadius:1,blend:.25,patchSize:32})
             onEdited: (key,value)=>{
                 const next=Object.assign({},parameters)
                 next[key]=value

@@ -292,7 +292,11 @@ ColumnLayout {
         visible: root.assetMode
         Layout.fillWidth: true
         spacing: Theme.rowGap
-        Label { Layout.fillWidth: true; text: qsTr("混合材质"); color: Theme.secondary; elide: Text.ElideRight }
+        MappingBlendHeading {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            withinSwatch: true
+        }
         WorkbenchIconButton {
             objectName: "mappingAddMember"
             glyph: "partitionAdd"

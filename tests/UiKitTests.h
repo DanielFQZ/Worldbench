@@ -316,6 +316,16 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
               palettePanel->property("memberCount").toInt()==2,
               "add a weighted material to the current sample");
         auto *sizeEditor=palettePanel->findChild<QQuickItem *>("mappingMixtureSize");
+        auto *memberHelp=palettePanel->findChild<QQuickItem *>("mappingMemberHelp");
+        auto *choiceHelp=options->findChild<QQuickItem *>("mappingChoiceHelp");
+        auto *blendScale=options->findChild<QQuickItem *>("mapping_patchSize");
+        check(memberHelp && choiceHelp && memberHelp->isVisible() && choiceHelp->isVisible() &&
+              memberHelp->property("hint")!=choiceHelp->property("hint") && blendScale && !blendScale->isEnabled(),
+              "show distinct help for mixed blocks and swatches, disable unused scale at zero");
+        options->setProperty("parameters",QVariantMap{{"blend",.25},{"patchSize",32}});
+        QCoreApplication::processEvents();
+        check(blendScale->isEnabled() && blendScale->property("value").toInt()==32000,
+              "blending swatches enables the independent transition scale");
         check(sizeEditor && sizeEditor->isVisible() && !sizeEditor->property("value").toInt() &&
               QMetaObject::invokeMethod(sizeEditor,"valueEdited",Q_ARG(int,14),Q_ARG(bool,true)) &&
               !sizeEditor->property("value").toInt() &&

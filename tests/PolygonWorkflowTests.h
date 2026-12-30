@@ -75,7 +75,7 @@ static void polygonWorkflow(Editor &ed,QQuickWindow *window) {
         local.creation.volumes={ground,box,grove};
         check(local.rebuildCreation(why) && local.generated->fields.quick && !local.generated->scatterPoints.empty(),
               "build quick colour and exclusion fixture");
-        for(int step=0;step<4;++step) {
+        for(int step=0;step<10;++step) {
             auto saved=local.creation;
             const auto prior=local.generated;
             auto &v=local.creation.volumes[1];
@@ -83,26 +83,48 @@ static void polygonWorkflow(Editor &ed,QQuickWindow *window) {
             if(step==1){v.min.setX(12);v.max.setX(50);}
             if(step==2)v.enabled=false;
             if(step==3)v=box;
+            if(step==4)v.polygon[2].setY(.7);
+            if(step==5)v.max.setX(76); // Extend into a page that was never cached.
+            if(step==6)v.priority=-1;
+            if(step==7)v.foundation=true;
+            if(step==8){v=box;local.creation.volumes[2].name="Renamed grove";}
+            if(step==9)v.polygon[0].setX(.15);
             auto full=local;
+            if(step==4) {
+                check(!local.rebuildCreation(why,[](int percent,const QString &){return percent<70;},
+                                             false,false,{},&saved) && local.generated==prior,
+                      "cancelled paint never publishes partially restored pages");
+                why.clear();
+            }
             check(local.rebuildCreation(why,{},false,false,{},&saved) && full.rebuildCreation(why),
                   "evaluate local polygon and full scene");
-            check(local.generated->fields.quick==prior->fields.quick &&
-                  local.generated->paint.at(0)==prior->paint.at(0) &&
-                  local.generated->evaluatedSurfaceColumns<full.generated->evaluatedSurfaceColumns/2,
-                  "volume-only edit shares global catchment and untouched paint");
+            check(local.generated->fields.quick==prior->fields.quick,"volume edits keep the global catchment");
+            if(step==8)
+                check(local.generated->evaluatedSurfaceColumns==full.generated->evaluatedSurfaceColumns,
+                      "changing another scene-wide volume falls back to all paint pages");
+            else
+                check(local.generated->paint.at(0)==prior->paint.at(0) &&
+                      local.generated->evaluatedSurfaceColumns<full.generated->evaluatedSurfaceColumns/2,
+                      "local polygon edits reuse untouched paint");
+            if(step==1 || step==4)
+                check(local.generated->paintPrefix==prior->paintPrefix &&
+                      local.generated->reusedSurfaceLayers>0 && local.generated->evaluatedSurfaceColumns<4096,
+                      "repeat edits reuse only the underlying material stack");
+            if(step==5 || step==6 || step==7 || step==8)
+                check(!local.generated->reusedSurfaceLayers,"expanded footprint, reorder or foundation invalidates stack");
             check(local.generated->scatterPoints==full.generated->scatterPoints &&
                   local.generated->cells==full.generated->cells && local.generated->paint.size()==full.generated->paint.size(),
                   "moved exclusion restores vegetation exactly");
             for(const auto &[key, tile]:local.generated->paint) {
                 const auto &cold=full.generated->paint.at(key);
-                check(tile->baseColors==cold->baseColors && tile->layers==cold->layers && tile->heads==cold->heads,
+                check(tile->biomes==cold->biomes && tile->baseColors==cold->baseColors && tile->layers==cold->layers && tile->heads==cold->heads,
                       "restored page includes matching substrate, top and mapped colours");
             }
         }
         auto original=local.generated;
         local.heights.set(local.column(0,0),48);
         check(local.rebuildCreation(why,{},false,false,QRect(0,0,1,1)) &&
-              local.generated->fields.quick!=original->fields.quick &&
+              !local.generated->paintPrefix && local.generated->fields.quick!=original->fields.quick &&
               local.generated->evaluatedSurfaceColumns>=65536,"ground edits still invalidate global drainage");
     }
     const int mode = qEnvironmentVariableIntValue("WB_POLYGON_RENDERER");
@@ -488,53 +510,73 @@ static void polygonWorkflow(Editor &ed,QQuickWindow *window) {
                 check(QTest::qWaitFor([&]{return binding()==mappingId && !ed.commandBusy();},4000),
                       "mouse release on a real canvas node binds the palette");
                 if(!evidence.isEmpty())capture("mapping-mouse-bound");
+                QTest::qWait(260);
+                check(visible(pointer),"bound mapping remains in the library");
+                QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,center(visible(pointer)));
+                check(QTest::qWaitFor([&]{return visible("colorMappingEditor");},4000),
+                      "double clicking the card opens its real workspace");
                 search->setProperty("text","");
-                shelf->setProperty("expanded",expanded);
-                check(QMetaObject::invokeMethod(window,"closeTab",Q_ARG(QVariant,QVariant(activeGraph))),
-                      "return to the scene after the drop");
-                QTest::qWait(270);
-                settle();
-                QQmlComponent mappingPage(engine,QUrl("qrc:/ColorMappingEditor.qml"));
-                std::unique_ptr<QObject> mappingOwner(mappingPage.create(engine->rootContext()));
-                auto *mappingView=qobject_cast<QQuickItem *>(mappingOwner.get());
-                check(mappingView,"load the native mapping workspace");
-                mappingView->setParentItem(window->contentItem());
-                mappingView->setZ(11000);
-                mappingView->setSize({std::min(860.,double(window->width())),double(window->height())});
-                mappingView->setProperty("assetId",mappingId);
-                settle();
+                shelf->setProperty("expanded",false);
+                auto *mappingView=visible("colorMappingEditor");
+                check(mappingView->property("assetId").toString()==mappingId,"opened the dragged mapping");
+                auto mappingReady=[&] {
+                    check(QTest::qWaitFor([&]{return !ed.commandBusy() && !ed.meshBusy() && !ed.assetBusy();},30000),
+                          "settle mapping edit");
+                    QTest::qWait(150);
+                };
+                mappingReady();
                 auto *mappingColor=mappingView->findChild<QQuickItem *>("candidateColor");
                 auto *mappingList=mappingView->findChild<QQuickItem *>("mappingRows");
                 check(mappingColor && mappingColor->isVisible() && mappingList &&
                       mappingList->property("count").toInt()>1,"target colours and candidate block list");
                 mappingColor->setProperty("text","#875421");
                 check(QMetaObject::invokeMethod(mappingColor,"editingFinished"),"commit asset colour");
-                settle();
+                mappingReady();
                 check(ed.world().creation.mappings.back().parameters["candidates"].toArray()[0].toObject()["color"].toInt()==0x875421 &&
                       binding()==mappingId,"asset edit keeps the live link");
                 auto *assetPalette=mappingView->findChild<QQuickItem *>("assetPalette");
                 auto *patch=mappingView->findChild<QQuickItem *>("mappingMixtureSize");
                 check(assetPalette && patch && QMetaObject::invokeMethod(assetPalette,"setMember",
-                      Q_ARG(QVariant,QVariant(0)),Q_ARG(QVariant,QVariant("minecraft:stone")),Q_ARG(QVariant,QVariant(1))),
+                      Q_ARG(QVariant,QVariant(0)),Q_ARG(QVariant,QVariant("minecraft:tuff")),Q_ARG(QVariant,QVariant(1))),
                       "add a second block to a shared sample");
-                settle();
+                mappingReady();
                 check(patch->isVisible() && QMetaObject::invokeMethod(patch,"valueEdited",Q_ARG(int,14),Q_ARG(bool,false)),
                       "set shared mixture scale");
-                settle();
+                mappingReady();
                 check(ed.world().creation.mappings.back().parameters["candidates"].toArray()[0].toObject()["mixtureSize"].toInt()==14,
                       "commit a world-space material patch");
-                ed.undo();settle();
-                ed.undo();settle();
+                auto *advanced=mappingView->findChild<QQuickItem *>("mappingAdvanced");
+                check(advanced && QMetaObject::invokeMethod(advanced,"click"),"inspect blend options in the active asset");
+                mappingReady();
+                auto *blend=mappingView->findChild<QQuickItem *>("mapping_blend");
+                auto *transition=mappingView->findChild<QQuickItem *>("mapping_patchSize");
+                check(blend && transition && blend->isVisible() && QMetaObject::invokeMethod(blend,"valueEdited",
+                      Q_ARG(int,375),Q_ARG(bool,false)),"change blend between swatches");
+                mappingReady();
+                check(transition->isEnabled() && QMetaObject::invokeMethod(transition,"valueEdited",
+                      Q_ARG(int,32000),Q_ARG(bool,false)),"change transition size");
+                mappingReady();
+                const auto shared=ed.world().creation.mappings.back().parameters;
+                check(shared["blend"].toDouble()==.375 && shared["patchSize"].toInt()==32 &&
+                      shared["candidates"].toArray()[0].toObject()["mixtureSize"].toInt()==14,
+                      "changing transitions preserves a swatch's internal patches");
+                if(!evidence.isEmpty())capture("mapping-two-scales");
+                for(int i=0;i<4;++i){ed.undo();mappingReady();}
                 auto *down=mappingView->findChild<QQuickItem *>("mappingMoveDown");
                 check(down && QMetaObject::invokeMethod(down,"click"),"change first match ordering");
-                settle();
+                mappingReady();
                 check(ed.world().creation.mappings.back().parameters["candidates"].toArray()[1].toObject()["color"].toInt()==0x875421,
                       "swatch moves with its block");
                 mappingView->setSize({342,double(window->height())});
-                settle();
+                mappingReady();
                 check(mappingColor->width()>20 && mappingView->property("narrow").toBool(),"narrow mapping workspace");
                 if(!evidence.isEmpty())capture("mapping-narrow");
-                mappingOwner.reset();
+                check(QMetaObject::invokeMethod(window,"closeTab",Q_ARG(QVariant,QVariant(mappingId))) &&
+                      QMetaObject::invokeMethod(window,"closeTab",Q_ARG(QVariant,QVariant(activeGraph))),
+                      "return to scene after editing the mapping");
+                shelf->setProperty("expanded",expanded);
+                QTest::qWait(270);
+                settle();
                 graph->setVisible(false);
                 for(int i=0;i<5;++i){ed.undo();settle();}
                 check(ed.world().creation==beforePalette,"undo creation, links, colour and order atomically");

@@ -36,50 +36,66 @@ ColumnLayout {
         currentIndex: root.parameters.smoothRadius ?? 0
         onActivated: i => root.edited("smoothRadius",i)
     }
-    Repeater {
-        model: [
-            {key:"wpStrength", title:qsTr("邻格占比"), start:.3, high:1, enabled:!!root.parameters.wpOrder && root.parameters.smoothRadius===1},
-            {key:"preserveSlope", title:qsTr("保留原色坡角（度）"), start:32, high:90, enabled:!!root.parameters.smoothRadius},
-            {key:"blend", title:qsTr("混合比例"), start:0, high:1, enabled:true},
-            {key:"patchSize", title:qsTr("斑块大小（格）"), start:6, high:65536, enabled:true},
-            {key:"seed", title:qsTr("随机种子"), start:37, high:100000, enabled:true}
-        ]
-        delegate: RowLayout {
-            id: line
-            required property var modelData
+    component OptionRow: RowLayout {
+        id: line
+        required property string key
+        required property string title
+        required property real high
+        property real fallback: 0
+        Layout.fillWidth: true
+        spacing: Theme.rowGap
+        Label {
             Layout.fillWidth: true
-            visible: modelData.enabled
-            Label {
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                wrapMode: Text.Wrap
-                color: Theme.secondary
-                text: line.modelData.title
+            Layout.minimumWidth: 0
+            wrapMode: Text.Wrap
+            color: Theme.secondary
+            text: line.title
+        }
+        WorkbenchSpinBox {
+            objectName: "mapping_" + line.key
+            Layout.preferredWidth: 125
+            Layout.minimumWidth: 80
+            Layout.maximumWidth: 134
+            Layout.fillWidth: true
+            compact: width < 100
+            variableDrag: true
+            enabled: line.key!=="patchSize" || (root.parameters.blend ?? 0)>0
+            readonly property int unit: line.key==="seed" ? 1 : 1000
+            readonly property int original: Math.round((root.parameters[line.key] ?? line.fallback)*unit)
+            from: line.key==="seed" ? -100000 : 0
+            to: line.high*unit
+            value: original
+            stepSize: unit===1 ? 1 : line.high===1 ? 10 : 1000
+            dragStep: stepSize
+            textFromValue: n => String(n/unit)
+            valueFromText: s => {
+                const num = Arithmetic.calculate(s)
+                return isFinite(num) ? Math.round(num*unit) : value
             }
-            WorkbenchSpinBox {
-                objectName: "mapping_" + line.modelData.key
-                Layout.preferredWidth: 125
-                Layout.minimumWidth: 80
-                Layout.maximumWidth: 134
-                Layout.fillWidth: true
-                compact: width < 100
-                variableDrag: true
-                readonly property int unit: line.modelData.key==="seed" ? 1 : 1000
-                readonly property int original: Math.round((root.parameters[line.modelData.key] ?? line.modelData.start)*unit)
-                from: line.modelData.key==="seed" ? -100000 : 0
-                to: line.modelData.high*unit
-                value: original
-                stepSize: unit===1 ? 1 : line.modelData.high===1 ? 10 : 1000
-                dragStep: stepSize
-                textFromValue: n => String(n/unit)
-                valueFromText: s => {
-                    const num = Arithmetic.calculate(s)
-                    return isFinite(num) ? Math.round(num*unit) : value
-                }
-                function apply(n) { if (n!==original) root.edited(line.modelData.key,n/unit) }
-                onValueEdited: (n,preview) => { if (!preview) apply(n) }
-                onScrubFinished: cancelled => { if (!cancelled) apply(value) }
-            }
+            function apply(n) { if (n!==original) root.edited(line.key,n/unit) }
+            onValueEdited: (n,preview) => { if (!preview) apply(n) }
+            onScrubFinished: cancelled => { if (!cancelled) apply(value) }
         }
     }
+    OptionRow {
+        key: "wpStrength"
+        title: qsTr("邻格占比")
+        fallback: .3
+        high: 1
+        visible: !!root.parameters.wpOrder && root.parameters.smoothRadius===1
+    }
+    OptionRow {
+        key: "preserveSlope"
+        title: qsTr("保留原色坡角（度）")
+        fallback: 32
+        high: 90
+        visible: !!root.parameters.smoothRadius
+    }
+    MappingBlendHeading {
+        Layout.fillWidth: true
+        withinSwatch: false
+    }
+    OptionRow { key: "blend"; title: qsTr("混合比例"); high: 1 }
+    OptionRow { key: "patchSize"; title: qsTr("过渡斑块（格）"); fallback: 6; high: 65536 }
+    OptionRow { key: "seed"; title: qsTr("随机种子"); fallback: 37; high: 100000 }
 }

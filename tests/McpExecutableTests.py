@@ -795,11 +795,17 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             for target in [first_target,second_target]:surface_edit("bindMapping",dict(target,id=key))
             check(len(linked(key))==2 and all(p["uiX"]==214 for p in linked(key)),"two shared colour nodes keep layout")
             original_rules=mapping_info(key)["parameters"]
-            edit=dict(original_rules,candidates=[dict(block="minecraft:oak_log[axis=x]",color=0x9c602e),
+            edit=dict(original_rules,blend=.375,patchSize=32,candidates=[dict(block="minecraft:oak_log[axis=x]",color=0x9c602e),
                 dict(block="minecraft:stone",color=0x91a2ab,mixtureSize=14,mixture=[dict(block="minecraft:tuff",weight=2),
                      dict(block="minecraft:stone",weight=3)])])
             surface_edit("editMapping",dict(id=key,parameters=edit))
-            check(all(p["candidates"]==edit["candidates"] for p in linked(key)),"shared candidates, mixture and axis")
+            check(all(p["candidates"]==edit["candidates"] and p["blend"]==.375 and p["patchSize"]==32
+                      for p in linked(key)),"shared candidates, mixture size, independent transitions and axis")
+            surface_edit("editMapping",dict(id=key,parameters=dict(edit,blend=0)))
+            check(all(p["blend"]==0 and p["patchSize"]==32 and p["candidates"][1]["mixtureSize"]==14
+                      for p in linked(key)),"zero blend preserves both independent patch sizes")
+            mutate("undo")
+            check(mapping_info(key)["parameters"]==edit,"undo only the change to swatch blending")
             mutate("undo")
             check(mapping_info(key)["parameters"]==original_rules,"undo entire asset transaction")
             mutate("redo")

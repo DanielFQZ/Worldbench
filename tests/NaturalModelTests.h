@@ -90,6 +90,42 @@ inline void checkWeatherPartitions() {
     tiled.generated.reset();
     require(tiled.rebuildCreation(error) && tiled.generated->paint.size()==8,"gorge crosses eight material pages");
     compare(whole);
+
+    // An author may also split already baked maps into distinct assets.
+    // Keep the endpoint at x=0 in each half. Each instance must sample its
+    // own crop even when they have a common source and touch on a page edge.
+    const auto source=tiled.heights.instances.front();
+    auto half=[&](int start) {
+        auto crop=[&](const TerrainInstance::Image &input) {
+            auto out=std::make_shared<HeightmapData>();
+            out->width=(input->width+1)/2;
+            out->depth=input->depth;
+            for(int z=0;z<input->depth;++z) {
+                const auto row=input->values.begin()+z*input->width+start*(out->width-1);
+                out->values.insert(out->values.end(),row,row+out->width);
+            }
+            out->buildBounds();
+            return out;
+        };
+        TerrainInstance part;
+        part.id=start?"east":"west";part.librarySourceId=source.id;
+        part.x=source.x+start*128;part.z=source.z;
+        part.width=part.depth=129;part.low=source.low;part.high=source.high;part.feather=0;
+        part.image=part.original=crop(source.image);
+        for(int k=5;k<9;++k)part.material[k]=crop(source.material[k]);
+        return part;
+    };
+    auto joined=tiled;
+    joined.heights.instances={half(0),half(1)};
+    joined.refreshTerrainCells();
+    joined.generated.reset();
+    require(joined.rebuildCreation(error),"render adjoining terrain crops");
+    compare(joined);
+    auto &west=joined.heights.instances.front();
+    west.y=7;
+    require(joined.height(-1,0)==whole.height(-1,0)+7 && joined.height(1,0)==whole.height(1,0),
+            "changing one cropped instance also moved the other");
+
     for(int x:{-1,0})tiled.heights.set(tiled.column(x,0),tiled.height(x,0)+4);
     auto full=tiled;
     full.generated.reset();
