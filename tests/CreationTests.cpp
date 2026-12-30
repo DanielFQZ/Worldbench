@@ -334,6 +334,38 @@ int main(int argc, char **argv) {
                 for(int z=-64;z<64;++z)for(int x=-64;x<64;++x)result.push_back(world.block(x,24,z));
                 return result;
             };
+            // One explicit material, independent of nearest-colour competition.
+            QJsonObject swatch=nearRed;
+            swatch["mixture"]=QJsonArray{QJsonObject{{"block","minecraft:stone"},{"weight",2}},
+                                            QJsonObject{{"block","minecraft:dirt"},{"weight",1}}};
+            auto mixture=[&](int size) {
+                if(size>=0)swatch["mixtureSize"]=size;
+                params["candidates"]=QJsonArray{swatch};
+                return renderPalette(0);
+            };
+            auto edges=[](const auto &blocks,int stride) {
+                int changes=0;
+                for(int i=stride;i<128*128;++i)if(stride==128 || i%128)
+                    changes+=blocks[i]!=blocks[i-stride];
+                return changes;
+            };
+            const auto dots=mixture(-1);
+            check(mixture(0)==dots && mixture(1)==dots,"old member seed retained without clustering");
+            const auto patches=mixture(12);
+            check(patches==mixture(12) && patches!=dots,"stable member patches");
+            const int n=int(std::count(patches.begin(),patches.end(),Dirt));
+            check(n>2500 && n<9000 && edges(patches,1)*4<edges(dots,1) &&
+                  edges(patches,128)*4<edges(dots,128),"coherent weighted mixtures on both world axes");
+            params["seed"]=72;
+            check(mixture(12)!=patches,"mixture field follows mapping seed");
+            params["seed"]=71;
+            for(double bad:{-1.,1.5,65537.}) {
+                swatch["mixtureSize"]=bad;
+                params["candidates"]=QJsonArray{swatch};
+                check(!validateCreation(world.creation,error),"invalid member size rejected");
+                error.clear();
+            }
+            params["candidates"]=QJsonArray{nearRed,red,blue};
             const auto pure=renderPalette(0);
             check(std::count(pure.begin(),pure.end(),Grass)==16384 && pure==renderPalette(.000001),
                   "low blend approaches nearest colour without a random jump");

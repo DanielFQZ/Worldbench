@@ -676,9 +676,33 @@ bool filters(const QString &type,const Op &o) {
         const double step=o.num("stepHeight")>0?std::max(.0001,o.num("stepHeight")):1./std::clamp(o.num("steps",9),1.,256.);
         const double variation=unit(o.num("variation")),plateau=std::clamp(o.num("plateau"),-.49,.49);
         const double soft=unit(o.num("softness"));
+        const double ratio=std::clamp(o.num("lacunarity",2),1.,4.);
+        const bool ledge=o.num("profile")==1;
+        // Bend the ramp inside each band. Neutral softness leaves every
+        // height untouched. A wider plateau strengthens either orientation.
+        const double bend=std::abs(1.-2.*soft)*std::exp2(2.*plateau);
+        const double power=soft<=.5 ? 1.+bend : 1./(1.+bend);
+        std::array<double,8> frequencies{1.};
+        for(int i=1;i<layers;++i)frequencies[i]=frequencies[i-1]*ratio;
+        // Anchor new ledges in the sampled world. One nominal vertical
+        // interval sets the horizontal scale, independent of tile size.
+        const double wavelength=ledge?std::max(1.,step*std::abs(o.rise)):extent*step;
         o.map([&](int k,int,int,double u,double v,double h) {
             double level=step/std::exp2(2*unit(readAt(density,k,.5)) - 1);
-            const double disturbance=variation?(perlin2D(u*lx/(extent*step),v*lz/(extent*step),seed)-.5)*variation:0;
+            const double px=u*lx+(ledge?o.sampleX:0.),pz=v*lz+(ledge?o.sampleZ:0.);
+            const double disturbance=variation?(perlin2D(px/wavelength,pz/wavelength,seed)-.5)*variation:0;
+            if(ledge) {
+                // Compose fine relief into the coarse faces. Moving a band
+                // boundary shifts its phase, never the elevation datum.
+                if(power==1.)return h;
+                for(int i=layers-1;i>=0;--i) {
+                    const double width=level/frequencies[i];
+                    const double band=h/width+disturbance;
+                    const double fraction=band-std::floor(band);
+                    h+=width*(std::pow(fraction,power)-fraction);
+                }
+                return h;
+            }
             double value=0,weight=1,total=0;
             for(int i=0;i<layers;++i) {
                 const double t=h/level+disturbance,base=std::floor(t);
@@ -686,7 +710,7 @@ bool filters(const QString &type,const Op &o) {
                 const double ramp=soft?ease(d/soft+.5):double(d>=0.);
                 value+=weight*level*(base+ramp);
                 total+=weight;
-                weight*=.5;level*=.5;
+                weight*=.5;level/=ratio;
             }
             return value/total;
         });

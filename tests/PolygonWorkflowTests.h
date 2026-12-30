@@ -447,13 +447,53 @@ static void polygonWorkflow(Editor &ed,QQuickWindow *window) {
                 check(unbind && QMetaObject::invokeMethod(unbind,"click"),"detach to editable embedded table");
                 settle();
                 check(binding().isEmpty() && palette->isVisible(),"inline palette remains editable");
-                auto *inspector=graph->findChild<QQuickItem *>("pcgInspector");
-                check(inspector,"mapping drop inspector");
-                const auto target=inspector->mapToGlobal({10,30});
-                check(QMetaObject::invokeMethod(graph,"dropMapping",Q_ARG(QVariant,QVariant(mappingId)),
-                      Q_ARG(QVariant,QVariant(target))),"drop project mapping into node inspector");
+                // Exercise the actual shelf grab and canvas hit test. A direct
+                // invocation of dropMapping does not test editor wiring or DPI.
+                graph->setVisible(false);
+                check(QMetaObject::invokeMethod(window,"openAsset",Q_ARG(QVariant,QVariant(activeGraph))),
+                      "open material in the main tab");
+                auto findVisible=[](auto &&self,QQuickItem *item,const QString &name)->QQuickItem * {
+                    if(!item || !item->isVisible())return nullptr;
+                    if(item->objectName()==name)return item;
+                    for(auto *child:item->childItems())if(auto *hit=self(self,child,name))return hit;
+                    return nullptr;
+                };
+                auto visible=[&](const QString &key){return findVisible(findVisible,window->contentItem(),key);};
+                auto *shelf=visible("assetShelf");
+                check(shelf,"asset shelf visible alongside graph");
+                const bool expanded=shelf->property("expanded").toBool();
+                shelf->setProperty("expanded",true);
+                QTest::qWait(300);
+                auto *search=visible("assetShelfSearch");
+                check(search,"asset shelf search visible");
+                search->setProperty("text","Cliff palette");
+                const auto pointer="libraryPointer-"+mappingId;
+                check(QTest::qWaitFor([&]{return visible(pointer) && visible("pcgNode_match");},3000),
+                      "find palette card and colour-to-block node");
+                auto *canvas=visible("pcgCanvas");
+                check(canvas && QMetaObject::invokeMethod(canvas,"frame",Q_ARG(QVariant,QVariant(false))),
+                      "frame active material");
+                QTest::qWait(350);
+                auto center=[](QQuickItem *item){return item->mapToScene(item->boundingRect().center()).toPoint();};
+                const QPoint from=center(visible(pointer)),to=center(visible("pcgNode_match"));
+                check(canvas->contains(canvas->mapFromScene(to)) && QLineF(from,to).length()>24,
+                      "drag target inside the canvas");
+                QTest::mouseMove(window,from);
+                QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,from);
+                for(int i=1;i<=12;++i)QTest::mouseMove(window,from+(to-from)*i/12,15);
+                const bool grabbed=shelf->property("dragActive").toBool() && binding().isEmpty();
+                if(!evidence.isEmpty())capture("mapping-mouse-drag");
+                QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,to);
+                check(grabbed && !shelf->property("dragActive").toBool(),"asset pointer grab and release");
+                check(QTest::qWaitFor([&]{return binding()==mappingId && !ed.commandBusy();},4000),
+                      "mouse release on a real canvas node binds the palette");
+                if(!evidence.isEmpty())capture("mapping-mouse-bound");
+                search->setProperty("text","");
+                shelf->setProperty("expanded",expanded);
+                check(QMetaObject::invokeMethod(window,"closeTab",Q_ARG(QVariant,QVariant(activeGraph))),
+                      "return to the scene after the drop");
+                QTest::qWait(270);
                 settle();
-                check(binding()==mappingId,"dropped mapping restored the shared reference");
                 QQmlComponent mappingPage(engine,QUrl("qrc:/ColorMappingEditor.qml"));
                 std::unique_ptr<QObject> mappingOwner(mappingPage.create(engine->rootContext()));
                 auto *mappingView=qobject_cast<QQuickItem *>(mappingOwner.get());
@@ -472,6 +512,19 @@ static void polygonWorkflow(Editor &ed,QQuickWindow *window) {
                 settle();
                 check(ed.world().creation.mappings.back().parameters["candidates"].toArray()[0].toObject()["color"].toInt()==0x875421 &&
                       binding()==mappingId,"asset edit keeps the live link");
+                auto *assetPalette=mappingView->findChild<QQuickItem *>("assetPalette");
+                auto *patch=mappingView->findChild<QQuickItem *>("mappingMixtureSize");
+                check(assetPalette && patch && QMetaObject::invokeMethod(assetPalette,"setMember",
+                      Q_ARG(QVariant,QVariant(0)),Q_ARG(QVariant,QVariant("minecraft:stone")),Q_ARG(QVariant,QVariant(1))),
+                      "add a second block to a shared sample");
+                settle();
+                check(patch->isVisible() && QMetaObject::invokeMethod(patch,"valueEdited",Q_ARG(int,14),Q_ARG(bool,false)),
+                      "set shared mixture scale");
+                settle();
+                check(ed.world().creation.mappings.back().parameters["candidates"].toArray()[0].toObject()["mixtureSize"].toInt()==14,
+                      "commit a world-space material patch");
+                ed.undo();settle();
+                ed.undo();settle();
                 auto *down=mappingView->findChild<QQuickItem *>("mappingMoveDown");
                 check(down && QMetaObject::invokeMethod(down,"click"),"change first match ordering");
                 settle();

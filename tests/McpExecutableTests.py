@@ -796,7 +796,7 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             check(len(linked(key))==2 and all(p["uiX"]==214 for p in linked(key)),"two shared colour nodes keep layout")
             original_rules=mapping_info(key)["parameters"]
             edit=dict(original_rules,candidates=[dict(block="minecraft:oak_log[axis=x]",color=0x9c602e),
-                dict(block="minecraft:stone",color=0x91a2ab,mixture=[dict(block="minecraft:tuff",weight=2),
+                dict(block="minecraft:stone",color=0x91a2ab,mixtureSize=14,mixture=[dict(block="minecraft:tuff",weight=2),
                      dict(block="minecraft:stone",weight=3)])])
             surface_edit("editMapping",dict(id=key,parameters=edit))
             check(all(p["candidates"]==edit["candidates"] for p in linked(key)),"shared candidates, mixture and axis")
@@ -805,6 +805,8 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             mutate("redo")
             revision=ready()["revision"]
             surface_edit("editMapping",dict(id=key,parameters=dict(edit,candidates=[])),True)
+            invalid=dict(edit["candidates"][1],mixtureSize=-7)
+            surface_edit("editMapping",dict(id=key,parameters=dict(edit,candidates=[invalid])),True)
             surface_edit("bindMapping",dict(first_target,id="missing-palette"),True)
             command("library_delete",True,id=key)
             check(ready()["revision"]==revision and len(linked(key))==2,"invalid edits and referenced deletion are atomic")

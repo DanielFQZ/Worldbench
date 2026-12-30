@@ -64,7 +64,7 @@ QJsonArray catalog() {
         "沿控制点绘制白色带状范围。在节点预览中拖动路径，可用于限定河道或山脊。",
         {},{{"points",points},{"radius",.075},{"softness",.8}});
     add("terrace","阶地","塑形",
-        "把连续坡面切成多级台地。级数决定平台数量，柔和度控制台阶边缘。",
+        "平顶阶地形成平台。单侧坡台保留缓坡与陡坎，柔和度 0.5 为原坡，频率倍率控制相邻两层的级数比。",
         {"value","mask"},{{"steps",9},{"softness",.25},{"plateau",0},{"stepHeight",0},{"variation",0},{"seed",42}});
     add("displace","位移扭曲","塑形",
         "按引导图的明暗沿指定方向扭曲输入。接入分形噪声可打破笔直边缘。",
@@ -208,7 +208,8 @@ QJsonArray catalog() {
            {"units",QJsonArray{"标准图幅","世界格","像素"}}});
     extend({"blur"},{{"units",1}},{},{{"blurMode",QJsonArray{"二维高斯","方向性","保边","多尺度"}},
            {"units",QJsonArray{"标准图幅","世界格","像素"}}});
-    extend({"terrace"},{{"layers",1}},{"density"});
+    extend({"terrace"},{{"layers",1},{"profile",0},{"lacunarity",2}},{"density"},
+           {{"profile",QJsonArray{"平顶阶地","单侧坡台"}}});
     extend({"strata"},{{"layers",3}});
     extend({"coast"},{{"beachWidth",.05},{"landWidth",.09}});
     extend({"addnoise"},{{"noiseMode",0},{"positive",0}},{},{{"noiseMode",QJsonArray{"柏林","白噪声"}}});
@@ -781,6 +782,10 @@ QJsonObject terrainDependencies(const QString &type,const QJsonObject &p,const Q
     if(scalar.contains(type) || (type=="terrace" && p.value("variation").toDouble()==0.))return key;
     auto add=[&](const char *k){key[k]=s.value(k);};
     if(type!="worldheight"){add("lx");add("lz");}
+    if(type=="terrace" && p.value("profile").toInt()==1) {
+        add("sampleX");add("sampleZ");add("rise");
+        return key;
+    }
     if(type=="perlin" || type=="fractal" || type=="ridge" || type=="voronoi" || type=="radial") {
         add("sampleX");add("sampleZ");
         return key;

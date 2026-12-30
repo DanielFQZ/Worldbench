@@ -1,4 +1,11 @@
 {
+    "平顶阶地": "Flat steps",
+    "单侧坡台": "Sloping ledges",
+    "平顶阶地形成平台。单侧坡台保留缓坡与陡坎，柔和度 0.5 为原坡，频率倍率控制相邻两层的级数比。": "Flat steps form plateaus. Sloping ledges retain gentle slopes and steep rims. Softness 0.5 preserves the original slope. Frequency ratio sets the step count ratio between layers.",
+    "阶地剖面或频率倍率无效": "Invalid terrace profile or frequency ratio",
+    "混合材质的成片大小应为 0 至 65536 格的整数": "Mixture patch size must be a whole number from 0 to 65536 blocks",
+    "成片大小（格）": "Patch size (blocks)",
+    "只影响当前色样的混合方块。0 或 1 逐格混合，更大的值形成连续斑块。": "Applies only to the mixed blocks in this swatch. Use 0 or 1 for individual blocks and larger values for continuous patches.",
   "code": "en",
   "name": "English",
   "translations": {

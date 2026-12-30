@@ -61,6 +61,7 @@
 <file alias="PaletteRulePicker.qml">qml/Worldbench/UI/PaletteRulePicker.qml</file>
 <file alias="MappingSamples.qml">qml/Worldbench/UI/MappingSamples.qml</file>
 <file alias="MappingOptions.qml">qml/Worldbench/UI/MappingOptions.qml</file>
+<file alias="MixtureSizeEditor.qml">qml/Worldbench/UI/MixtureSizeEditor.qml</file>
 <file alias="PaletteSourceBar.qml">qml/Worldbench/UI/PaletteSourceBar.qml</file>
 <file alias="BlockPaletteEditor.qml">qml/Worldbench/UI/BlockPaletteEditor.qml</file>
 <file alias="AssetLinkBar.qml">qml/Worldbench/UI/AssetLinkBar.qml</file>

@@ -87,7 +87,10 @@ ColumnLayout {
         }
         if (!parts.length) return
         row.block = parts[0].block
-        if (parts.length === 1) delete row.mixture
+        if (parts.length === 1) {
+            delete row.mixture
+            delete row.mixtureSize
+        }
         else row.mixture = parts
         replaceRow(row)
     }
@@ -297,6 +300,17 @@ ColumnLayout {
             enabled: root.members.length < 32
             focusPolicy: Qt.StrongFocus
             onClicked: root.pickRequested(root.members.length)
+        }
+    }
+    MixtureSizeEditor {
+        Layout.fillWidth: true
+        visible: root.assetMode && root.members.length > 1
+        sizeInBlocks: root.entry.mixtureSize ?? 0
+        onEdited: n => {
+            const row = Object.assign({}, root.entry)
+            if (n) row.mixtureSize = n
+            else delete row.mixtureSize
+            root.replaceRow(row)
         }
     }
     Repeater {

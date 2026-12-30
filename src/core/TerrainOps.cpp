@@ -135,6 +135,8 @@ bool validateParams(const QString &type,QJsonObject &p,QString &error) {
        !range("firstAmplitude",0,4) || !range("steepness",0,1) || !range("elevation",0,1) ||
        !range("detailPower",0,1) || !range("detailGain",0,1) || !range("detailOffset",0,1) ||
        !range("leadIn",0,10,true)))return reject("柏林噪波的风格、首层或细节参数超出范围");
+    if(type=="terrace" && (!range("profile",0,1,true) || !range("lacunarity",1,4)))
+        return reject("阶地剖面或频率倍率无效");
     if(type=="erode" && (!range("featureScale",0,4096) || !range("soilScour",-1,1) ||
        !range("maskStrength",0,16) || !range("field",0,7,true)))return reject("侵蚀尺度、冲刷或蒙版参数超出范围");
     if(type=="weather" && (!range("massBalance",-1,1) || !range("talusScour",0,256) ||

@@ -309,6 +309,9 @@ static bool compileGraphDepth(const PcgGraph &g, PcgPlan &plan, QString &error, 
                    weight.toDouble()<0 || weight.toDouble()>1e9))
                     return fail("输出候选权重须为非负有限数值");
                 const auto mix=row.value("mixture");
+                if(row.contains("mixtureSize") && (!mix.isArray() || row["mixtureSize"].toInt(-1)<0 ||
+                   row["mixtureSize"].toInt()>65536))
+                    return fail("混合材质的成片大小应为 0 至 65536 格的整数");
                 if(!mix.isUndefined()) {
                     if(!mix.isArray() || mix.toArray().isEmpty() || mix.toArray().size()>32)
                         return fail("混合材质需要 1 至 32 个方块");

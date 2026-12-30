@@ -59,6 +59,11 @@ WB.WorkbenchWindow {
             toneFor: block=>block==="minecraft:grass_block" ? "#749747" : "#858682"
             onPicked: index=>samplePalette.selected=index
         }
+        WB.MixtureSizeEditor {
+            Layout.fillWidth: true
+            sizeInBlocks: 14
+            onEdited: n => sizeInBlocks=n
+        }
         WB.MappingOptions {
             Layout.fillWidth: true
             parameters: ({metric:1,naturalOnly:false,smoothRadius:1,blend:0})

@@ -127,6 +127,51 @@ inline void filterModelChecks() {
     require(out==source,"collinear knots stay linear");
     run("terrace",{{"steps",4},{"softness",0}});
     require(out[1]==0 && out[7]==.25f && out[16]==.5f,"uniform steps keep plateau centers");
+    {
+        const auto old=out;
+        QJsonObject ledge{{"steps",4},{"softness",0},{"lacunarity",2},{"profile",0}};
+        run("terrace",ledge);
+        require(out==old,"old terrace graphs retain their original step profile");
+        ledge["profile"]=1;
+        run("terrace",ledge);
+        require(close(out[4],.0625)&&close(out[8],.25)&&out[7]>out[6]&&out[1]>0,
+                "a ledge has a sloping floor and returns to its band edge");
+        ledge["layers"]=2;
+        run("terrace",ledge);
+        require(close(out[2],.00390625)&&close(out[8],.25),"small ledges follow the larger slope");
+        ledge["lacunarity"]=1.5;
+        run("terrace",ledge);
+        require(!close(out[2],.00390625)&&std::is_sorted(out.begin(),out.begin()+w),
+                "frequency spacing changes the relief without inverting the slope");
+        ledge["softness"]=.5;
+        ledge["layers"]=8;
+        ledge["variation"]=.8;
+        run("terrace",ledge);
+        require(out==source,"neutral ledges do not introduce a phase-dependent elevation offset");
+        ledge["softness"]=.25;
+        isolation=&mask;
+        std::fill(mask.begin(),mask.end(),0);
+        run("terrace",ledge);
+        require(out==source,"the outer isolation mask also applies to sloping ledges");
+        isolation=nullptr;
+        fill(.35f);
+        o.sampleX=-7;
+        run("terrace",ledge);
+        const auto left=out;
+        o.sampleX+=(w-1)*o.dx;
+        run("terrace",ledge);
+        require(out!=left,"ledge disturbance follows the sampling origin");
+        for(int z=0;z<h;z++)
+            require(out[z*w]==left[z*w+w-1],"world-space ledges agree at adjacent sample boundaries");
+        o.sampleX=0;
+        source=original;
+        ledge["lacunarity"]=.25;
+        QString reason;
+        require(!validateParams("terrace",ledge,reason),"reject unsupported frequency spacing");
+        ledge["lacunarity"]=2;
+        ledge["profile"]=.5;
+        require(!validateParams("terrace",ledge,reason),"reject fractional terrace profiles");
+    }
     run("ramp",{{"period",.5},{"offset",.125},{"skew",.5}});
     require(out[0]==out[16] && out[0]==.5f,"negative ramp offset wraps");
     run("chance",{{"density",0}});

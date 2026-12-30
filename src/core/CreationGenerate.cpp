@@ -95,7 +95,7 @@ double random01(int x, int z, uint32_t seed) {
 }
 // Use world coordinates for both the smooth density field and the grid.
 // Changing the extent of a volume must not move any of its retained points.
-double patchField(int x,int z,double size,uint32_t seed) {
+double patchField(double x,double z,double size,uint32_t seed) {
     double u=x/std::max(1.,size),v=z/std::max(1.,size);
     int i=int(std::floor(u)),j=int(std::floor(v));
     auto fade=[](double f){return f*f*(3-2*f);};
@@ -106,8 +106,8 @@ double patchField(int x,int z,double size,uint32_t seed) {
 // Map a continuous patch field to an approximately uniform probability.
 // Interpolation narrows its distribution between lattice points. Compensate
 // for that variance so changing the scale does not erase rare accents.
-double patchProbability(int x,int z,double size,uint32_t seed) {
-    if(size<=1.)return random01(x,z,seed);
+double patchProbability(double x,double z,double size,uint32_t seed) {
+    if(size<=1.)return random01(int(x),int(z),seed);
     auto variance=[](double u) {
         u-=std::floor(u);
         const double t=u*u*(3.-2.*u);
@@ -116,6 +116,18 @@ double patchProbability(int x,int z,double size,uint32_t seed) {
     const double var=variance(x/size)*variance(z/size);
     const double v=(patchField(x,z,size,seed)-.5)/std::sqrt(var);
     return std::lerp(.5+.5*std::tanh(2.8*v),std::clamp(.5+v,0.,1.),var);
+}
+
+// This field operates only within an already selected swatch. Bend a
+// rotated grid in world space to avoid regular, axis-aligned mineral bands.
+// Zero preserves the old draw, including its exact seed and weight order.
+double mixtureDraw(int x,int z,int size,uint32_t seed) {
+    if(size<=1)return random01(x,z,seed);
+    const double u=.8*x+.6*z, v=.8*z-.6*x;
+    const double scale=size*.72;
+    const double du=scale*(patchField(u,v,scale,seed+1)-.5);
+    const double dv=scale*(patchField(u,v,scale,seed+2)-.5);
+    return patchProbability(u+du,v+dv,size,seed);
 }
 
 // These are soft preferences within the user's allowed set. A rock shoulder
@@ -1871,7 +1883,12 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 int biome;
                                 Choice under;
                                 std::vector<Choice> top;
-                                std::vector<std::vector<Choice>> mixtures;
+                                struct Mixture {
+                                    std::vector<Choice> members;
+                                    double total=0;
+                                    int size=0;
+                                };
+                                std::vector<Mixture> mixtures;
                                 double total = 0;
                                 bool snowLayers = false;
                                 const PcgInstruction *mapping=nullptr;
@@ -1928,10 +1945,12 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                         for(const QJsonValue entry:entries) {
                                             const auto row=entry.toObject();
                                             m.top.push_back({row["block"].toString(),row["weight"].toDouble(1)});
-                                            auto &members=m.mixtures.emplace_back();
+                                            auto &mixture=m.mixtures.emplace_back();
+                                            mixture.size=row["mixtureSize"].toInt();
                                             for(const auto entryPart:row["mixture"].toArray()) {
                                                 const auto part=entryPart.toObject();
-                                                members.push_back({part["block"].toString(),part["weight"].toDouble()});
+                                                mixture.members.push_back({part["block"].toString(),part["weight"].toDouble()});
+                                                mixture.total+=mixture.members.back().weight;
                                             }
                                         }
                                     }
@@ -2189,13 +2208,11 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                     auto &m = paint[index];
                                     const Block under=eighths?block("minecraft:snow_block"):resolve(m.under);
                                     Choice *selected=&m.top[which];
-                                    if(!eighths && !m.mixtures.empty() && !m.mixtures[which].empty()) {
-                                        auto &members=m.mixtures[which];
-                                        double total=0;
-                                        for(auto &part:members)total+=part.weight;
-                                        double draw=random01(x,z,m.seed+317)*total;
-                                        selected=&members.back();
-                                        for(auto &part:members)if((draw-=part.weight)<0){selected=&part;break;}
+                                    if(!eighths && !m.mixtures.empty() && !m.mixtures[which].members.empty()) {
+                                        auto &mixture=m.mixtures[which];
+                                        double draw=mixtureDraw(x,z,mixture.size,m.seed+317)*mixture.total;
+                                        selected=&mixture.members.back();
+                                        for(auto &part:mixture.members)if((draw-=part.weight)<0){selected=&part;break;}
                                     }
                                     const Block top=!eighths?resolve(*selected):eighths%8==0?under:
                                         block(QString("minecraft:snow[layers=%1]").arg(eighths%8));

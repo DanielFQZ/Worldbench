@@ -315,10 +315,18 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
               Q_ARG(QVariant,QVariant(0)),Q_ARG(QVariant,QVariant("minecraft:gravel")),Q_ARG(QVariant,QVariant(1))) &&
               palettePanel->property("memberCount").toInt()==2,
               "add a weighted material to the current sample");
+        auto *sizeEditor=palettePanel->findChild<QQuickItem *>("mappingMixtureSize");
+        check(sizeEditor && sizeEditor->isVisible() && !sizeEditor->property("value").toInt() &&
+              QMetaObject::invokeMethod(sizeEditor,"valueEdited",Q_ARG(int,14),Q_ARG(bool,true)) &&
+              !sizeEditor->property("value").toInt() &&
+              QMetaObject::invokeMethod(sizeEditor,"valueEdited",Q_ARG(int,14),Q_ARG(bool,false)) &&
+              sizeEditor->property("value").toInt()==14,"commit a swatch scale on release only");
         check(QMetaObject::invokeMethod(palettePanel,"setMember",
               Q_ARG(QVariant,QVariant(1)),Q_ARG(QVariant,QVariant("")),Q_ARG(QVariant,QVariant(0))) &&
               palettePanel->property("memberCount").toInt()==0,
               "a single material needs no mixture");
+        check(!sizeEditor->isVisible() && sizeEditor->property("value").toInt()==0,
+              "single block clears the swatch scale");
         auto *mappingIcon=standalone->findChild<QQuickItem *>("standaloneMappingGlyph");
         check(mappingIcon && !mappingIcon->property("outline").toString().isEmpty(),"standalone material glyph");
         mappingIcon->setProperty("kind","output_water_depth");

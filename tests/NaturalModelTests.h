@@ -2,12 +2,109 @@
 #include "core/TerrainErosion.h"
 #include "core/TerrainRivers.h"
 #include "core/VectorBlocks.h"
-#include "core/WorldCreation.h"
+#include "core/World.h"
 #include <QFile>
 #include <QTemporaryDir>
 #include <stdexcept>
 
+// A weather graph is evaluated once per terrain, before the scene is
+// partitioned. A curved gorge places both rock faces and their deposits
+// across the boundary. The source is deliberately rectangular.
+inline wb::World weatherPartitionFixture(int side) {
+    using namespace wb;
+    auto image=std::make_shared<HeightmapData>();
+    image->width=side*2-1;
+    image->depth=side;
+    for(int z=0;z<side;++z)for(int x=0;x<image->width;++x) {
+        const double s=(x-side+1)*2./(side-1);
+        const double d=std::abs((z*2./(side-1)-1.)*1024.-74.*std::sin(3.*s));
+        const double h=450.+.176327*std::min(d,200.)+1.428148*std::max(0.,d-200.);
+        image->values.push_back(uint16_t(std::round(65535.*h/3333.)));
+    }
+    image->buildBounds();
+    TerrainInstance t;
+    t.id="gorge";t.name="Gorge";t.image=t.original=image;t.feather=0;
+    t.x=-128;t.z=-64;t.width=257;t.depth=129;t.low=0;t.high=208;
+    PcgGraph graph;
+    graph.id=t.id;graph.name="Curved gorge";
+    graph.nodes={{"bed","grayscale",{}},{"slide","weather",{{"iterations",36},{"repose",30},
+        {"production",.63},{"massBalance",.2},{"talusSize",.2},{"talusScour",.1}}},
+        {"height","output_height",{}},{"scree","output_talus_mask",{}},
+        {"color","palette",{{"component",1},{"colorA",0x484249},{"colorB",0xe3c798}}},
+        {"face","output_albedo",{}}};
+    graph.connections={{"bed","value","slide","value"},{"slide","value","height","value"},
+        {"slide","field3","scree","value"},{"slide","field3","color","value"},
+        {"color","value","face","value"}};
+    std::atomic_bool stop{false};
+    QString error;
+    if(!bakeTerrain(t,graph.toJson(),error,stop,image->width) || !t.material[5] || !t.hasAlbedo())
+        throw std::runtime_error(("weather partition bake "+error).toStdString());
+    const auto &talus=t.material[5]->values;
+    if(*image==*t.image || *std::min_element(talus.begin(),talus.end())==*std::max_element(talus.begin(),talus.end()))
+        throw std::runtime_error("empty rockfall or constant coverage");
+    auto scene=World::create(WorldOptions{256,42,-60,24,0,true,128});
+    scene.heights.instances.push_back(t);
+    scene.refreshTerrainCells();
+    PcgGraph layers;
+    layers.id="terrain-paint";layers.name="Terrain paint";layers.surfaceMaterial=true;
+    layers.nodes={{"field","scene_color",{}},{"weight","constant",{{"value",1}}},
+        {"edit","edit_mask",{}},{"mark","rgb_join",{{"a",.99},{"b",.12},{"t",.02}}},
+        {"paint","color_layers",{}},{"map","color_blocks",{{"blend",.4},{"patchSize",5}}},
+        {"out","output_surface",{{"block","minecraft:stone"},{"under","minecraft:dirt"},{"depth",3},
+        {"alternatives",QJsonArray{QJsonObject{{"block","minecraft:sand"},{"weight",1}}}}}}};
+    layers.connections={{"field","value","paint","a"},{"mark","value","paint","b"},
+        {"edit","value","paint","t"},{"paint","value","map","value"},
+        {"weight","value","out","value"},{"map","value","out","t"}};
+    PcgVolume v;
+    v.id="layer";v.graphId=layers.id;v.scope="scene";
+    v.min={-128,-63,-64};v.max={128,319,64};
+    scene.creation.graphs={layers};scene.creation.volumes={v};
+    if(!scene.rebuildCreation(error))throw std::runtime_error(("weather paint "+error).toStdString());
+    return scene;
+}
+
+inline void checkWeatherPartitions() {
+    using namespace wb;
+    auto require=[](bool ok,const char *msg){if(!ok)throw std::runtime_error(msg);};
+    const auto whole=weatherPartitionFixture(65);
+    auto tiled=whole;
+    QString error;
+    auto region=[](const char *id,int x) {
+        return QJsonObject{{"id",id},{"x",x},{"z",-64},{"width",128},{"depth",128}};
+    };
+    require(tiled.applyLayout({{"regions",QJsonArray{region("west",-128),region("east",0)}}},error)
+         && tiled.heights.partitions && tiled.heights.partitions->owner(-1,0)!=tiled.heights.partitions->owner(0,0),
+         "gorge straddles two regions");
+    auto compare=[&](const World &other) {
+        for(const auto &[key,page]:other.generated->paint) {
+            auto i=tiled.generated->paint.find(key);
+            require(i!=tiled.generated->paint.end() && page->baseColors.size()==4096 &&
+                page->baseColors==i->second->baseColors,"partition changed scree paint");
+        }
+        for(int z=-64;z<64;++z)for(int x=-128;x<128;++x) {
+            const int y=other.height(x,z);
+            require(tiled.height(x,z)==y && tiled.block(x,y,z)==other.block(x,y,z),
+                    "local rebuild changed gorge relief or top block");
+        }
+    };
+    tiled.generated.reset();
+    require(tiled.rebuildCreation(error) && tiled.generated->paint.size()==8,"gorge crosses eight material pages");
+    compare(whole);
+    for(int x:{-1,0})tiled.heights.set(tiled.column(x,0),tiled.height(x,0)+4);
+    auto full=tiled;
+    full.generated.reset();
+    require(tiled.rebuildCreation(error,{},false,false,QRect(-1,0,2,1)) && full.rebuildCreation(error)
+        && tiled.generated->evaluatedSurfaceColumns==4*4096,"only adjacent pages repainted");
+    compare(full);
+    for(int x:{-1,0}) {
+        const int key=GeneratedCreation::tileKey(x+128,64);
+        require(whole.generated->paint.at(key)->baseColors!=tiled.generated->paint.at(key)->baseColors,
+            "a cross-region edit must reach both sides");
+    }
+}
+
 inline void naturalModelChecks() {
+    checkWeatherPartitions();
     using namespace wb::terrain;
     auto require=[](bool ok,const char *msg){if(!ok)throw std::runtime_error(msg);};
     constexpr int w=11,h=9,n=w*h,mid=4*w+5;
