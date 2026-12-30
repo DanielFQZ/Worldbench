@@ -49,10 +49,16 @@ QJsonObject graphEvaluation(QJsonObject graph) {
     graph["nodes"] = nodes;
     return graph;
 }
+// Area hints are requested only when the ground is unchanged. Resolve scene
+// and terrain scopes against it instead of using their fallback polygon box.
+struct PaintChange {
+    const wb::World &world;
+    QRect area;
+};
 // Compare only producers that contribute to this pass, preserving layer order.
 // An unreferenced graph, label or graph canvas position does not change voxels.
 bool sameOutput(const wb::CreationState &a, const wb::CreationState &b, const QString &output,
-                QRect *affected = nullptr) {
+                PaintChange *affected = nullptr) {
     if (output=="output_surface" && a.graphs!=b.graphs) {
         QSet<QString> checked;
         for (const auto &n:a.waterNodes) if (n.enabled)
@@ -90,7 +96,7 @@ bool sameOutput(const wb::CreationState &a, const wb::CreationState &b, const QS
         // Include where the old layer used to be, especially on hide/delete.
         for (const auto *list : {&left, &right})
             if (i < list->size())
-                *affected = affected->united((*list)[i].first.footprint().toAlignedRect());
+                affected->area |= wb::layerBounds(affected->world, (*list)[i].first).toAlignedRect();
     }
     return same;
 }
@@ -146,7 +152,7 @@ bool sameStructureInputs(const wb::CreationState &a, const wb::CreationState &b,
     };
     return a.caveMarkers == b.caveMarkers || markers(a) == markers(b);
 }
-bool sameMaterials(const wb::CreationState &a, const wb::CreationState &b, QRect *affected = nullptr) {
+bool sameMaterials(const wb::CreationState &a, const wb::CreationState &b, PaintChange *affected = nullptr) {
     if(a.presets!=b.presets && std::any_of(b.graphs.begin(),b.graphs.end(),[](auto &g){
         return std::any_of(g.nodes.begin(),g.nodes.end(),[](auto &n){return n.type=="foundation_mask";});
     }))return false;
@@ -720,7 +726,7 @@ bool Editor::commitCreation(wb::CreationState next, const QString &label,
     const bool metadataOnly = !terrainSceneChanged && creationMetadataOnly(m_world.creation, candidate.creation);
     const auto &before = m_world.creation;
     const auto &after = candidate.creation;
-    QRect paintChange;
+    PaintChange paintChange{candidate, {}};
     const bool reuseMaterials = !terrainSceneChanged && sameMaterials(before, after, &paintChange);
     QElapsedTimer generationTimer;
     generationTimer.start();
@@ -751,7 +757,7 @@ bool Editor::commitCreation(wb::CreationState next, const QString &label,
                               ? wb::validateCreation(candidate.creation, error)
                               : prepareCreation(candidate, error, true, reuseMaterials, reuseScatter,
                                     reuseScatter && !reuseMaterials && previousGenerated &&
-                                    !previousGenerated->paint.empty() ? paintChange :
+                                    !previousGenerated->paint.empty() ? paintChange.area :
                                     !terrainSceneChanged && !reuseMaterials && !reuseScatter ? generationEditArea(before, after) : QRect{}, &delta,
                                     terrainSceneChanged ? nullptr : command.creationBefore.get());
     m_placementGenerationMs = generationTimer.nsecsElapsed() / 1e6;
@@ -2151,7 +2157,7 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward, bool publish
         const auto previousGenerated = m_world.generated;
         const bool sameGround = terrainMetadataOnly && command.heights.empty() && !command.deltaAfter &&
                                 !command.editsAfter && !command.layersAfter;
-        QRect paintChange;
+        PaintChange paintChange{candidate, {}};
         const bool reuseMaterials = sameGround && sameMaterials(before.creation, candidate.creation, &paintChange);
         QRect area;
         if (command.creationAfter && command.heightArea.isValid())
@@ -2159,7 +2165,7 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward, bool publish
         else if (!command.creationAfter && !command.themeAfter && !command.seaAfter)
             area = wb::terrainChangeArea(m_world, command);
         else if (reuseScatter && !reuseMaterials && previousGenerated && !previousGenerated->paint.empty())
-            area = paintChange;
+            area = paintChange.area;
         else if (sameGround && !reuseMaterials && !reuseScatter)
             area = generationEditArea(before.creation, candidate.creation);
         std::shared_ptr<const wb::MeshScene> restored;

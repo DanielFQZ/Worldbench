@@ -601,4 +601,28 @@ static void polygonWorkflow(Editor &ed,QQuickWindow *window) {
             check(volume()==lifted,"mapping save and apply undo independently");
         }
     }
+    if (!mode) {
+        // A preset stores a small fallback box even when its scope is the
+        // entire scene. A new graph must invalidate pages outside that box.
+        check(ed.createWorld(256,11,10,0,-60,true),"whole-scene material fixture");
+        settle();
+        check(ed.creationEdit("surfacePreset",{{"preset","direct"},{"scope","scene"}}),
+              "place direct material across the scene");
+        settle();
+        const auto id=ed.world().creation.volumes.back().id;
+        auto top=[&](int x,int z) {
+            const auto &surface=ed.world();
+            return surface.palette[surface.block(x,surface.height(x,z),z)].name;
+        };
+        const auto corner=top(-112,112);
+        check(corner!="minecraft:gravel" && !ed.world().generated->paint.empty(),"mapped scene has paint pages");
+        check(ed.creationEdit("surfacePreset",{{"preset","gravel"},{"id",id}}),"replace whole-scene output");
+        settle();
+        check(top(0,0)=="minecraft:gravel" && top(-112,112)=="minecraft:gravel" &&
+              top(112,-112)=="minecraft:gravel","replace the centre and the outer pages immediately");
+        ed.undo();settle();
+        check(top(-112,112)==corner,"undo restores outer paint");
+        ed.redo();settle();
+        check(top(-112,112)=="minecraft:gravel","redo restores outer paint");
+    }
 }
