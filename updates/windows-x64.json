@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.3.0-pre.26",
+      "tag_name": "v1.3.0-pre.27",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.26",
-      "body": "本版改进大地形构建后的撤销和重做。\n\n- 重新构建时复用没有变化的高度、颜色和蒙版数据，减少历史记录持有的重复栅格。\n- 栅格历史预算随地形内存设置调整，最高 256 MiB。普通命令保留原 32 MiB 软预算。超大输出仍可能只保留最近一步。\n- 地形算法和工程格式保持不变。侵蚀不会创建河湖，实际水体请使用水体工具。\n\n更新前请备份整个项目目录和 Content。正式版仍为 1.2.0。",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.27",
+      "body": "这版更新颜色映射资产编辑器。双击颜色映射资产，或新建一份空表开始。\n\n- 在网格里单击色签，用右栏调整目标色、方块状态、混合权重和成片大小。右键可增删。排列和筛选不改规则顺序。\n- 「自动添加颜色」可扫描整个场景、已构建的地形颜色或地表图。相近颜色会合并，每表最多 256 项。待映射色签不参与输出。\n- 载入客户端或基础资源包后，用「自动映射」选择自然、建筑或绝对近似范围。默认保留手动配置。选色方式仍可选感知色差、RGB 或资源配色。\n- 每次批量操作可整步撤销。引用该资产的节点会同步更新。\n\n更新前请备份整个项目目录和 Content。新建的空表、待映射行和自动映射标记请使用本版或更新版本编辑。正式版仍为 1.2.0。",
       "assets": [
         {
-          "name": "Worldbench-1.3.0-pre.26-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.26/Worldbench-1.3.0-pre.26-setup.exe",
-          "size": 52184416,
-          "digest": "sha256:eafe526bd3e43e63eb3821cad67d86f7d6badc4fd3ed03af974eed093282cf0e"
+          "name": "Worldbench-1.3.0-pre.27-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.27/Worldbench-1.3.0-pre.27-setup.exe",
+          "size": 52213336,
+          "digest": "sha256:a91708e4ffc971ba80878070e43530868ed5ac88ed5c106c0867990163fd3ba8"
         },
         {
-          "name": "Worldbench-1.3.0-pre.26-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.26/Worldbench-1.3.0-pre.26-win-x64.zip",
-          "size": 67775823,
-          "digest": "sha256:00b470e542c5726c10c481d08a95584e5c38bb00f96f7c7a229054bcb4636d8b"
+          "name": "Worldbench-1.3.0-pre.27-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.27/Worldbench-1.3.0-pre.27-win-x64.zip",
+          "size": 67821060,
+          "digest": "sha256:254ee9f23073239ec6fb368d499702053f320c822b68ff85d5b3a42d2e121ebf"
         }
       ]
     }
