@@ -109,6 +109,16 @@ inline void testAlluvial() {
     const float coarse=flowOnRamp(49,1.),mid=flowOnRamp(73,1.),fine=flowOnRamp(97,1.);
     require(coarse>0 && coarse<mid && mid<fine && fine<1 && fine==flowOnRamp(97,2.),
             "Flow responds to resolved upstream rain, invariant to world unit");
+    // Equal total runoff, once spread across a sheet and once focused in
+    // a narrow branch. Low flows must remain unchanged in either case.
+    const auto visible=[](double center,double nearby) {
+        return natural::alluvialFlowMask(center,nearby,1.);
+    };
+    require(std::abs(visible(2.,2.)-2./23.)<1.e-12 && visible(2.,2.)==visible(3.,1.),
+            "Flow preserves low-intensity runoff");
+    require(visible(16.,16.)<visible(28.,4.) && visible(16.,16.)>visible(8.,8.) &&
+            visible(24.,16.)>visible(16.,16.) && visible(1.e6,1.e6)<1.,
+            "Flow keeps narrow branches above strong sheet runoff");
     std::fill(bed.begin(),bed.end(),1.f);
     require(run(0)==bed && run(1)==Grid(w*h,0),"flat bed produces no artificial flow");
     bed[w*h/2]=0;
@@ -116,6 +126,38 @@ inline void testAlluvial() {
     require(pit[w*h/2]>0 && *std::max_element(pit.begin(),pit.end())<=1.00001f,
             "point sinks receive bounded sediment pulses");
     checkVolume(pit);
+    // A tributary must remain visible across a bench, without cutting
+    // anything on the other side of a sealed divide. Preserve volume on
+    // a non-square grid and keep display controls out of the bed solve.
+    p["featureScale"]=8;
+    p["bedStrength"]=.2;
+    p["particleShare"]=.5;
+    p["scales"]=3;
+    p["alluvial"]=2;
+    op.mask=&mask;
+    for(int z=0;z<h;++z)for(int x=0;x<w;++x) {
+        const double channel=std::exp(-sq((x-17.)/5.));
+        bed[z*w+x]=float(.9-.55*z/h+.03*std::floor((h-z)/8.)-.05*channel);
+        rain[z*w+x]=x<w/2?1.f:0.f;
+    }
+    const auto bench=run(0),gullyCut=run(2),fan=run(3);
+    checkVolume(bench);
+    require(bench==run(0),"repeatable local bench routing");
+    double middle=0,flank=0;
+    for(int z=0;z<h;++z)for(int x=0;x<w;++x) {
+        const int k=z*w+x;
+        if(x>=w/2 || !x || !z || z+1==h)
+            require(bench[k]==bed[k],"bench runoff stays on its side and respects preserved edges");
+        require(std::abs(bench[k]-bed[k]+gullyCut[k]-fan[k])<2.e-6,"local cut and deposit accounting");
+        if(z>8 && z+8<h) {
+            if(x==17)middle+=gullyCut[k];
+            if(x==11 || x==23)flank+=.5*gullyCut[k];
+        }
+    }
+    require(middle>flank,"tributary cuts the terrace more than its flanks");
+    p["maskStrength"]=0;
+    require(bench==run(0),"changing the Flow display leaves the bench intact");
+    op.mask=nullptr;
     op.available=8;
     require(erodeWorld("erode",op,scale) && !error.isEmpty(),"alluvial scratch budget");
     stop=true;

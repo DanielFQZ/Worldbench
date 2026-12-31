@@ -1339,6 +1339,18 @@ inline void reachPass(const Op &o,const Grid &src,Grid &dst,int radius,bool rows
     });
 }
 
+// Separate broad sheet runoff from narrow peaks in the Flow mask. Above
+// the low-flow knee only the shared component rolls off. A concentrated
+// branch retains its excess over the neighbourhood, even on a bright fan.
+inline double alluvialFlowMask(double local,double nearby,double sensitivity) {
+    constexpr double knee=4.;
+    const double flux=std::lerp(local,nearby,.5);
+    const double sheet=std::max(0.,std::min(flux,nearby)-knee);
+    const double exposed=flux-sheet+sheet/std::sqrt(1.+sq(sheet/(1.5*knee)));
+    const double intensity=sensitivity*exposed*exposed/(exposed+knee);
+    return intensity/(7.+intensity);
+}
+
 inline void alluvialSolve(const Op &o,const GridMetric &m,const Grid *hard,bool preserve) {
     const int field=int(o.num("field"));
     const auto rain=o.get("rain"),channels=o.get("water"),stock=o.get("soil");
@@ -1382,13 +1394,25 @@ inline void alluvialSolve(const Op &o,const GridMetric &m,const Grid *hard,bool 
         const double fade=preserve?ease(edge/width):1.;
         return fade*unit(readAt(o.mask,z*o.w+x,1));
     };
-    // Initialize runoff with only the mobile fraction of each sample's
-    // rainfall. Integrate over the descending faces in drainage order.
+    // A shallow sheet sees the mean grade over a short stretch of bed.
+    // Route on that local head to cross benches without excavating a
+    // provisional river network. Never use it as a replacement surface.
+    const double focus=field==1?0.:ease((reach/width-2.)/3.)*std::sqrt(mixing);
     Grid wet(size);
     {
         Drainage bed;
+        if(focus>0) {
+            reachPass(o,*o.src,wet,radius(.16*width,dx,o.w),true,ReachFilter::Head);
+            reachPass(o,wet,o.out,radius(.16*width,dz,o.h),false,ReachFilter::Head);
+            const double blend=.82*ease(focus*4.);
+            for(size_t k=0;k<size;++k) {
+                if((k&8191)==0 && o.stop.load())return;
+                o.out[k]=float(std::lerp(double((*o.src)[k]),double(o.out[k]),blend));
+            }
+        }
         if(!bedOrder(o,m,bed))return;
-        const double decay=std::max(pitch,width*.7);
+        if(focus>0)o.out=*o.src;
+        const double decay=std::max(pitch,width*(.7+.7*focus));
         std::fill(bed.flow.begin(),bed.flow.end(),0.f);
         for(size_t i=size;i-->0;) {
             if((i&8191)==0 && o.stop.load())return;
@@ -1409,14 +1433,8 @@ inline void alluvialSolve(const Op &o,const GridMetric &m,const Grid *hard,bool 
     if(field==1) {
         reachPass(o,wet,temp,radius(.14*width,dx,o.w),true,ReachFilter::Head);
         reachPass(o,temp,head,radius(.14*width,dz,o.h),false,ReachFilter::Head);
-        // Flow is an exposure, not the slope-normalized concentration used
-        // to erode the bed. Attenuate diffuse sheet runoff continuously
-        // and roll off high discharge only once, at the mask output.
         o.map([&](int k,int x,int z,double,double,double){
-            const double flux=std::lerp(double(wet[k]),double(head[k]),.5);
-            const double channel=flux*flux/(flux+4.);
-            const double intensity=sensitivity*channel;
-            return fraction(x,z)*intensity/(7.+intensity);
+            return fraction(x,z)*alluvialFlowMask(wet[k],head[k],sensitivity);
         },false);
         return;
     }
@@ -1434,11 +1452,28 @@ inline void alluvialSolve(const Op &o,const GridMetric &m,const Grid *hard,bool 
                         (-std::expm1(-45.*transport));
     const auto seed=unsigned(int(o.num("seed",42)));
     Grid supply(size),rockCut(size);
+    // Compare a small channel with its wider neighbourhood. Use the
+    // two unused ledger buffers as scratch until each cell is debited.
+    if(focus>0) {
+        reachPass(o,wet,temp,radius(.075*width,dx,o.w),true,ReachFilter::Head);
+        reachPass(o,temp,supply,radius(.075*width,dz,o.h),false,ReachFilter::Head);
+        reachPass(o,supply,temp,radius(.43*width,dx,o.w),true,ReachFilter::Head);
+        reachPass(o,temp,rockCut,radius(.43*width,dz,o.h),false,ReachFilter::Head);
+    }
     bands(o.w,o.h,[&](int begin,int end) {
         for(int z=begin;z<end && !o.stop.load();++z)for(int x=0;x<o.w;++x) {
             const int k=x+z*o.w;
             const double cap=fraction(x,z);
             const double relief=std::max(0.,double((*o.src)[k]-floor[k]));
+            double extra=0.;
+            if(focus>0) {
+                const double q=supply[k],mean=rockCut[k];
+                // Saturate the contrast on both sides so that an isolated
+                // sink cannot excavate a slot or starve its entire flank.
+                const double contrast=(q-mean)/(q+mean+.35);
+                extra=focus*contrast/std::sqrt(1.+sq(contrast/.32));
+                supply[k]=rockCut[k]=0;
+            }
             if(!cap || !relief)continue;
             auto grade=[&](int prev,int next,double cell) {
                 return (head[next]-head[prev])/(2.*cell);
@@ -1456,7 +1491,9 @@ inline void alluvialSolve(const Op &o,const GridMetric &m,const Grid *hard,bool 
             const double rainRate=unit(readAt(rain,k,channels?0.:1.))+4.*unit(readAt(channels,k));
             const double drive=std::lerp(rainRate,std::min(2.,double(wet[k])),.15*mixing);
             const double grain=1.+.005*mixing*(randomAt(x,z,seed)-.5);
-            const double demand=std::min(relief,attack*drive*intensity*grain);
+            const double work=attack*drive*intensity*grain;
+            const double modulation=1.+2.*extra*width/(width+.85*rise*work);
+            const double demand=std::min(relief,work*modulation);
             const double soil=std::min({loose(k),relief,demand*(1.+scour)});
             const double bed=std::max(0.,demand-soil)*rock*(1.-unit(readAt(hard,k)));
             rockCut[k]=float(cap*bed);
