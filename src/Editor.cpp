@@ -1377,6 +1377,8 @@ void Editor::trimHistory() {
     // Bound history by both stroke count and delta payload size.
     auto retainedCount = [&] {
         size_t b = 0, keep = 0;
+        uint64_t rasterBytes = 0;
+        const auto totalLimit = wb::terrainHistoryBudget(terrainMemoryBytes());
         std::set<const wb::HeightmapData *> images;
         std::set<const void *> layerMaps, structureData, snapshots;
         const auto bytes = [](const auto &v) { return v.capacity() * sizeof(v.front()); };
@@ -1435,10 +1437,10 @@ void Editor::trimHistory() {
                     for (const auto &instance : *list)
                         for (const auto &image : instance.rasters())
                             if (image && images.insert(image.get()).second)
-                                b += image->values.size() * 2 +
-                                     image->bounds.size() * sizeof(wb::HeightmapData::Bounds);
+                                rasterBytes += bytes(image->values) + bytes(image->bounds);
                 }
-            if (keep && b > 32 * 1024 * 1024) break;
+            // Keep the newest command even if it alone exceeds the soft limit.
+            if (keep && (b > (32ull << 20) || b + rasterBytes > totalLimit)) break;
             ++keep;
         }
         return keep;

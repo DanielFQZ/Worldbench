@@ -1089,7 +1089,22 @@ bool bakeTerrain(TerrainInstance &i,const QJsonObject &g, QString &error,const s
     r.writeMaterial(surface);
     auto snowDepth=r.image(r.channels[5],true);
     auto snowCover=r.image(r.channels[6]);
-    if(source && image && *source==*image) image=source;
+    // A rebuild may only change one output. Share byte-identical immutable
+    // planes with the prior bake before the editor accounts for undo history.
+    const auto reuse = [&](Image &next, const Image &prior) {
+        if (next && prior && next != prior && !stop.load() && *next == *prior)
+            next = prior;
+    };
+    reuse(image, source);
+    if (image != source) reuse(image, i.image);
+    reuse(region, i.region);
+    reuse(coverage, i.coverage);
+    reuse(snowDepth, i.snowDepth);
+    reuse(snowCover, i.snowCover);
+    for (size_t k = 0; k < channels.size(); ++k) reuse(channels[k], i.channels[k]);
+    for (size_t k = 0; k < surface.material.size(); ++k) reuse(surface.material[k], i.material[k]);
+    for (auto it = surface.namedMasks.begin(); it != surface.namedMasks.end(); ++it)
+        reuse(it.value(), i.namedMasks.value(it.key()));
     if(stop.load() || !image)return false;
     i.snowDepth=std::move(snowDepth);
     i.snowCover=std::move(snowCover);

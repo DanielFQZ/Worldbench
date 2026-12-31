@@ -251,13 +251,18 @@ int main(int argc, char **argv) {
             g.connections={{"p","value","height","value"},{"prior","value","keep","value"},{"keep","value","out","value"}};
             std::atomic_bool stop{false};
             check(wb::bakeTerrain(hill,g.toJson(),error,stop,64) && hill.coverage && hill.image,"bake isolated hill");
+            const auto priorHeight = hill.image, priorCoverage = hill.coverage;
             auto field=hill.image->values;
             check(hill.coverage->sample(.5,.5)>.59 && hill.coverage->sample(.5,.5)<.61 &&
                   hill.coverage->sample(.8,.5)>.1 && hill.coverage->sample(.8,.5)<.5 &&
                   hill.apply(12,hill.x+2,hill.z+2)==12,"combine upstream mask, feather and preserve surrounding terrain");
             check(wb::bakeTerrain(hill,g.toJson(),error,stop,64) && field==hill.image->values,"reproducible Perlin bake");
+            check(hill.image == priorHeight && hill.coverage == priorCoverage,
+                  "unchanged height and coverage share the committed planes");
             g.nodes.front().parameters["seed"]=20;
             check(wb::bakeTerrain(hill,g.toJson(),error,stop,64) && field!=hill.image->values,"seed changes Perlin field");
+            check(hill.coverage == priorCoverage && hill.image != priorHeight && priorHeight->values == field,
+                  "changed height preserves prior samples and shares only the unchanged coverage");
         }
         {
             wb::WorldOptions options;

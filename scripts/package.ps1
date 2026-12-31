@@ -1,5 +1,5 @@
 param(
-    [string]$Version = '1.3.0-pre.25',
+    [string]$Version = '1.3.0-pre.26',
     [string]$Root = (Split-Path $PSScriptRoot -Parent),
     [string]$Publisher = 'Worldbench Project'
 )

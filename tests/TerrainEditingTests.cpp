@@ -60,6 +60,10 @@ static void referenceFlatten(wb::World &w, int x, int z, int target, const wb::B
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     try {
+        check(wb::terrainHistoryBudget(512ull << 20) == (32ull << 20) &&
+              wb::terrainHistoryBudget(4ull << 30) == (128ull << 20) &&
+              wb::terrainHistoryBudget(48ull << 30) == (256ull << 20),
+              "raster history follows terrain preference with bounded fallback and ceiling");
         check(wb::terrainMemoryBudget(16ull << 30, 50) == (8ull << 30), "16 GiB host defaults to 8 GiB budget");
         check(wb::terrainMemoryBudget(96ull << 30, 50) == (48ull << 30), "budget arithmetic retains values above 32-bit range");
         check(wb::terrainMemoryBudget(16ull << 30, -1) == wb::terrainMemoryBudget(16ull << 30, 5) &&

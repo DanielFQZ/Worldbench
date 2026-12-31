@@ -30,6 +30,11 @@ inline InteropBudget interopBudget(uint64_t dedicated, uint64_t budget, uint64_t
     const auto geoGrowth = std::min(growth - texGrowth, geoCap - std::min(geoCap, geometry));
     return {geometry + geoGrowth, textures + texGrowth};
 }
+// The live world owns its own rasters. Bound additional immutable versions
+// retained for undo, including the smaller, non-raster command payloads.
+inline uint64_t terrainHistoryBudget(uint64_t terrainBytes) {
+    return std::clamp<uint64_t>(terrainBytes / 32, 32ull << 20, 256ull << 20);
+}
 inline uint64_t terrainMemoryBudget(uint64_t physical, int percent) {
     // Detection failure retains a bounded fallback and is shown explicitly in UI.
     if (!physical)
