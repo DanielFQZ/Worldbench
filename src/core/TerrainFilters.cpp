@@ -22,14 +22,68 @@ double radiusInSamples(double radius,int units,int size,double spacing) {
     return std::clamp(std::abs(radius)*scale,0.,double(size-1));
 }
 
+// An attenuated dilation is the upper envelope of translated profiles.
+// Linear tents and Gaussians are log-concave, so the winning sample index
+// cannot move backwards. Split at the winner instead of scanning an entire
+// footprint per pixel. A line costs O(n log n) even for very broad ridges.
+void weightedMorphPass(const Op &o,const Grid &from,Grid &to,int count,int stride,
+                       int lines,int jump,double radius,bool gaussian,bool expand) {
+    if(radius<=0 || count==1){to=from;return;}
+    const double span=std::ceil(gaussian?4.*radius:radius);
+    const int support=int(std::min(span,double(count-1)));
+    std::vector<double> weight(support+1);
+    for(int i=0;i<=support;++i)
+        weight[i]=gaussian?std::exp(-.5*sq(i/radius)):1.-i/span;
+    bands(count,lines,[&](int first,int last){
+        std::vector<double> values(count);
+        for(int line=first;line<last && !o.stop.load();++line) {
+            const int base=line*jump;
+            for(int i=0;i<count;++i) {
+                const double value=from[base+i*stride];
+                values[i]=expand?value:1.-value;
+            }
+            auto fill=[&](auto &self,int lo,int hi,int left,int right)->void {
+                if(lo>hi)return;
+                const int mid=(lo+hi)/2;
+                const int begin=std::max(left,mid-support),end=std::min(right,mid+support);
+                int best=begin;
+                double peak=-std::numeric_limits<double>::infinity();
+                for(int i=begin;i<=end;++i) {
+                    // Signed overshoot must not grow towards zero just
+                    // because its source is farther away.
+                    const double v=values[i],score=v>0?v*weight[std::abs(i-mid)]:v;
+                    if(score>peak){peak=score;best=i;}
+                }
+                to[base+mid*stride]=float(expand?peak:1.-peak);
+                self(self,lo,mid-1,left,best);
+                self(self,mid+1,hi,best,right);
+            };
+            fill(fill,0,count-1,0,count-1);
+        }
+    });
+}
+
 void morphology(const Op &o) {
     if(!o.src)return;
     const double amount=o.num("radius");
     const int operation=int(o.num("operation")),units=int(o.num("units"));
-    const int rx=int(std::round(radiusInSamples(amount,units,o.w,o.dx)));
-    const int rz=int(std::round(radiusInSamples(amount,units,o.h,o.dz)));
+    const int kernel=int(o.num("morphKernel"));
+    const bool weighted=kernel==1 || kernel==2;
+    auto radius=[&](int size,double spacing) {
+        if(size<2)return 0.;
+        if(!weighted) {
+            const double r=radiusInSamples(amount,units,size,spacing);
+            return kernel==3?std::floor(r):std::round(r);
+        }
+        // Soft profiles use sample density over the physical span. For
+        // linear profiles the radius is the zero, for Gaussians it is sigma.
+        const double scale=units==0?size/512.:units==1?size/length(size,spacing):1.;
+        return std::abs(amount)*scale;
+    };
+    const double rx=radius(o.w,o.dx),rz=radius(o.h,o.dz);
     if(!rx && !rz){o.out=*o.src;return;}
-    if(!o.room(o.out.size()*sizeof(float)+size_t(std::max(o.w,o.h))*10*sizeof(int)))return;
+    const size_t scratch=weighted?11*sizeof(double):10*sizeof(int);
+    if(!o.room(o.out.size()*sizeof(float)+size_t(std::max(o.w,o.h))*scratch))return;
     Grid temp(o.out.size());
     // Each sample enters and leaves the deque once, including at clipped borders.
     auto pass=[&](const Grid &from,Grid &to,int count,int stride,int lines,int jump,int radius,bool expand) {
@@ -51,8 +105,13 @@ void morphology(const Op &o) {
         });
     };
     auto sweep=[&](const Grid &source,bool expand) {
-        pass(source,temp,o.w,1,o.h,o.w,rx,expand);
-        if(!o.stop.load())pass(temp,o.out,o.h,o.w,o.w,1,rz,expand);
+        if(weighted) {
+            weightedMorphPass(o,source,temp,o.w,1,o.h,o.w,rx,kernel==2,expand);
+            if(!o.stop.load())weightedMorphPass(o,temp,o.out,o.h,o.w,o.w,1,rz,kernel==2,expand);
+        } else {
+            pass(source,temp,o.w,1,o.h,o.w,int(rx),expand);
+            if(!o.stop.load())pass(temp,o.out,o.h,o.w,o.w,1,int(rz),expand);
+        }
     };
     sweep(*o.src,operation==0?amount>=0:operation==2);
     if(operation && !o.stop.load())sweep(o.out,operation==1);

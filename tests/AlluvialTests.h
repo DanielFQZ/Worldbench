@@ -1,0 +1,87 @@
+#pragma once
+#include "core/TerrainErosion.h"
+#include <stdexcept>
+
+inline void testAlluvial() {
+    using namespace wb::terrain;
+    const auto require=[](bool ok,const char *message) {
+        if(!ok)throw std::runtime_error(message);
+    };
+    constexpr int w=73,h=53;
+    const SnowScale scale{1.3,2.2,135.,0.};
+    const natural::GridMetric cells(w,h,scale);
+    std::atomic_bool stop=false;
+    Grid bed(w*h),out(w*h),rain(w*h,1),mask(w*h,1);
+    for(int z=0;z<h;++z)for(int x=0;x<w;++x) {
+        const double dx=(x-34.)/16.,dz=(z-22.)/11.;
+        bed[x+w*z]=float(.08+.82*std::exp(-dx*dx-dz*dz));
+    }
+    QJsonObject p{{"alluvial",2},{"strength",.42},{"transport",.15},{"iterations",4},
+                  {"featureScale",8},{"depositRate",1},{"soilDepth",.02},{"bedStrength",.2}};
+    QString error;
+    Op op{w,h,stop,p,[&](const char *port)->const Grid *{
+        return QString::fromLatin1(port)=="rain"?&rain:nullptr;
+    },&bed,nullptr,out,1ull<<20,error,0,135,0,scale.dx,scale.dz,scale.rise};
+    auto run=[&](int field) {
+        p["field"]=field;
+        require(erodeWorld("erode",op,scale) && error.isEmpty(),"alluvial solve");
+        return out;
+    };
+    auto checkVolume=[&](const Grid &surface) {
+        double diff=0;
+        for(int k=0;k<w*h;++k)diff+=cells.weight(k)*(surface[k]-bed[k]);
+        require(std::abs(diff)/(w*h)<1.e-6,"alluvial volume with full retention");
+    };
+    const auto result=run(0);
+    require(result!=bed && run(0)==result,"alluvial deterministic erosion");
+    checkVolume(result);
+    const auto flow=run(1),cut=run(2),fill=run(3),soil=run(4),rock=run(5);
+    const auto wear=run(6),bars=run(7);
+    for(int k=0;k<w*h;++k) {
+        const int x=k%w,z=k/w;
+        if(!x || x==w-1 || !z || z==h-1)
+            require(result[k]==bed[k] && flow[k]==0 && wear[k]==0 && bars[k]==0,"alluvial protected edge");
+        require(cut[k]>=rock[k] && rock[k]>=0 && fill[k]>=0 && soil[k]>=0,"alluvial stocks");
+        require(std::abs(result[k]-bed[k]+cut[k]-fill[k])<2.e-6,"alluvial gross exchange");
+        require(std::abs(soil[k]-.02/scale.rise+cut[k]-rock[k]-fill[k])<2.e-6,"alluvial soil balance");
+    }
+    for(const auto *signal:{&flow,&wear,&bars}) {
+        const auto [lo,hi]=std::minmax_element(signal->begin(),signal->end());
+        require(*lo==0 && *hi>0 && *hi<=1,"distinct alluvial visual signals");
+    }
+    p["maskStrength"]=0;
+    require(run(0)==result && run(2)==cut && run(3)==fill,"visual contrast independent of sediment");
+    for(int f:{1,6,7})require(run(f)==Grid(w*h,0),"alluvial mask gain");
+    p["maskStrength"]=1;
+    for(int z=0;z<h;++z)for(int x=w/2;x<w;++x)rain[x+z*w]=0;
+    for(int z=0;z<h;++z)mask[w/2+z*w]=0;
+    op.mask=&mask;
+    const auto separated=run(0);
+    checkVolume(separated);
+    for(int z=0;z<h;++z)for(int x=w/2;x<w;++x)
+        require(separated[x+z*w]==bed[x+z*w],"alluvial barrier prevents sediment transfer");
+    op.mask=nullptr;
+    std::fill(rain.begin(),rain.end(),0.f);
+    require(run(0)==bed && run(1)==Grid(w*h,0),"dry alluvial bed");
+    std::fill(rain.begin(),rain.end(),1.f);
+    p["transport"]=0;
+    require(run(0)==bed,"no alluvial transport");
+    p["transport"]=1;
+    p["alluvial"]=1;
+    p["strength"]=1;
+    p["iterations"]=8;
+    p["featureScale"]=2;
+    std::fill(bed.begin(),bed.end(),1.f);
+    require(run(0)==bed && run(1)==Grid(w*h,0),"flat bed produces no artificial flow");
+    bed[w*h/2]=0;
+    const auto pit=run(0);
+    require(pit[w*h/2]>0 && *std::max_element(pit.begin(),pit.end())<=1.00001f,
+            "point sinks receive bounded sediment pulses");
+    checkVolume(pit);
+    op.available=8;
+    require(erodeWorld("erode",op,scale) && !error.isEmpty(),"alluvial scratch budget");
+    stop=true;
+    error.clear();
+    out=bed;
+    require(erodeWorld("erode",op,scale) && error.isEmpty() && out==bed,"alluvial cancellation");
+}

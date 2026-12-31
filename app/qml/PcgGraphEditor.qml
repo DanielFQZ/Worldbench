@@ -187,7 +187,7 @@ Rectangle {
      const group = spec(t).category
      return t==="macro" ? "宏" : group==="颜色" ? "合成" : group||""
  }
- function parameterBounds(type,key) {
+ function parameterBounds(type,key,params) {
      if(!terrainMode && type==="color_blocks") {
          if(key==="preserveSlope")return [0,90]
          if(key==="wpStrength")return [0,1]
@@ -195,11 +195,13 @@ Rectangle {
          if(key==="patchSize")return [0,65536]
      }
      if(terrainMode && key==="metersPerBlock")return [0,100000]
+     if(terrainMode && type==="moisture" && key==="convergence" && params?.wetModel>0)return [0,1]
      const range=terrainMode && terrainBounds[type]?.[key]
      return range||[-100000,100000]
  }
  readonly property var terrainBounds: ({
     layers:{strength:[0,1],feather:[0,1],bias:[0,1]},
+    coast:{shoreHeight:[.001,4096],fillRadius:[0,4096]},
     moisture:{moisture:[0,1],convergence:[0,32]},
     quick_texture:{stainStrength:[0,1],detailRadius:[0,4096],pigmentVariation:[0,1],reliefDetail:[0,2],moisture:[0,1],slopeInfluence:[0,1],emphasis:[0,1],talusMix:[0,1]},
     perlin:{anchorX:[-30000000,30000000],anchorZ:[-30000000,30000000],octaves:[0,10],firstStyleCount:[1,10],firstAmplitude:[0,4],steepness:[0,1],elevation:[0,1],
@@ -293,6 +295,14 @@ Rectangle {
      const g=clone(), n=g.nodes.find(node=>node.id===id)
      if(!n)return
      n.parameters[key]=value
+     if(terrainMode && n.type==="moisture" && key==="wetModel" && value>0) {
+         // A drainage exponent can exceed the material model's unit range.
+         for(const field of ["convergence","moisture"]) {
+             if(n.parameters[field]===undefined)continue
+             const limits=parameterBounds(n.type,field,n.parameters)
+             n.parameters[field]=Math.max(limits[0],Math.min(limits[1],n.parameters[field]))
+         }
+     }
      if (n.type==="palette" && key==="colors" && value===4 && !n.parameters.stops) {
          const p=Object.assign({},spec(n.type).parameters,n.parameters)
          n.parameters.stops=[[0,p.colorA],[1,p.colorB]]
@@ -304,7 +314,9 @@ Rectangle {
  function singleLine(text) { return String(text).replace(/[\r\n\u2028\u2029]+/g," ") }
  function parameterFields(n,spec,macro) {
      const fields=Object.create(null), kind=n.type
-     const labels=kind==="perlin"?{elevation:qsTr("高程偏移"),octaves:qsTr("噪声层数 · 0 自动")}:
+     const bandShore=kind==="coast" && n.parameters.shoreMode===1
+     const labels=bandShore?{beachWidth:qsTr("水下带 · 高差比"),landWidth:qsTr("陆上带 · 高差比")}:
+                  kind==="perlin"?{elevation:qsTr("高程偏移"),octaves:qsTr("噪声层数 · 0 自动")}:
                   kind==="weather"?{iterations:qsTr("迭代次数 0–64")}:
                   kind==="snowpack"?{iterations:qsTr("搬运步长 0–256")}:{}
      const fallback={
@@ -315,7 +327,10 @@ Rectangle {
          field:kind==="erode"?[qsTr("冲刷后高度"),qsTr("流量"),qsTr("侵蚀量"),qsTr("沉积量")]:null
      }
      for (const key of Object.keys(Object.assign({},spec.parameters,n.parameters))) {
-         if (["uiX","uiY","graph","points","shapes","bitmap","definition"].includes(key)) continue
+         if (["uiX","uiY","graph","points","shapes","bitmap","definition","octaveBands"].includes(key)) continue
+         if (kind==="coast" && (bandShore?["width","direction"]:["fillRadius"]).includes(key)) continue
+         if (kind==="moisture" && ((n.parameters.wetModel||0)>0 ?
+             ["humidity","area","radius"]:["metersPerBlock","moisture"]).includes(key)) continue
          if (kind==="color_blocks" && (key==="mappingId" || n.parameters.mappingId)) continue
          if (kind==="output_surface" && key==="biome") continue
          if (kind==="color_blocks" && (key==="wpOrder" || (key==="wpStrength" && (!n.parameters.wpOrder || n.parameters.smoothRadius!==1)))) continue
@@ -347,6 +362,8 @@ Rectangle {
     wpStrength:qsTr("邻格占比"),metric:qsTr("选色方式"),smoothRadius:qsTr("缓坡平滑"),preserveSlope:qsTr("保留原色坡角（度）"),landformAware:qsTr("限制地貌与过程"),
     naturalOnly:qsTr("仅自然方块"),stops:qsTr("颜色序列"),channel:qsTr("颜色通道"),
     moisture:qsTr("湿润度"),slopeInfluence:qsTr("坡度影响"),emphasis:qsTr("特征强调"),talusMix:qsTr("碎石混合"),
+    alluvial:qsTr("输沙方式"),uplift:qsTr("地层塑形"),morphKernel:qsTr("扩缩轮廓"),
+    shoreMode:qsTr("海岸塑形"),shoreHeight:qsTr("滩面高差（格）"),fillRadius:qsTr("填洼半径（格）"),
     noiseStyle:qsTr("噪声风格"),firstStyle:qsTr("首层风格"),firstStyleCount:qsTr("首层风格作用层数"),firstAmplitude:qsTr("首层振幅"),steepness:qsTr("陡峭度"),
     detailPower:qsTr("细节强度"),detailGain:qsTr("细节增益"),detailOffset:qsTr("细节偏移"),leadIn:qsTr("细节起始层"),
     featureScale:qsTr("特征尺度（格）"),soilScour:qsTr("覆土冲刷"),maskStrength:qsTr("蒙版强度"),

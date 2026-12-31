@@ -337,6 +337,18 @@ ColumnLayout {
       }
      }
      Loader {
+      active:body.host.terrainMode && body.current?.type==="perlin"
+      visible:active
+      Layout.fillWidth:true;Layout.leftMargin:body.padding;Layout.rightMargin:body.padding
+      sourceComponent:OctaveBands {
+       objectName:"terrainOctaves"
+       bands:body.current?.parameters.octaveBands||[]
+       styles:body.host.spec("perlin").choices?.noiseStyle||[]
+       defaultStyle:body.current?.parameters.noiseStyle||0
+       onEditRequested:a=>body.patchParam("octaveBands",a)
+      }
+     }
+     Loader {
       active:body.current?.type==="color_ramp" || (body.host.terrainMode && body.current?.type==="palette" && body.current.parameters.colors===4)
       visible:active
       Layout.fillWidth:true;Layout.leftMargin:body.padding;Layout.rightMargin:body.padding
@@ -477,7 +489,7 @@ ColumnLayout {
        Component {
         id:numberField
         WorkbenchSpinBox {
-         readonly property var bounds:body.host.parameterBounds(row.kind,row.modelData)
+         readonly property var bounds:body.host.parameterBounds(row.kind,row.modelData,row.current?.parameters)
          readonly property real multiplier:["anchorX","anchorZ"].includes(row.modelData)?50:1000
          from:Math.round(bounds[0]*multiplier);to:Math.round(bounds[1]*multiplier)
          value:Math.round(Number(row.fieldValue??0)*multiplier)

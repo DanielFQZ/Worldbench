@@ -157,6 +157,10 @@ QByteArray entityChunk(const QString &path, int cx, int cz) {
 #include "SeamAtlas.h"
 #include "NaturalModelTests.h"
 #include "GeneratorModelTests.h"
+#include "PerlinBandsTests.h"
+#include "MorphologyTests.h"
+#include "ReliefTests.h"
+#include "AlluvialTests.h"
 #include "FilterModelTests.h"
 #include "VectorModelTests.h"
 #include "StudioModelTests.h"
@@ -194,6 +198,10 @@ int main(int argc, char **argv) {
         studioModelChecks();
         scatterModelChecks();
         generatorModelChecks();
+        perlinBandsChecks();
+        morphologyChecks();
+        reliefChecks();
+        testAlluvial();
         filterModelChecks();
         terrainDesignChecks();
         terrainWaterChecks();

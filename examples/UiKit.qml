@@ -171,6 +171,12 @@ WB.WorkbenchWindow {
                 colors = next
             }
         }
+        WB.OctaveBands {
+            Layout.fillWidth: true
+            styles: [qsTr("基础"), qsTr("山脊"), qsTr("云团")]
+            bands: [[2, 1], [1, 0.75]]
+            onEditRequested: updated => bands = updated
+        }
         WB.TerrainRamp {
             Layout.fillWidth: true
             stops: [[0,0x35542c],[.45,0xba9f61],[1,0xd7dbd5]]

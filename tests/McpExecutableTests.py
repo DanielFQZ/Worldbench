@@ -294,12 +294,23 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             texture["nodes"][0]["parameters"]["firstStyleCount"]=1.5
             mutate("terrain_graph",{**stage,"graph":texture},error=True)
             texture["nodes"][0]["parameters"]["firstStyleCount"]=2
+            perlin=texture["nodes"][0]["parameters"]
+            perlin["octaveBands"]=[[1.5,1]]
+            mutate("terrain_graph",{**stage,"graph":texture},error=True)
+            perlin["octaveBands"]=[[2,1],[10,.75]]
+            perlin["direction"]=37
+            erosion=next(n["parameters"] for n in texture["nodes"] if n["id"]=="erosion")
+            erosion["alluvial"]=3
+            mutate("terrain_graph",{**stage,"graph":texture},error=True)
+            erosion["alluvial"]=2
             check(mutate("terrain_graph",{**stage,"graph":texture})["pending"],"stage named material outputs")
             tex_job=mutate("terrain_graph",{"action":"build","id":terrain_id,"edge":128})
             check(wait_job(tex_job)["state"]=="completed" and
                   inspect_graph()["graph"]["connections"]==texture["connections"],"surface graph built via stdio")
             check(next(n for n in inspect_graph()["graph"]["nodes"] if n["id"]=="base")["parameters"]["firstStyleCount"]==2,
                   "leading Perlin octave count retained by the built graph")
+            check(next(n for n in inspect_graph()["graph"]["nodes"] if n["id"]=="base")["parameters"]["octaveBands"]==perlin["octaveBands"],
+                  "individual styles and amplitudes retained by the built graph")
             mutate("undo")
             mutate("undo")
             snow = {"id":terrain_id,"name":"Snow","nodes":[

@@ -104,6 +104,13 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                     onEditRequested: function(key, nextValue) { lastEdit = key + "=" + nextValue }
                     onBuildRequested: buildCount++
                 }
+                WB.OctaveBands {
+                    objectName: "standaloneOctaves"
+                    width: 184
+                    styles: ["A", "B"]
+                    bands: []
+                    onEditRequested: updated => bands = updated
+                }
                 WB.TerrainRamp {
                     width: 204
                     objectName: "standaloneRamp"
@@ -377,6 +384,13 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
         QCoreApplication::processEvents();
         check(applyLayer->mapToItem(surfaceBar,{applyLayer->width(),0}).x()<=surfaceBar->width()+1 &&
               layerScope->width()>64,"compact scaled layer controls fit");
+        auto *octaves=standalone->findChild<QQuickItem *>("standaloneOctaves");
+        auto *addBand=standalone->findChild<QQuickItem *>("octaveAdd");
+        auto *removeBand=standalone->findChild<QQuickItem *>("octaveRemove");
+        check(octaves && addBand && removeBand && !removeBand->isEnabled() &&
+              QMetaObject::invokeMethod(addBand,"click") && octaves->property("count").toInt()==1 &&
+              removeBand->isEnabled() && QMetaObject::invokeMethod(removeBand,"click") &&
+              octaves->property("count").toInt()==0,"standalone octave overrides can return to inherited values");
         auto *ramp=standalone->findChild<QQuickItem *>("standaloneRamp");
         auto *insert=standalone->findChild<QQuickItem *>("rampAdd");
         auto *erase=standalone->findChild<QQuickItem *>("rampRemove");

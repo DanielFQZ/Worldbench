@@ -31,6 +31,7 @@
 <file alias="ToolHeading.qml">qml/Worldbench/UI/ToolHeading.qml</file>
 <file alias="RecentFileActions.qml">qml/Worldbench/UI/RecentFileActions.qml</file>
 <file alias="TerrainPalette.qml">qml/Worldbench/UI/TerrainPalette.qml</file>
+<file alias="OctaveBands.qml">qml/Worldbench/UI/OctaveBands.qml</file>
 <file alias="TerrainRamp.qml">qml/Worldbench/UI/TerrainRamp.qml</file>
 <file alias="TerrainLayerActions.qml">qml/Worldbench/UI/TerrainLayerActions.qml</file>
 <file alias="TerrainScaleBar.qml">qml/Worldbench/UI/TerrainScaleBar.qml</file>

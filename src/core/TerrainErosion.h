@@ -1285,6 +1285,320 @@ inline void reworkSediment(const Op &o,const GridMetric &m,Grid &soil,Grid &proc
 }
 
 
+// A wide catchment exchanges sediment on two different scales. At source,
+// use both the local relief and the grade sustained over a reach. At the
+// receiving end a sequence of overlapping flood pulses shares the available
+// volume among neighbouring valleys. No elevation datum is involved.
+enum class ReachFilter { Floor, Head, Flux };
+inline void reachPass(const Op &o,const Grid &src,Grid &dst,int radius,bool rows,ReachFilter mode) {
+    const int n=rows?o.w:o.h,lines=rows?o.h:o.w,step=rows?1:o.w;
+    const int r=std::min(radius,n-1);
+    bands(n,lines,[&](int begin,int end) {
+        std::vector<int> low(mode==ReachFilter::Floor?n:0);
+        for(int j=begin;j<end && !o.stop.load();++j) {
+            const int origin=rows?j*o.w:j;
+            auto sample=[&](int i){return src[origin+i*step];};
+            auto open=[&](int i){return readAt(o.mask,origin+i*step,1)>0;};
+            for(int a=0;a<n;) {
+                if(!open(a)) {
+                    dst[origin+a*step]=mode==ReachFilter::Flux?0:sample(a);
+                    ++a;continue;
+                }
+                int b=a+1;
+                while(b<n && open(b))++b;
+                if(mode==ReachFilter::Floor) {
+                    int head=0,tail=0,next=a;
+                    for(int i=a;i<b;++i) {
+                        while(head<tail && low[head]<i-r)++head;
+                        while(next<std::min(i+r+1,b)) {
+                            while(head<tail && sample(low[tail-1])>=sample(next))--tail;
+                            low[tail++]=next++;
+                        }
+                        dst[origin+i*step]=sample(low[head]);
+                    }
+                } else {
+                    // Head extrapolates the last open surface. Flux uses
+                    // zero extension, making each 1-D kernel self-adjoint.
+                    auto get=[&](int i)->double {
+                        if(i>=a && i<b)return sample(i);
+                        if(mode==ReachFilter::Flux)return 0.;
+                        return sample(std::clamp(i,a,b-1));
+                    };
+                    double sum=mode==ReachFilter::Head?r*double(sample(a)):0.;
+                    for(int i=a;i<std::min(a+r+1,b);++i)sum+=sample(i);
+                    if(mode==ReachFilter::Head && a+r>=b)sum+=(a+r+1-b)*double(sample(b-1));
+                    for(int i=a;i<b;++i) {
+                        dst[origin+i*step]=float((mode==ReachFilter::Flux?std::max(0.,sum):sum)/(2*r+1));
+                        sum-=get(i-r);
+                        sum+=get(i+r+1);
+                    }
+                }
+                a=b;
+            }
+        }
+    });
+}
+
+inline void alluvialSolve(const Op &o,const GridMetric &m,const Grid *hard,bool preserve) {
+    const int field=int(o.num("field"));
+    const auto rain=o.get("rain"),channels=o.get("water"),stock=o.get("soil");
+    const auto size=o.src->size();
+    for(auto g:{rain,channels,stock})if(g && g->size()!=size) {o.error="流水侵蚀输入尺寸不符";return;}
+    const double dx=m.scale.dx,dz=m.scale.dz,rise=m.scale.rise,pitch=std::sqrt(dx*dz);
+    const auto exposure=unit(o.num("strength",.45));
+    const int duration=std::clamp(int(o.num("iterations",4)),0,32);
+    const int scales=std::clamp(int(o.num("scales",3)),1,5);
+    const double feature=std::max(0.,o.num("featureScale",24));
+    const double travel=std::max(0.,o.num("pathLength",24));
+    const double rock=1.-unit(o.num("bedStrength",.75));
+    const double transport=unit(o.num("transport",1));
+    const double settling=unit(o.num("depositRate",.25));
+    const double mixing=unit(o.num("particleShare",.35));
+    const double sensitivity=std::clamp(o.num("maskStrength",1),0.,16.);
+    const double depth=std::max(0.,o.num("soilDepth"))/rise;
+    const double scour=std::clamp(o.num("soilScour",.75),-1.,1.);
+    const double extent=std::min((o.w-1)*dx,(o.h-1)*dz);
+    const auto loose=[&](int k){return depth*unit(readAt(stock,k,1));};
+    o.out=*o.src;
+    if(!duration || exposure<=0 || transport<=0 || travel<=0 || extent<=0) {
+        if(field)o.map([&](int k,int,int,double,double,double){return field==4?loose(k):0.;},false);
+        return;
+    }
+    // The maximum occurs while estimating fan divergence or when
+    // back-propagating a saturated receiving cell's rejected share.
+    const auto lineBytes=size_t(10)*std::max(o.w,o.h)*sizeof(int);
+    if(!o.room((field==1?5:9)*size*sizeof(float)+lineBytes))return;
+    const double width=std::min(extent*.25,std::max(pitch,feature));
+    const double bandsWide=double(1<<(scales-1));
+    const double reach=std::min(extent*.3,width*(1.+.2*std::sqrt(bandsWide)+2.*bandsWide*sq(transport)));
+    const double energy=duration*exposure;
+    const double drift=std::lerp(3.15*std::sqrt(energy),4.65,transport);
+    const double spread=std::min(extent*.4,travel*std::sqrt(bandsWide)*drift);
+    const auto radius=[](double metres,double cell,int samples) {
+        return std::clamp(int(std::round(std::min(double(samples-1),metres/cell))),0,samples-1);
+    };
+    const auto fraction=[&](int x,int z) {
+        const double edge=std::min(std::min(x,o.w-1-x)*dx,std::min(z,o.h-1-z)*dz);
+        const double fade=preserve?ease(edge/width):1.;
+        return fade*unit(readAt(o.mask,z*o.w+x,1));
+    };
+    // Initialize runoff with only the mobile fraction of each sample's
+    // rainfall. Integrate over the descending faces in drainage order.
+    Grid wet(size);
+    {
+        Drainage bed;
+        if(!bedOrder(o,m,bed))return;
+        const double decay=std::max(pitch,width*.7);
+        std::fill(bed.flow.begin(),bed.flow.end(),0.f);
+        for(size_t i=size;i-->0;) {
+            if((i&8191)==0 && o.stop.load())return;
+            const int k=bed.order[i];
+            const Runoff channel(m,bed,o.mask,k);
+            const double grade=channel.grade*rise;
+            const double mobile=grade/(grade+.035);
+            const double rainRate=unit(readAt(rain,k,channels?0.:1.))*mobile+4.*unit(readAt(channels,k));
+            const double water=bed.flow[k]+rainRate*m.weight(k)*unit(readAt(o.mask,k,1));
+            const double leakage=std::exp(-channel.length/decay);
+            channel.spread(bed.flow,water*leakage);
+            wet[k]=float(water*pitch/width);
+        }
+    }
+    if(field==1) {
+        Grid temp0(size),zone(size);
+        reachPass(o,wet,temp0,radius(.14*width,dx,o.w),true,ReachFilter::Head);
+        reachPass(o,temp0,zone,radius(.14*width,dz,o.h),false,ReachFilter::Head);
+        o.map([&](int k,int x,int z,double,double,double){
+            const double water=std::lerp(wet[k],zone[k],.45f);
+            return fraction(x,z)*(-std::expm1(-water*sensitivity/(1.+.25*water)));
+        },false);
+        return;
+    }
+    Grid cut(size),floor(size),head(size),temp(size);
+    reachPass(o,*o.src,temp,radius(reach,dx,o.w),true,ReachFilter::Floor);
+    reachPass(o,temp,floor,radius(reach,dz,o.h),false,ReachFilter::Floor);
+    for(int i=0;i<2;++i) {
+        reachPass(o,i?head:*o.src,temp,radius(.55*reach,dx,o.w),true,ReachFilter::Head);
+        reachPass(o,temp,head,radius(.55*reach,dz,o.h),false,ReachFilter::Head);
+    }
+    if(o.stop.load())return;
+    // With short transport, suspended sediment progressively armours
+    // the next pass. Limit the cumulative attack without reversing it.
+    const double attack=(.148-.011*transport)*std::sqrt(energy/(1.+.71*(1.-transport)*energy))*
+                        (-std::expm1(-45.*transport));
+    const auto seed=unsigned(int(o.num("seed",42)));
+    Grid supply(size),rockCut(size);
+    bands(o.w,o.h,[&](int begin,int end) {
+        for(int z=begin;z<end && !o.stop.load();++z)for(int x=0;x<o.w;++x) {
+            const int k=x+z*o.w;
+            const double cap=fraction(x,z);
+            const double relief=std::max(0.,double((*o.src)[k]-floor[k]));
+            if(!cap || !relief)continue;
+            auto grade=[&](int prev,int next,double cell) {
+                return (head[next]-head[prev])/(2.*cell);
+            };
+            const double gx=grade(k-(x>0),k+(x+1<o.w),dx);
+            const double gz=grade(k-o.w*(z>0),k+o.w*(z+1<o.h),dz);
+            const double slope=std::hypot(gx,gz);
+            const double length=reach/(slope+.012/rise);
+            const double downstream=o.sample(&head,(x-gx*length/dx)/(o.w-1),(z-gz*length/dz)/(o.h-1));
+            const double fall=std::max(0.,head[k]-downstream);
+            const double velocity=std::sqrt(slope*rise);
+            const double power=std::sqrt(relief*fall)*velocity*(.35+2.*velocity);
+            const double local=.65*std::sqrt(relief*reach*slope)+.35*relief;
+            const double intensity=std::lerp(local,power,.75*sq(transport));
+            const double rainRate=unit(readAt(rain,k,channels?0.:1.))+4.*unit(readAt(channels,k));
+            const double drive=std::lerp(rainRate,std::min(2.,double(wet[k])),.15*mixing);
+            const double grain=1.+.005*mixing*(randomAt(x,z,seed)-.5);
+            const double demand=std::min(relief,attack*drive*intensity*grain);
+            const double soil=std::min({loose(k),relief,demand*(1.+scour)});
+            const double bed=std::max(0.,demand-soil)*rock*(1.-unit(readAt(hard,k)));
+            rockCut[k]=float(cap*bed);
+            cut[k]=float(cap*soil+rockCut[k]);
+            o.out[k]-=cut[k];
+            // Some fine material stays suspended. The longer and steeper
+            // the reach, the larger its share. Full retention is conservative.
+            const double mobile=unit(relief*rise/(3.*width));
+            const double loss=(1.-settling)*std::lerp(.77*mobile*mobile,.37*unit(.3+mobile),transport);
+            supply[k]=float(cut[k]*(1.-loss)*m.weight(k));
+        }
+    });
+    if(o.stop.load())return;
+    if(field==5){o.out.swap(rockCut);return;}
+    if(field==2){o.out.swap(cut);return;}
+    double low=std::numeric_limits<double>::max(),high=-low;
+    for(size_t k=0;k<size;++k) {
+        if((k&8191)==0 && o.stop.load())return;
+        if(readAt(o.mask,int(k),1)<=0)continue;
+        low=std::min(low,double(o.out[k]));
+        high=std::max(high,double((*o.src)[k]));
+    }
+    const double loadHeight=(.082+.238*transport)*width/rise;
+    const int pulses=std::min(10,2*duration);
+    // A compact fan travelling along a convex, divergent spur has less
+    // opportunity to settle there than on its sheltered, converging flanks.
+    // Measure convergence on the surrounding head, not on individual rills.
+    Grid residence;
+    if(transport<1.) {
+        residence.resize(size);
+        auto pair=[&](const Grid &input,Grid &dest,double span) {
+            reachPass(o,input,temp,radius(span,dx,o.w),true,ReachFilter::Head);
+            reachPass(o,temp,dest,radius(span,dz,o.h),false,ReachFilter::Head);
+        };
+        pair(*o.src,head,width*2.5);
+        pair(head,head,width*2.5);
+        Grid sx(size);
+        bands(o.w,o.h,[&](int begin,int end) {
+            for(int z=begin;z<end && !o.stop.load();++z)for(int x=0;x<o.w;++x) {
+                const int k=x+z*o.w;
+                auto h=[&](int b){return readAt(o.mask,b,1)>0?head[b]:head[k];};
+                const double gx=(h(k+(x+1<o.w))-h(k-(x>0)))/(2.*dx);
+                const double gz=(h(k+o.w*(z+1<o.h))-h(k-o.w*(z>0)))/(2.*dz);
+                const double norm=std::hypot(gx,gz)+.018/rise;
+                sx[k]=float(gx/norm);floor[k]=float(gz/norm);
+            }
+        });
+        bands(o.w,o.h,[&](int begin,int end) {
+            for(int z=begin;z<end && !o.stop.load();++z)for(int x=0;x<o.w;++x) {
+                const int k=x+z*o.w;
+                head[k]=float(width*((sx[k+(x+1<o.w)]-sx[k-(x>0)])/(2.*dx)+
+                                (floor[k+o.w*(z+1<o.h)]-floor[k-o.w*(z>0)])/(2.*dz)));
+                residence[k]=float(unit(wet[k]*2.));
+            }
+        });
+        pair(head,floor,width);
+        pair(residence,head,width*.7);
+        for(size_t k=0;k<size;++k) {
+            if((k&8191)==0 && o.stop.load())return;
+            const double convergence=std::exp(std::clamp(18.*(floor[k]+.025),-3.,0.));
+            residence[k]=float(std::lerp(1.,convergence*(1.+1.75*head[k]),1.-sq(transport)));
+        }
+        pair(residence,residence,width*.4);
+    }
+    // D maps a receiving weight to its accessible area at each source.
+    // Sending a volume v across D^T(v / D(weight)) * weight conserves the
+    // mobilized volume even at the edges. Recompute the weights after
+    // each pulse: a deepening fan becomes less attractive to the next.
+    Grid share(size);
+    for(int i=0;i<pulses;++i) {
+        const double phase=(i+.5)/pulses-.5;
+        const double spreadNow=spread*std::exp2(phase*(scales-1)*1.42);
+        const int rx=radius(spreadNow,dx,o.w),rz=radius(spreadNow,dz,o.h);
+        auto &weight=floor;
+        bands(o.w,o.h,[&](int first,int last) {
+            for(int z=first;z<last && !o.stop.load();++z)for(int x=0;x<o.w;++x) {
+                const int k=x+z*o.w;
+                const double exponent=std::clamp((o.out[k]-low)/loadHeight,0.,21.);
+                weight[k]=float(m.weight(x,z)*fraction(x,z)*std::exp(-exponent)*(residence.empty()?1.f:residence[k]));
+            }
+        });
+        if(o.stop.load())return;
+        auto distribute=[&](const Grid &source,bool forward) {
+            for(int pass=0;pass<2 && !o.stop.load();++pass) {
+                reachPass(o,pass?head:source,temp,forward?rx:rz,forward,ReachFilter::Flux);
+                reachPass(o,temp,head,forward?rz:rx,!forward,ReachFilter::Flux);
+            }
+        };
+        distribute(weight,true);
+        for(size_t k=0;k<size;++k) {
+            if((k&8191)==0 && o.stop.load())return;
+            share[k]=head[k]>0?supply[k]/head[k]:0.f;
+        }
+        distribute(share,false);
+        // A point sink must not become a spike. Limit the mobile depth
+        // per pulse, reserving room for any future load returned to each
+        // donor. The rejected fraction is routed back through D, rather
+        // than clipping heights and losing the excess mass.
+        bool rejected=false;
+        for(size_t k=0;k<size;++k) {
+            if((k&8191)==0 && o.stop.load())return;
+            const double volume=pulses*m.weight(int(k));
+            const double proposed=head[k]*weight[k]/volume;
+            const double reserve=supply[k]*(pulses-i)/volume;
+            const double space=std::clamp(high-o.out[k]-reserve,0.,2.*loadHeight);
+            if(proposed>space) {
+                o.out[k]+=float(space);
+                weight[k]*=float(1.-space/proposed);
+                rejected=true;
+            } else {
+                o.out[k]+=float(proposed);
+                weight[k]=0;
+            }
+        }
+        if(rejected) {
+            distribute(weight,true);
+            for(size_t k=0;k<size;++k) {
+                if((k&8191)==0 && o.stop.load())return;
+                o.out[k]+=float(share[k]*head[k]/(pulses*m.weight(int(k))));
+            }
+        }
+    }
+    if(!field)return;
+    if(field>=6) {
+        reachPass(o,wet,temp,radius(.14*width,dx,o.w),true,ReachFilter::Head);
+        reachPass(o,temp,head,radius(.14*width,dz,o.h),false,ReachFilter::Head);
+        reachPass(o,cut,temp,radius(width,dx,o.w),true,ReachFilter::Head);
+        reachPass(o,temp,supply,radius(width,dz,o.h),false,ReachFilter::Head);
+        reachPass(o,*o.src,temp,radius(2.*width,dx,o.w),true,ReachFilter::Floor);
+        reachPass(o,temp,floor,radius(2.*width,dz,o.h),false,ReachFilter::Floor);
+    }
+    o.map([&](int k,int x,int z,double,double,double y) {
+        const double landed=std::max(0.,o.out[k]-y+cut[k]);
+        if(field==3)return landed;
+        if(field==4)return std::max(0.,loose(k)+landed+rockCut[k]-cut[k]);
+        // Optical exposures are dimensionless and independent of the raw
+        // erosion/settling ledgers. Stream contact brightens active bars.
+        const double discharge=std::lerp(double(wet[k]),double(head[k]),.4);
+        const double activity=fraction(x,z)*unit(supply[k]*rise/(.006*width));
+        const double headroom=std::max(0.,y-floor[k])*rise/width;
+        const double slope=std::hypot((o.at(x+1,z)-o.at(x-1,z))/(2.*dx),(o.at(x,z+1)-o.at(x,z-1))/(2.*dz))*rise;
+        const double shear=slope/(1.+.25*slope*slope);
+        const double abrasion=.42*cut[k]*rise/width+.17*activity*discharge*shear;
+        const double settlingArea=.2*landed*rise/width+
+            .48*activity*std::min(1.4,discharge)*discharge*std::exp(-1.8*headroom);
+        return -std::expm1(-sensitivity*(field==6?abrasion:settlingArea));
+    },false);
+}
+
 // One storm per iteration. A parcel can cross the entire catchment within
 // a storm.
 // Loose soil, carried sediment and cumulative exchange are distinct stocks.
@@ -1586,6 +1900,7 @@ inline bool erodeWorld(const QString &op,const Op &o,SnowScale scale) {
     }
     const natural::GridMetric metric(o.w,o.h,scale);
     if(op=="weather")natural::weather(o,metric,hard);
+    else if(o.num("alluvial")>0)natural::alluvialSolve(o,metric,hard,o.num("alluvial")==2);
     else natural::hydraulic(o,metric,hard);
     return true;
 }

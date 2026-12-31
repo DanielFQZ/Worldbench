@@ -220,10 +220,11 @@ double metersPerBlock(const Op &o) {
 // Process water only when all descending inflows have arrived. Equal
 // elevations do not exchange water, so no arbitrary ordering breaks ties.
 bool soilWater(const Op &o,const Grid *rain,const Grid *water,bool embedded) {
-    // A dry apron lets runoff leave a lateral edge and return farther
+    // Except for in-domain runoff, a dry apron lets flow leave and return
     // downhill. Only the original terrain receives rain. Keep the physical
     // sample pitch unchanged, including on non-square heightfields.
-    constexpr int margin=8;
+    const bool local=!embedded && o.num("wetModel")==2;
+    const int margin=local?0:8;
     const int width=o.w+2*margin,height=o.h+2*margin;
     const size_t count=size_t(width)*height;
     if(!o.room(count*(sizeof(int)+sizeof(uint8_t)+sizeof(float))))return false;
@@ -238,8 +239,9 @@ bool soilWater(const Op &o,const Grid *rain,const Grid *water,bool embedded) {
     // column per sample, then route this column in catchment space.
     const double rainRate=std::lerp(.001,16.,(std::exp2(8*moisture)-1)/255.);
     const double wetScale=std::exp(1.)*rainRate*contour/8000.;
-    const double dx=o.dx*(embedded && o.w>1?1.-1./o.w:1.);
-    const double dz=o.dz*(embedded && o.h>1?1.-1./o.h:1.);
+    const bool fullSlope=embedded || local;
+    const double dx=o.dx*(fullSlope && o.w>1?1.-1./o.w:1.);
+    const double dz=o.dz*(fullSlope && o.h>1?1.-1./o.h:1.);
     std::vector<uint8_t> upstream(count);
     std::vector<int> queue;
     queue.reserve(count);
@@ -249,16 +251,18 @@ bool soilWater(const Op &o,const Grid *rain,const Grid *water,bool embedded) {
         for(int j=-1;j<=1;++j)
             for(int i=-1;i<=1;++i) {
                 if(!i && !j)continue;
+                if(local && (x+i<0 || x+i>=width || z+j<0 || z+j>=height))continue;
                 fn(k+j*width+i,center-o.at(x+i,z+j),!i?o.dz:!j?o.dx:diagonal);
             }
     };
     // The outer ring is an absorbing outlet. It cannot contribute inflow.
-    for(int z=1-margin;z<o.h+margin-1;++z) {
+    const int inset=local?0:1-margin;
+    for(int z=inset;z<o.h-inset;++z) {
         if(o.stop.load())return false;
-        for(int x=1-margin;x<o.w+margin-1;++x) {
+        for(int x=inset;x<o.w-inset;++x) {
             const int k=index(x,z);
             neighbors(k,[&](int i,double drop,double) {
-                if(drop<0 && i>=width && i<int(count)-width && i%width && i%width!=width-1)++upstream[k];
+                if(drop<0 && (local || (i>=width && i<int(count)-width && i%width && i%width!=width-1)))++upstream[k];
             });
             if(!upstream[k])queue.push_back(k);
             if(x>=0 && z>=0 && x<o.w && z<o.h) {
@@ -276,7 +280,7 @@ bool soilWater(const Op &o,const Grid *rain,const Grid *water,bool embedded) {
             if(drop<=0)return;
             const double d=drop*8000./(scale*spacing);
             receivers[n]=i;
-            shares[n]=d*std::lerp(1.,sq(d),focus);
+            shares[n]=local?std::pow(d,1.2+focus):d*std::lerp(1.,sq(d),focus);
             total+=shares[n++];
         });
         if(n) {
@@ -291,10 +295,10 @@ bool soilWater(const Op &o,const Grid *rain,const Grid *water,bool embedded) {
     }
     o.map([&](int k,int x,int z,double,double,double) {
         if(readAt(water,k)>0)return 1.;
-        // Embedded shading uses one-sided endpoint derivatives. Independent
-        // drainage extends the boundary sample and retains its half gradient.
-        const double spanX=embedded && (x==0 || x==o.w-1)?dx:2*dx;
-        const double spanZ=embedded && (z==0 || z==o.h-1)?dz:2*dz;
+        // Local and embedded gradients use full one-sided endpoint differences.
+        // The original extended model retains its half gradient.
+        const double spanX=fullSlope && (x==0 || x==o.w-1)?dx:2*dx;
+        const double spanZ=fullSlope && (z==0 || z==o.h-1)?dz:2*dz;
         const double gx=(o.at(x+1,z)-o.at(x-1,z))/spanX;
         const double gz=(o.at(x,z+1)-o.at(x,z-1))/spanZ;
         const double grade=std::hypot(gx,gz)*std::abs(o.rise);
@@ -432,7 +436,7 @@ bool colorFields(const QString &type,const Op &o,uint64_t bitmapGeneration) {
         });
         return true;
     }
-    if(type=="quick_texture" || (type=="moisture" && o.num("wetModel")==1)) {
+    if(type=="quick_texture" || (type=="moisture" && o.num("wetModel")>=1)) {
         surfaceTexture(o,type=="moisture"?5:int(o.num("field")),type=="quick_texture");
         return true;
     }

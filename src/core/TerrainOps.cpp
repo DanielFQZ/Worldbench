@@ -73,7 +73,7 @@ void addTerrainOps(QJsonArray &catalog) {
     auto equal=catalog.last().toObject();
     equal["labels"]=QJsonObject{{"equalizationMode","均衡模式"}};
     catalog.replace(catalog.size()-1,equal);
-    add("morph","扩张与收缩","塑形","正半径扩张，负半径收缩。单位为 512 格标准图幅。",{"value","mask"},{{"radius",6}});
+    add("morph","扩张与收缩","塑形","正半径扩张，负半径收缩。高斯半径为标准差，整格方形仅包含半径内的采样点。",{"value","mask"},{{"radius",6}});
     add("flip","翻转","塑形","镜像或交换两个坐标轴。",{"value","mask"},{{"axis",0}},
         {{"axis",QJsonArray{"水平镜像","垂直镜像","交换 X / Z","双轴镜像"}}});
     add("chance","概率蒙版","选区","按输入权重与固定种子散布，尺度决定散点大小。",{"value"},{{"seed",42},{"density",.7},{"scale",2}});
@@ -106,8 +106,13 @@ void addTerrainOps(QJsonArray &catalog) {
     add("snowpack","积雪与滑移","侵蚀","按雪线、坡度与风向重新分配积雪。",{"value","mask"},
         {{"snowLine",.56},{"thickness",.06},{"direction",30},{"drift",.6},{"talus",.02},{"iterations",3},{"field",0}},
         {{"field",QJsonArray{"积雪后高度","积雪厚度"}}});
-    add("coast","海岸侵蚀","侵蚀","沿海岸磨蚀迎浪面，沉积形成浅滩。接有符号距离可限定岸带。",{"value","distance","hardness","mask"},
+    add("coast","海岸侵蚀","侵蚀","沿岸距离模式按迎浪面塑形。高程带模式按水位上下的相对高差塑形，填平水下洼地。",{"value","distance","hardness","mask"},
         {{"seaOffset",0},{"width",.09},{"direction",45},{"strength",.6},{"depositRate",.5}});
+    auto coast=catalog.last().toObject();
+    coast["outputs"]=QJsonArray{"value","water","beach","waterDepth"};
+    coast["outputTypes"]=QJsonArray{"height","weight","weight","scalar"};
+    coast["outputLabels"]=QJsonArray{"海岸高度","水域","海滩","相对水深"};
+    catalog.replace(catalog.size()-1,coast);
     add("drainage","排水重构","侵蚀","填洼并按溢流顺序疏通平坦地。保留区可作为内流汇点。",{"value","preserve"},
         {{"field",0}},{{"field",QJsonArray{"排水地形","洼地深度","溢出口","分水岭编号"}}});
     add("waterways","创建水系","侵蚀","按汇水面积提取河网。阈值以图幅面积比例计。可输出水系蒙版、流向和冲淤等字段。",
@@ -115,7 +120,7 @@ void addTerrainOps(QJsonArray &catalog) {
         {{"field",QJsonArray{"河网蒙版","下切地形","汇水量","流向","流速","水深","水位","岸距","湿度","冲刷","沉积","湖盆"}}});
     add("moisture","湿度","选区","按汇水、坡度与距水距离估算湿度。可另接水域蒙版。",{"value","rain","water"},
         {{"area",.006},{"radius",24},{"wetModel",0},{"metersPerBlock",0},{"moisture",.22},{"convergence",0}},
-        {{"wetModel",QJsonArray{"河岸与汇水","地形材质湿度"}}});
+        {{"wetModel",QJsonArray{"河岸与汇水","地形材质湿度","坡面汇水（域内）"}}});
     auto wet=catalog.last().toObject();
     wet["labels"]=QJsonObject{{"metersPerBlock","每格米数（0 自动）"},{"wetModel","湿度模型"},{"moisture","湿润度"},{"convergence","汇流集中度"}};
     catalog.replace(catalog.size()-1,wet);
@@ -130,14 +135,35 @@ bool validateParams(const QString &type,QJsonObject &p,QString &error) {
         return numeric(value) && value.toDouble()>=lo && value.toDouble()<=hi &&
                (!integer || value.toDouble()==value.toInt());
     };
-    if(type=="perlin" && (!range("anchorX",-30000000,30000000) || !range("anchorZ",-30000000,30000000) ||
-       !range("noiseStyle",0,8,true) || !range("firstStyle",0,9,true) || !range("firstStyleCount",1,10,true) ||
+    if(type=="perlin")for(const auto key:{"anchorX","anchorZ"}) {
+        if(!p.contains(key))continue;
+        const auto value=p.take(key);
+        if(!value.isDouble() || !std::isfinite(value.toDouble()) || std::abs(value.toDouble())>30000000)
+            return reject("柏林噪波锚点须在正负 30000000 格以内");
+    }
+    if(type=="perlin" && (!range("noiseStyle",0,10,true) || !range("firstStyle",0,11,true) || !range("firstStyleCount",1,10,true) ||
        !range("firstAmplitude",0,4) || !range("steepness",0,1) || !range("elevation",0,1) ||
        !range("detailPower",0,1) || !range("detailGain",0,1) || !range("detailOffset",0,1) ||
        !range("leadIn",0,10,true)))return reject("柏林噪波的风格、首层或细节参数超出范围");
+    if(type=="perlin" && p.contains("octaveBands")) {
+        const auto value=p.take("octaveBands");
+        if(!value.isArray() || value.toArray().size()>16)return reject("分层风格最多支持 16 层");
+        for(auto item:value.toArray()) {
+            const auto band=item.toArray();
+            if(band.size()!=2 || band[0].toInt(-1)<0 || band[0].toInt()>10 ||
+               !numeric(band[1]) || band[1].toDouble()<0 || band[1].toDouble()>4)
+                return reject("分层风格或振幅无效");
+        }
+    }
+    if(type=="morph" && !range("morphKernel",0,3,true))return reject("扩缩轮廓无效");
+    if(type=="strata" && (!range("uplift",0,1,true) || !range("field",0,2,true)))
+        return reject("地层塑形方式或输出无效");
+    if(type=="coast" && (!range("shoreMode",0,1,true) || !range("shoreHeight",.001,4096) ||
+                         !range("fillRadius",0,4096) || !range("field",0,3,true)))
+        return reject("海岸高程带或填洼半径无效");
     if(type=="terrace" && (!range("profile",0,1,true) || !range("lacunarity",1,4)))
         return reject("阶地剖面或频率倍率无效");
-    if(type=="erode" && (!range("featureScale",0,4096) || !range("soilScour",-1,1) ||
+    if(type=="erode" && (!range("alluvial",0,2,true) || !range("featureScale",0,4096) || !range("soilScour",-1,1) ||
        !range("maskStrength",0,16) || !range("field",0,7,true)))return reject("侵蚀尺度、冲刷或蒙版参数超出范围");
     if(type=="weather" && (!range("massBalance",-1,1) || !range("talusScour",0,256) ||
        !range("talusSize",0,256) || !range("applyDisplacement",0,1,true) ||
@@ -164,8 +190,8 @@ bool validateParams(const QString &type,QJsonObject &p,QString &error) {
         return reject("平滑模式无效");
     if((type=="moisture" || type=="quick_texture") && !range("metersPerBlock",0,100000))
         return reject("每格米数范围为 0 至 100000");
-    if(type=="moisture" && (!range("wetModel",0,1,true)||
-       (p.value("wetModel").toInt()==1 && (!range("moisture",0,1)||!range("convergence",0,1)))))
+    if(type=="moisture" && (!range("wetModel",0,2,true)||
+       (p.value("wetModel").toInt()>=1 && (!range("moisture",0,1)||!range("convergence",0,1)))))
         return reject("湿度模型、湿度或汇流集中度无效");
     if(type=="quick_texture" && (!range("stainStrength",0,1) || !range("detailRadius",0,4096) ||
        !range("reliefDetail",0,2) || !range("pigmentVariation",0,1) ||

@@ -154,7 +154,7 @@ int main(int argc, char **argv) {
                 QQmlExpression expression(qmlContext(board),board,QStringLiteral(R"JS(
                     (function() {
                         const draft=JSON.parse(JSON.stringify(graph))
-                        draft.nodes=[{id:"source",type:"perlin",parameters:{firstStyle:2,firstStyleCount:2}}]
+                        draft.nodes=[{id:"source",type:"perlin",parameters:{firstStyle:2,firstStyleCount:2,octaveBands:[[2,.8]]}}]
                         draft.connections=[]
                         for(let i=1;i<128;++i) {
                             draft.nodes.push({id:"n"+i,type:i===127?"output_height":"invert",
@@ -162,6 +162,8 @@ int main(int argc, char **argv) {
                             draft.connections.push({fromNode:i===1?"source":"n"+(i-1),fromPort:"value",
                                                     toNode:"n"+i,toPort:"value"})
                         }
+                        draft.nodes[1].type="moisture"
+                        draft.nodes[1].parameters.convergence=1.5
                         if(!save(draft))return false
                         const overflow=JSON.parse(JSON.stringify(draft))
                         overflow.nodes.push({id:"extra",type:"constant",parameters:{value:0}})
@@ -172,6 +174,34 @@ int main(int argc, char **argv) {
                 check(!expression.hasError() && result.toBool() &&
                       editor.terrainGraph(id)["nodes"].toList().size()==128,
                       "editor accepts 128 terrain nodes and refuses the 129th");
+                board->setProperty("selected","source");
+                QQuickItem *addBand=nullptr;
+                check(QTest::qWaitFor([&]{
+                    addBand=findItem(findItem,board,"octaveAdd");
+                    return addBand && addBand->isEnabled() && addBand->width()>0;
+                },4000),"selected Perlin node exposes octave overrides");
+                QTest::qWait(120);
+                QTest::mouseClick(window,Qt::LeftButton,{},addBand->mapToScene(addBand->boundingRect().center()).toPoint());
+                check(QTest::qWaitFor([&]{
+                    return editor.terrainGraph(id)["nodes"].toList().first().toMap()["parameters"].toMap()["octaveBands"].toList().size()==2;
+                },2000),"real graph uses the standard octave override editor");
+                board->setProperty("selected","");
+                editor.undo();
+                check(editor.terrainGraph(id)["nodes"].toList().first().toMap()["parameters"].toMap()["octaveBands"].toList().size()==1,
+                      "undo layer override independently");
+                QQmlExpression wet(qmlContext(board),board,QStringLiteral(R"JS(
+                    (function() {
+                        if(parameterBounds("moisture","convergence",node("n1").parameters)[1]<1.5)return false
+                        patchParam("n1","wetModel",2)
+                        const values=node("n1").parameters
+                        return values.wetModel===2 && values.convergence===1 &&
+                               parameterBounds("moisture","convergence",values)[1]===1
+                    })()
+                )JS"));
+                check(wet.evaluate().toBool() && !wet.hasError(),"switching moisture models applies the new numeric bounds");
+                editor.undo();
+                check(editor.terrainGraph(id)["nodes"].toList().at(1).toMap()["parameters"].toMap()["convergence"].toDouble()==1.5,
+                      "undo model change restores the original drainage exponent");
                 editor.undo();
                 check(QTest::qWaitFor([&]{return editor.terrainGraph(id)==graph && !bar->property("pending").toBool();},5000),
                       "undo large draft restores the initial terrain");

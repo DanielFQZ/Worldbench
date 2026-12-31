@@ -86,6 +86,7 @@ struct GradientPlane {
 struct PerlinBand {
     double frequency;
     int style;
+    double amplitude=1;
 
     double signal(const GradientPlane &plane,double x,double z) const {
         // Scale a typical projected peak of 0.70 to full relief. Folded
@@ -101,6 +102,14 @@ struct PerlinBand {
         case 6:return n*d;
         case 7:return std::copysign(std::sqrt(d),n);
         case 8:return 2*sq(sq(.5+.5*n))-1;
+        case 9:
+        case 10: {
+            // One lobe of a raised cosine, cubed to flatten the skirt.
+            // Keep the existing smooth pair available to older graphs.
+            const double q=std::cos(turn*.25*unit(d));
+            const double crest=2*q*q*q-1;
+            return style==9?crest:-crest;
+        }
         default:return n;
         }
     }
@@ -123,11 +132,12 @@ struct PerlinCurve {
     }
 };
 
+constexpr int maxPerlinBands=16;
 inline double perlinLayers(double scale,double spacing) {
     // Auto appends a partial detail layer. The nominal range belongs to
     // complete layers, so the fraction only changes the new detail.
     if(!(spacing>0))return 1;
-    return std::clamp(std::log2(scale/spacing),1.,10.);
+    return std::clamp(std::log2(scale/spacing),1.,double(maxPerlinBands));
 }
 
 inline void perlinField(const Op &o) {
@@ -144,8 +154,8 @@ inline void perlinField(const Op &o) {
     const int fixed=std::clamp(int(o.num("octaves",4)),0,10);
     const double layers=fixed?fixed:perlinLayers(scale,spacing);
     const int count=int(std::ceil(layers));
-    const int global=std::clamp(int(o.num("noiseStyle")),0,8);
-    const int first=std::clamp(int(o.num("firstStyle")),0,9);
+    const int global=std::clamp(int(o.num("noiseStyle")),0,10);
+    const int first=std::clamp(int(o.num("firstStyle")),0,11);
     const int styledCount=std::clamp(int(o.num("firstStyleCount",1)),1,10);
     const double firstAmplitude=std::clamp(o.num("firstAmplitude",1),0.,4.);
     const auto curve=PerlinCurve{unit(o.num("steepness",.5)),unit(o.num("elevation",.5))};
@@ -153,19 +163,37 @@ inline void perlinField(const Op &o) {
     const double power=unit(o.num("detailPower"));
     const double contrast=2*unit(o.num("detailGain",.5));
     const double threshold=2*unit(o.num("detailOffset",.5))-1;
-    std::array<PerlinBand,10> octaves;
+    std::array<PerlinBand,maxPerlinBands> octaves;
+    const auto overrides=o.params.value("octaveBands").toArray();
     const GradientPlane plane(seed);
     const double originX=o.num("anchorX"),originZ=o.num("anchorZ");
+    const double angle=std::remainder(o.num("direction"),360.)*turn/360.;
+    const double c=std::cos(angle),s=std::sin(angle);
     double frequency=1./scale;
     for(int i=0;i<count;++i,frequency*=lac) {
-        const int profile=(i<styledCount && first)?first-1:global;
-        const double f=(profile>=1 && profile<=5) ? .5*frequency : frequency;
-        octaves[i]={f,profile};
+        // Overrides replace a prefix of the normal band stack. Only style
+        // and amplitude change, never the wavelength or nominal range.
+        int profile=(i<styledCount && first)?first-1:global;
+        double gain=i==0?firstAmplitude:1;
+        if(i<overrides.size()) {
+            const auto band=overrides.at(i).toArray();
+            profile=band.at(0).toInt(profile);
+            gain=band.at(1).toDouble(gain);
+        }
+        const bool folded=(profile>=1 && profile<=5) || profile>=9;
+        octaves[i]={folded ? .5*frequency : frequency,profile,gain};
     }
     const double sx=(o.w-1)*o.dx,sz=(o.h-1)*o.dz;
     o.map([&](int k,int col,int row,double,double,double) {
         double x=o.sampleX-originX+(uMap?unit((*uMap)[k])*sx:col*o.dx)-.5*sx;
         double z=o.sampleZ-originZ+(vMap?unit((*vMap)[k])*sz:row*o.dz)-.5*sz;
+        // Rotate at the generator anchor, in world distances rather than
+        // normalized UVs. Sampling windows share the same rotation origin.
+        if(angle!=0) {
+            const double next=c*x-s*z;
+            z=s*x+c*z;
+            x=next;
+        }
         if(warp!=0) {
             const double u=x/scale,v=z/scale;
             const double strength=2*warp*unit(readAt(guide,k,1));
@@ -179,7 +207,7 @@ inline void perlinField(const Op &o) {
         double weight=1,detail=1,total=0,sum=0;
         for(int i=0;i<count;++i) {
             const double fraction=std::min(1.,layers-i);
-            const double signal=octaves[i].signal(plane,x,-z)*(i==0?firstAmplitude:1);
+            const double signal=octaves[i].signal(plane,x,-z)*octaves[i].amplitude;
             sum+=signal*weight*detail*fraction;
             if(fraction==1)total+=weight;
             if(i>=lead && power>0) {

@@ -6,6 +6,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QSaveFile>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QIcon>
@@ -248,11 +249,12 @@ int main(int argc, char **argv) {
     if (!isolatedAutomation) app.setProperty("automaticMcp",true);
     editor.setMcpEnabled(isolatedAutomation || QSettings().value("automation/mcpEnabled",true).toBool());
     if (isolatedAutomation) {
-        QFile configuration(dataRoot + "/mcp.json");
+        QSaveFile configuration(dataRoot + "/mcp.json");
+        const auto contents=editor.mcpConfiguration().toUtf8();
         if (!configuration.open(QIODevice::WriteOnly) ||
-            configuration.write(editor.mcpConfiguration().toUtf8()) < 0) return 2;
+            configuration.write(contents) != contents.size()) return 2;
         configuration.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-        configuration.close();
+        if (!configuration.commit()) return 2;
     }
     const int smoke = args.indexOf("--smoke-test");
     if (smoke >= 0) {

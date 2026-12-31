@@ -1,6 +1,7 @@
 #include "TerrainWater.h"
 #include "Heightmap.h"
 #include "TerrainOps.h"
+#include "TerrainRelief.h"
 #include "Snow.h"
 #include "Drainage.h"
 #include "TerrainColor.h"
@@ -181,11 +182,11 @@ QJsonArray catalog() {
         }
     };
     extend({"ridge","perlin","fractal"},{{"lacunarity",2.07},{"persistence",.51},{"amplitude",1},{"midpoint",.5}},{"roughness","guide"});
-    QJsonArray styles{"基础","山脊","云团","柔和山脊","柔和云团","锐利山脊","中段平缓","阶梯","窄峰"};
+    QJsonArray styles{"基础","山脊","云团","柔和山脊","柔和云团","锐利山脊","中段平缓","阶梯","窄峰","圆顶山脊","圆顶云团"};
     auto firstStyles=styles;
     firstStyles.prepend("跟随全局");
     extend({"perlin"},{{"anchorX",0},{"anchorZ",0},{"noiseStyle",0},{"firstStyle",0},{"firstStyleCount",1},{"firstAmplitude",1},{"steepness",.5},{"elevation",.5},
-                       {"detailPower",0},{"detailGain",.5},{"detailOffset",.5},{"leadIn",0}},{},
+                       {"octaveBands",QJsonArray{}},{"direction",0},{"detailPower",0},{"detailGain",.5},{"detailOffset",.5},{"leadIn",0}},{},
                       {{"noiseStyle",styles},{"firstStyle",firstStyles}});
     extend({"ridge"},{{"sharpness",2},{"continuity",.75}});
     extend({"radial"},{{"profile",0}},{},{{"profile",QJsonArray{"平滑","球面","高斯","圆锥","菱形","方形"}}});
@@ -204,14 +205,18 @@ QJsonArray catalog() {
     extend({"curvature"},{{"field",0}},{},{{"field",QJsonArray{"平均","顺坡","等高线","高斯"}}});
     extend({"roughness"},{{"field",0}},{},{{"field",QJsonArray{"去坡残差","法线离散"}}});
     extend({"aspect"},{{"field",0}},{},{{"field",QJsonArray{"坡向匹配","有效坡面","下坡 X","下坡 Z"}}});
+    extend({"morph"},{{"morphKernel",0}},{},{{"morphKernel",QJsonArray{"方形","线性衰减","高斯衰减","方形（整格）"}}});
     extend({"morph"},{{"operation",0},{"units",0}},{},{{"operation",QJsonArray{"按符号","开运算","闭运算"}},
            {"units",QJsonArray{"标准图幅","世界格","像素"}}});
     extend({"blur"},{{"units",1}},{},{{"blurMode",QJsonArray{"二维高斯","方向性","保边","多尺度"}},
            {"units",QJsonArray{"标准图幅","世界格","像素"}}});
     extend({"terrace"},{{"layers",1},{"profile",0},{"lacunarity",2}},{"density"},
            {{"profile",QJsonArray{"平顶阶地","单侧坡台"}}});
-    extend({"strata"},{{"layers",3}});
-    extend({"coast"},{{"beachWidth",.05},{"landWidth",.09}});
+    extend({"strata"},{{"layers",3},{"uplift",0}},{},{{"uplift",QJsonArray{"起伏条纹","沿坡上挤"}},
+        {"field",QJsonArray{"地层高度","硬岩权重","坡面露出"}}});
+    extend({"coast"},{{"beachWidth",.05},{"landWidth",.09},{"shoreMode",0},{"shoreHeight",1},{"fillRadius",2}},
+           {},{{"shoreMode",QJsonArray{"沿岸距离","高程带"}}});
+    extend({"erode"},{{"alluvial",0}},{},{{"alluvial",QJsonArray{"常规","多尺度冲积","多尺度冲积（保护边界）"}}});
     extend({"addnoise"},{{"noiseMode",0},{"positive",0}},{},{{"noiseMode",QJsonArray{"柏林","白噪声"}}});
     extend({"slope","altitude","worldheight"},{{"invert",0},{"fadeDirection",.5}});
     extend({"limit_height"},{{"softClip",0},{"stretch",0}});
@@ -635,7 +640,7 @@ struct Raster {
             QSet<const Field*> live;
             for(const auto &f:std::as_const(fields))live.insert(f.get());
             if(bytes*(live.size()+1)>budget)return fail("地形工作内存不足，请减少并行分支或降低构建分辨率");
-            const bool hydro=isHydro(op) && !(op=="moisture" && num("wetModel")==1);
+            const bool hydro=isHydro(op) && !(op=="moisture" && num("wetModel")>=1);
             const auto valueId=inputs.value(id).value("value"),preserveId=inputs.value(id).value("preserve");
             // Drop a speculative reuse before any other operation could run
             // out of scratch space. Retained topology occupies four fields.
@@ -701,7 +706,7 @@ struct Raster {
             } else if(op=="constant") {
                 const float value=float(num("value"));
                 operation.map([&](int,int,int,double,double,double){return value;},false);
-            } else if(!terrain::rivers(op,operation) && !terrain::vectors(op,operation)
+            } else if(!terrain::relief::evaluate(op,operation) && !terrain::rivers(op,operation) && !terrain::vectors(op,operation)
                       && !terrain::studio(op,operation) && !terrain::generateWorld(op,operation) && !terrain::erodeWorld(op,operation,scale)
                       && !terrain::colorFields(op,operation,bitmapGeneration)
                       && !terrain::landforms(op,operation) && !terrain::filters(op,operation)
