@@ -1382,18 +1382,16 @@ inline void alluvialSolve(const Op &o,const GridMetric &m,const Grid *hard,bool 
         const double fade=preserve?ease(edge/width):1.;
         return fade*unit(readAt(o.mask,z*o.w+x,1));
     };
-    // Route mobile rain in rainfall-cell equivalents. Multiplying by dx*dz
-    // gives the effective contributing area after infiltration. The
-    // display exposure never feeds back into this stock.
-    auto runoff=[&](Grid &volume,Grid &heightScratch,Grid &flowScratch) {
+    // Initialize runoff with only the mobile fraction of each sample's
+    // rainfall. Integrate over the descending faces in drainage order.
+    Grid wet(size);
+    {
         Drainage bed;
-        bed.filled.swap(heightScratch);
-        bed.flow.swap(flowScratch);
-        if(!bedOrder(o,m,bed))return false;
+        if(!bedOrder(o,m,bed))return;
         const double decay=std::max(pitch,width*.7);
         std::fill(bed.flow.begin(),bed.flow.end(),0.f);
         for(size_t i=size;i-->0;) {
-            if((i&8191)==0 && o.stop.load())return false;
+            if((i&8191)==0 && o.stop.load())return;
             const int k=bed.order[i];
             const Runoff channel(m,bed,o.mask,k);
             const double grade=channel.grade*rise;
@@ -1402,14 +1400,12 @@ inline void alluvialSolve(const Op &o,const GridMetric &m,const Grid *hard,bool 
             const double water=bed.flow[k]+rainRate*m.weight(k)*unit(readAt(o.mask,k,1));
             const double leakage=std::exp(-channel.length/decay);
             channel.spread(bed.flow,water*leakage);
-            volume[k]=field==1?float(water):float(water*pitch/width);
+            // Report effective rainfall in contributing cell equivalents.
+            // The bed solver keeps its own normalized discharge.
+            wet[k]=field==1 ? float(water) : float(water*pitch/width);
         }
-        bed.filled.swap(heightScratch);
-        bed.flow.swap(flowScratch);
-        return true;
-    };
-    Grid wet(size),head,temp;
-    if(!runoff(wet,head,temp))return;
+    }
+    Grid head(size),temp(size);
     if(field==1) {
         reachPass(o,wet,temp,radius(.14*width,dx,o.w),true,ReachFilter::Head);
         reachPass(o,temp,head,radius(.14*width,dz,o.h),false,ReachFilter::Head);
@@ -1437,44 +1433,7 @@ inline void alluvialSolve(const Op &o,const GridMetric &m,const Grid *hard,bool 
     const double attack=(.148-.011*transport)*std::sqrt(energy/(1.+.71*(1.-transport)*energy))*
                         (-std::expm1(-45.*transport));
     const auto seed=unsigned(int(o.num("seed",42)));
-    // Only reaches spanning multiple local catchments need a second
-    // drainage solve. Use a provisional bed to locate new downstream
-    // paths, but charge the soil and bedrock ledgers only once.
-    const double feedback=ease((reach/width-2.)/3.)*std::sqrt(mixing);
-    const double limit=.8*width/rise;
     Grid supply(size),rockCut(size);
-    // Sparse runoff has little effect. A concentrated reach can spend
-    // more of the local energy budget, with a bound for steep faces.
-    auto pressure=[](double q){return (q-.3)/(q+.3)*(q/(q+.12));};
-    auto adjust=[&](double demand,double shear) {
-        return demand*std::max(0.,1.+1.7*feedback*shear*limit/(limit+demand));
-    };
-    auto gather=[&](const Grid &src,Grid &dest) {
-        reachPass(o,src,temp,radius(.08*width,dx,o.w),true,ReachFilter::Head);
-        reachPass(o,temp,dest,radius(.08*width,dz,o.h),false,ReachFilter::Head);
-    };
-    auto excavate=[&](int k,double relief,double demand) {
-        const double soil=std::min({loose(k),relief,demand*(1.+scour)});
-        const double bed=std::max(0.,demand-soil)*rock*(1.-unit(readAt(hard,k)));
-        return std::pair{soil,bed};
-    };
-    auto debit=[&](int k,double cap,double relief,double demand) {
-        const auto [soil,bed]=excavate(k,relief,demand);
-        rockCut[k]=float(cap*bed);
-        cut[k]=float(cap*soil+rockCut[k]);
-        o.out[k]=(*o.src)[k]-cut[k];
-        // Fine material remains suspended, depending on travel and grade.
-        const double mobile=unit(relief*rise/(3.*width));
-        const double loss=(1.-settling)*std::lerp(.77*mobile*mobile,.37*unit(.3+mobile),transport);
-        supply[k]=float(cut[k]*(1.-loss)*m.weight(k));
-    };
-    if(feedback>0) {
-        // Before debiting material, the unused supply and rockCut buffers
-        // hold the local runoff and bed mean for a bounded convexity term.
-        gather(wet,supply);
-        reachPass(o,*o.src,temp,radius(.25*width,dx,o.w),true,ReachFilter::Head);
-        reachPass(o,temp,rockCut,radius(.25*width,dz,o.h),false,ReachFilter::Head);
-    }
     bands(o.w,o.h,[&](int begin,int end) {
         for(int z=begin;z<end && !o.stop.load();++z)for(int x=0;x<o.w;++x) {
             const int k=x+z*o.w;
@@ -1497,35 +1456,20 @@ inline void alluvialSolve(const Op &o,const GridMetric &m,const Grid *hard,bool 
             const double rainRate=unit(readAt(rain,k,channels?0.:1.))+4.*unit(readAt(channels,k));
             const double drive=std::lerp(rainRate,std::min(2.,double(wet[k])),.15*mixing);
             const double grain=1.+.005*mixing*(randomAt(x,z,seed)-.5);
-            const double demand=attack*drive*intensity*grain;
-            if(feedback>0) {
-                const double smooth=std::clamp(((*o.src)[k]-rockCut[k])*feedback,-demand*.5,demand*.5);
-                cut[k]=float(demand+smooth);
-                const double pilot=std::min(relief,adjust(cut[k],pressure(supply[k])));
-                const auto [soil,bed]=excavate(k,relief,pilot);
-                // Sub-grid drainage follows the surrounding hydraulic head
-                // across ledges. Discard this provisional surface after routing.
-                const double offset=(*o.src)[k]-head[k];
-                o.out[k]-=float(cap*((soil+bed)/3.+.55*offset));
-            } else debit(k,cap,relief,std::min(relief,demand));
+            const double demand=std::min(relief,attack*drive*intensity*grain);
+            const double soil=std::min({loose(k),relief,demand*(1.+scour)});
+            const double bed=std::max(0.,demand-soil)*rock*(1.-unit(readAt(hard,k)));
+            rockCut[k]=float(cap*bed);
+            cut[k]=float(cap*soil+rockCut[k]);
+            o.out[k]-=cut[k];
+            // Some fine material stays suspended. The longer and steeper
+            // the reach, the larger its share. Full retention is conservative.
+            const double mobile=unit(relief*rise/(3.*width));
+            const double loss=(1.-settling)*std::lerp(.77*mobile*mobile,.37*unit(.3+mobile),transport);
+            supply[k]=float(cut[k]*(1.-loss)*m.weight(k));
         }
     });
     if(o.stop.load())return;
-    if(feedback>0) {
-        // Reuse the two head buffers for topology scratch and the empty
-        // bedrock ledger for new discharge. Peak remains nine grids.
-        if(!runoff(rockCut,head,temp))return;
-        gather(rockCut,head);
-        bands(o.w,o.h,[&](int begin,int end) {
-            for(int z=begin;z<end && !o.stop.load();++z)for(int x=0;x<o.w;++x) {
-                const int k=x+z*o.w;
-                const double relief=std::max(0.,double((*o.src)[k]-floor[k]));
-                const double shear=.25*pressure(supply[k])+.75*pressure(head[k]);
-                debit(k,fraction(x,z),relief,std::min(relief,adjust(cut[k],shear)));
-            }
-        });
-        if(o.stop.load())return;
-    }
     if(field==5){o.out.swap(rockCut);return;}
     if(field==2){o.out.swap(cut);return;}
     double low=std::numeric_limits<double>::max(),high=-low;
@@ -1541,8 +1485,7 @@ inline void alluvialSolve(const Op &o,const GridMetric &m,const Grid *hard,bool 
     // opportunity to settle there than on its sheltered, converging flanks.
     // Measure convergence on the surrounding head, not on individual rills.
     Grid residence;
-    const double retention=std::max(.3*feedback,1.-sq(transport));
-    if(retention>0) {
+    if(transport<1.) {
         residence.resize(size);
         auto pair=[&](const Grid &input,Grid &dest,double span) {
             reachPass(o,input,temp,radius(span,dx,o.w),true,ReachFilter::Head);
@@ -1574,7 +1517,7 @@ inline void alluvialSolve(const Op &o,const GridMetric &m,const Grid *hard,bool 
         for(size_t k=0;k<size;++k) {
             if((k&8191)==0 && o.stop.load())return;
             const double convergence=std::exp(std::clamp(18.*(floor[k]+.025),-3.,0.));
-            residence[k]=float(std::lerp(1.,convergence*(1.+1.75*head[k]),retention));
+            residence[k]=float(std::lerp(1.,convergence*(1.+1.75*head[k]),1.-sq(transport)));
         }
         pair(residence,residence,width*.4);
     }

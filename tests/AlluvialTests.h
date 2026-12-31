@@ -71,25 +71,25 @@ inline void testAlluvial() {
     p["strength"]=1;
     p["iterations"]=8;
     p["featureScale"]=2;
-    // Exercise the two-stage routing branch on a non-square, partially
+    // Exercise the long-range solver on a non-square, partially
     // masked catchment, including a protected seam across the steep flank.
     op.mask=&mask;
     const auto storm=run(0),detached=run(2),deposited=run(3),suspended=run(7);
     checkVolume(storm);
-    require(storm!=bed && run(0)==storm,"rerouted storm deterministic");
+    require(storm!=bed && run(0)==storm,"storm deterministic");
     for(int k=0;k<w*h;++k) {
         require(std::abs(storm[k]-bed[k]+detached[k]-deposited[k])<2.e-6,
-                "predictor excluded from final erosion ledger");
-        if(!mask[k])require(storm[k]==bed[k] && suspended[k]==0,"rerouting respects barrier");
+                "cut and deposit balance in the erosion ledger");
+        if(!mask[k])require(storm[k]==bed[k] && suspended[k]==0,"deposition respects barrier");
     }
     p["maskStrength"]=.25;
     require(storm==run(0) && detached==run(2) && deposited==run(3) && suspended!=run(7),
-            "optical gain independent of rerouted sediment");
+            "optical gain independent of sediment balance");
     p["maskStrength"]=1;
     op.mask=nullptr;
     std::fill(rain.begin(),rain.end(),0.f);
     require(run(0)==bed && run(1)==Grid(w*h,0) && run(7)==Grid(w*h,0),
-            "no bed change or masks from provisional head in a dry catchment");
+            "no bed change or masks in a dry catchment");
     std::fill(rain.begin(),rain.end(),1.f);
 
     // Fixed world width and gradient. Finer sampling resolves a longer
