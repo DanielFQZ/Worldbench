@@ -1192,7 +1192,7 @@ void Editor::endStroke(bool interactive) {
     if (edited &&
         (!m_world.creation.volumes.empty() || !m_world.creation.presets.empty() ||
          !m_world.creation.waterNodes.empty() || !m_world.creation.roadNodes.empty() ||
-         wb::hasTerrainWater(m_world.heights.instances)) &&
+         wb::hasGraphTerrain(m_world.heights.instances,m_world.seaLevel)) &&
         !dirtyCommand(c))
         return;
     pushCommand(std::move(c));
@@ -2139,9 +2139,10 @@ bool Editor::dirtyCommand(const wb::Command &command, bool forward, bool publish
         return publish(m_world);
     if (command.creationAfter || ((!m_world.creation.volumes.empty() || !m_world.creation.presets.empty() ||
                                   !m_world.creation.waterNodes.empty() || !m_world.creation.roadNodes.empty() ||
-                                  wb::hasTerrainWater(m_world.heights.instances) ||
-                                  (command.terrainBefore && wb::hasTerrainWater(*command.terrainBefore)) ||
-                                  (command.terrainAfter && wb::hasTerrainWater(*command.terrainAfter))) &&
+                                  wb::hasGraphTerrain(m_world.heights.instances,m_world.seaLevel) ||
+                                  (command.seaAfter && m_world.generated && m_world.generated->excludedSea) ||
+                                  (command.terrainBefore && wb::hasGraphTerrain(*command.terrainBefore,m_world.seaLevel)) ||
+                                  (command.terrainAfter && wb::hasGraphTerrain(*command.terrainAfter,m_world.seaLevel))) &&
                                      wb::creationAffectedByTerrain(m_world, command))) {
         QString error;
         auto candidate = m_world;

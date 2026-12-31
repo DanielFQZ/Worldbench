@@ -577,6 +577,49 @@ int main(int argc, char **argv) {
             check(editor.world().creation.waterNodes.front().lava,"redo fluid switch");
             settle();
             check(window->grabWindow().save(out+"/river.png"),"lava view");
+            editor.undo();
+            settle();
+            const auto authored=editor.world().creation;
+            check(editor.placeAssetInstance(id,0,0,0),"place terrain alongside authored water");
+            settle();
+            QString placed;
+            for(const auto &inst:editor.world().heights.instances)
+                if (!inst.libraryOnly) placed=inst.id;
+            check(!placed.isEmpty(),"placed terrain is available to the editor");
+            wb::PcgGraph testGraph;
+            testGraph.id=placed;
+            testGraph.name="Eroded bed";
+            testGraph.nodes={{"source","perlin",{}},{"runoff","erode",{{"alluvial",1},{"strength",1}}},
+                             {"height","output_height",{}},{"flow","output_wetness",{}},
+                             {"sediment","output_deposit_mask",{}}};
+            testGraph.connections={{"source","value","runoff","value"},{"runoff","value","height","value"},
+                                   {"runoff","field1","flow","value"},{"runoff","field7","sediment","value"}};
+            const auto edit=testGraph.toJson().toVariantMap();
+            check(editor.stageTerrain(placed,edit),"stage runoff from the editor");
+            check(editor.showAssetPreview(placed),"open relief preview without editing water");
+            editor.previewGraphTerrain(placed,edit,"runoff",-1,97,0,75);
+            check(QTest::qWaitFor([&]{
+                const auto &preview=editor.assetInspector()->world();
+                const auto &list=preview.heights.instances;
+                return !list.empty() && list.front().image && list.front().image->width==97 &&
+                       preview.seaLevel==wb::World::MinY && preview.creation.waterNodes.empty() &&
+                       preview.creation.waterEdges.empty() && (!preview.generated || !preview.generated->channels);
+            },12000),"real low-resolution preview contains only the terrain");
+            editor.generateTerrain(placed,edit,0,129);
+            check(QTest::qWaitFor([&]{return !editor.generatingTerrain();},15000),"finish wet-scene runoff");
+            settle();
+            auto intact=[&] {
+                const auto &now=editor.world().creation;
+                return now.waterNodes==authored.waterNodes && now.waterEdges==authored.waterEdges &&
+                       now.bedEdits==authored.bedEdits && now.riverProfiles==authored.riverProfiles;
+            };
+            check(intact() && !editor.terrainPending(placed),"build preserves all authored river settings");
+            editor.undo();
+            settle();
+            check(intact(),"undo erosion preserves river settings");
+            editor.redo();
+            settle();
+            check(intact(),"redo erosion preserves river settings");
             std::cout<<"PASS terrain design UI"<<std::endl;
             return 0;
         }

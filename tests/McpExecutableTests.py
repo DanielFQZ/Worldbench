@@ -272,6 +272,22 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             river_job=mutate("terrain_graph",{"action":"build","id":terrain_id,"edge":128})
             check(wait_job(river_job)["state"]=="completed" and
                   inspect_graph()["graph"]["connections"]==river["connections"],"river outlets over stdio")
+            mutate("creation",{"action":"place_asset","asset_id":terrain_id,"x":0,"y":0,"z":0})
+            brook=ready()["terrain_instances"][-1]["id"]
+            mutate("terrain_instance",{"id":brook,"changes":{"x":-32,"z":-32,"y":0,"low":-48,"high":-16,
+                   "width":65,"depth":65,"blend":0,"feather":0}})
+            def dry_depth():
+                state=bridge.call("creation",{"action":"inspect"})["creation"]
+                check(not state["waterNodes"] and not state["waterEdges"],"graph depth creates no water objects")
+                region=bridge.call("read_region",{"min":[-3,-48,-3],"max":[3,-12,3]})
+                check(all(not region["palette"][i].startswith("minecraft:water") for i in region["blocks"]),
+                      "legacy RiverDepth never places water blocks")
+            dry_depth()
+            mutate("undo")
+            mutate("redo")
+            dry_depth()
+            mutate("undo")
+            mutate("undo")
             mutate("undo")
             mutate("undo")
             texture = {"id":terrain_id,"name":"Surface","nodes":[

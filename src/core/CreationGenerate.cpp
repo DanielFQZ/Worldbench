@@ -795,8 +795,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
     const bool repaintOnly = reuseScatter && !reuseMaterials;
     if (repaintOnly) reuseScatter = false;
     bool placingManual = false;
-    const bool terrainWater=hasTerrainWater(w.heights.instances);
-    if (!terrainWater && w.creation.volumes.empty() && w.creation.presets.empty() && w.creation.waterNodes.empty() && w.creation.roadEdges.empty())
+    const bool graphTerrain=hasGraphTerrain(w.heights.instances,w.seaLevel);
+    if (!graphTerrain && w.creation.volumes.empty() && w.creation.presets.empty() && w.creation.waterNodes.empty() && w.creation.roadEdges.empty())
         return out;
     try {
         size_t ticks = 0;
@@ -1200,7 +1200,9 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                     if ((out->heights.size()&8191)==0) checkpoint(15,"复用河床高度");
                     out->heights.emplace(index,h);
                 }
-            } else if (terrainWater || !w.creation.waterNodes.empty()) {
+            } else if (w.creation.waterNodes.empty()) {
+                if (graphTerrain) out->excludedSea=closedSeaBasins(w,[&]{checkpoint(10,"检查地形干区");});
+            } else {
                 out->excludedSea=closedSeaBasins(w,[&]{checkpoint(10,"检查封闭盆地");});
                 auto channels = std::make_shared<GeneratedCreation::Channels>();
                 auto &columns=channels->surface;
@@ -1357,40 +1359,6 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                     }
                     if (c.curtain>c.bed) fillColumn(index,x,z,c.bed,c.curtain);
                 }
-                // The graph already carved the bed. Compare its absolute water
-                // surface to the composed ground, so a fill displaces water.
-                // Explicitly drawn channels, including lava and banks, win.
-                if (terrainWater) {
-                    const QRect worldRect(w.originX,w.originZ,w.width,w.depth);
-                    for (const auto &t:w.heights.instances) {
-                        const auto depths=riverDepth(t);
-                        if (!depths) continue;
-                        const auto rect=t.bounds().toAlignedRect().adjusted(0,0,1,1).intersected(worldRect);
-                        const double rise=(t.high-t.low)*t.scaleY/100.;
-                        for (int z=rect.top();z<=rect.bottom();++z) {
-                            if ((z-rect.top())%8==0) checkpoint(16,"生成地形河流");
-                            for (int x=rect.left();x<=rect.right();++x) {
-                                if (!w.heights.allowsTerrain(t,x,z)) continue;
-                                double y,u,v,alpha;
-                                if (!t.surface(x,z,y,u,v,alpha) || alpha<=0) continue;
-                                const double depth=depths->sample(u,v)*rise*alpha;
-                                if (depth<.5) continue;
-                                const int index=w.column(x,z);
-                                if (columns.contains(index)) continue;
-                                const int bed=baseHeight(x,z);
-                                const double base=t.low+t.y+t.image->sample(u,v)*rise;
-                                const int top=std::min(World::MaxY-1,qRound(base+depth));
-                                // Do not create a wall of water where another
-                                // terrain cuts far below the source riverbed.
-                                if (top<=bed || top-bed>std::ceil(depth)+1 || bed<World::MinY) continue;
-                                if (top<=w.seaLevel && !(out->excludedSea && out->excludedSea->contains(x,z))) continue;
-                                columns.emplace(index,WaterColumn{bed,top,top});
-                                out->heights[index]=bed;
-                                fillColumn(index,x,z,bed,top);
-                            }
-                        }
-                    }
-                }
                 for (int y=World::MinY;y<World::MaxY;++y)
                     if (waterAreas[y-World::MinY]) channels->levels.push_back(y+1);
                 auto &levels=channels->levels;
@@ -1521,7 +1489,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
             // owner indices and reservations when only these paint tiles change.
             const bool canShare = (tiled || surfaceArea == 0) && w.generated && w.generated->procedural &&
                                   w.generated->materialRuns && w.generated->materialRuns->empty() &&
-                                   !terrainWater && w.creation.waterNodes.empty() && w.creation.roadEdges.empty() && w.generated->roadLines.isEmpty() &&
+                                   !out->excludedSea && w.creation.waterNodes.empty() && w.creation.roadEdges.empty() && w.generated->roadLines.isEmpty() &&
                                   !w.generated->excludedSea && !w.generated->channels &&
                                   w.generated->procedural->heights.empty();
             bool probe = !layerEdit && canShare && !repaintOnly && localMaterials && !reuseMaterials &&

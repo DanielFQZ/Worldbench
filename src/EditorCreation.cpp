@@ -2635,7 +2635,7 @@ bool Editor::prepareCreation(wb::World &candidate, QString &error, bool cancella
                              CreationDelta *delta, const wb::CreationState *previousLayers) {
     if (candidate.creation.volumes.empty() && candidate.creation.presets.empty() &&
         candidate.creation.waterNodes.empty() && candidate.creation.roadNodes.empty() &&
-        !wb::hasTerrainWater(candidate.heights.instances))
+        !wb::hasGraphTerrain(candidate.heights.instances,candidate.seaLevel))
         return candidate.rebuildCreation(error);
     const auto revision = m_revision;
     auto control = std::make_shared<CreationControl>();

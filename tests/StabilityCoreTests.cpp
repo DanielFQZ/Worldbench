@@ -160,6 +160,7 @@ QByteArray entityChunk(const QString &path, int cx, int cz) {
 #include "PerlinBandsTests.h"
 #include "MorphologyTests.h"
 #include "ReliefTests.h"
+#include "OutcropTests.h"
 #include "AlluvialTests.h"
 #include "FilterModelTests.h"
 #include "VectorModelTests.h"
@@ -201,6 +202,7 @@ int main(int argc, char **argv) {
         perlinBandsChecks();
         morphologyChecks();
         reliefChecks();
+        outcropChecks();
         testAlluvial();
         filterModelChecks();
         terrainDesignChecks();

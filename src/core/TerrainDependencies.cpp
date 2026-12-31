@@ -65,9 +65,9 @@ QRect terrainChangeArea(const World &world, const Command &command) {
     return affectedArea(world, command);
 }
 bool creationAffectedByTerrain(const World &world, const Command &command) {
-    if (hasTerrainWater(world.heights.instances) ||
-        (command.terrainBefore && hasTerrainWater(*command.terrainBefore)) ||
-        (command.terrainAfter && hasTerrainWater(*command.terrainAfter)))
+    if (hasGraphTerrain(world.heights.instances,world.seaLevel) ||
+        (command.terrainBefore && hasGraphTerrain(*command.terrainBefore,world.seaLevel)) ||
+        (command.terrainAfter && hasGraphTerrain(*command.terrainAfter,world.seaLevel)))
         return true;
     if (command.seaAfter)
         return true; // Water avoidance and shoreline materials affect generated placement.

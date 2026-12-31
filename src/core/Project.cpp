@@ -524,6 +524,13 @@ bool decodeProjectMetadata(const QJsonObject &o, World &world, QString &error, P
         if (std::any_of(w.creation.volumes.begin(), w.creation.volumes.end(),
                         [](const auto &v) { return !v.polygon.empty(); }))
             stamp = projectDigest(stamp + "/volume-polygon-v1");
+        // Legacy river depth outputs reserved painted columns for generated water.
+        for (const auto &t:w.heights.instances) {
+            if (!t.libraryOnly && t.namedMasks.contains(QStringLiteral("RiverDepth"))) {
+                stamp=projectDigest(stamp + "/depth-data-only");
+                break;
+            }
+        }
         // Earlier paint tiles used order-dependent colour mixing and old terrain rules.
         if (stamp.size()==32) cache = paintFile(projectDigest(stamp + "/surface-color-v7"));
     }

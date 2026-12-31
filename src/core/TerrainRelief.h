@@ -63,25 +63,38 @@ inline bool lowpass(const Op &o,const Grid &source,Grid &dest,double sigma) {
     return true;
 }
 
-// Advect the uphill flank across the bedding plane. The potential is a
-// fraction of layer thickness. A crest cannot grow above its uphill source.
+// Bring exposed rock forward along each principal slope. Each source
+// sample has its own travel budget, so a resistant layer uphill can
+// form a sharp ledge without raising a summit.
 inline void outcrop(const Op &o) {
     if(!o.src){o.error="地层上挤需要连接高度";return;}
     const int field=int(o.num("field"));
     const double thickness=std::max(.00001,o.num("period",.08)), rise=std::max(.001,std::abs(o.rise));
-    const double scale=thickness*rise, strength=unit(o.num("strength",.025));
+    const double scale=thickness*rise, travel=std::min(scale,unit(o.num("strength",.025))*rise);
     const double lx=std::max(1,o.w-1)*o.dx,lz=std::max(1,o.h-1)*o.dz;
     const double angle=o.num("direction")*turn/360;
     const int layers=std::clamp(int(o.num("layers",3)),1,8);
     const auto guide=o.get("guide");
+    const double tilt=o.num("tilt"),warp=o.num("warp");
+    if(!field && !travel){o.out=*o.src;return;}
     Grid slope;
-    if(!lowpass(o,*o.src,slope,scale*.25))return;
-    o.map([&](int k,int x,int z,double u,double v,double y){
-        const double gx=(slope[k+(x<o.w-1)]-slope[k-(x>0)])*rise/(2*o.dx);
-        const double gz=(slope[k+o.w*(z<o.h-1)]-slope[k-o.w*(z>0)])*rise/(2*o.dz);
-        const double grade=std::hypot(gx,gz);
+    // Keep the diagnostic exposure field on its original smoothing radius.
+    const double radius=scale*(field==2 ? .25 : .225);
+    if(field!=1 && !lowpass(o,*o.src,slope,radius))return;
+    if(field==2) {
+        o.map([&](int k,int x,int z,double,double,double){
+            const double gx=(slope[k+(x<o.w-1)]-slope[k-(x>0)])*rise/(2*o.dx);
+            const double gz=(slope[k+o.w*(z<o.h-1)]-slope[k-o.w*(z>0)])*rise/(2*o.dz);
+            return ease(std::hypot(gx,gz)/std::tan(50*turn/360));
+        },false);
+        return;
+    }
+    const size_t n=size_t(o.w)*o.h;
+    if(!field && !o.room((2*n+10*size_t(std::max(o.w,o.h)))*sizeof(float)))return;
+    Grid reach(field?0:n);
+    o.map([&](int k,int,int,double u,double v,double y){
         const double offset=((u-.5)*lx*std::cos(angle)+(v-.5)*lz*std::sin(angle))/std::max(lx,lz);
-        const double phase=(y+offset*o.num("tilt")+o.num("warp")*(readAt(guide,k,.5)-.5))/thickness;
+        const double phase=(y+offset*tilt+warp*(readAt(guide,k,.5)-.5))/thickness;
         double sum=0,total=0;
         for(int i=0;i<layers;++i) {
             const double rate=double(1<<i);
@@ -90,16 +103,48 @@ inline void outcrop(const Op &o) {
         }
         const double hard=unit(.5+.5*sum/total);
         if(field==1)return hard;
-        const double exposure=ease(grade/std::tan(50*turn/360));
-        if(field==2)return exposure;
-        if(grade<1e-8 || !strength)return y;
-        const double reach=std::min(scale,strength*rise)*exposure*std::lerp(.80,1.20,hard);
-        const double du=reach*gx/(grade*lx),dv=reach*gz/(grade*lz);
-        double top=y;
-        for(int i=1;i<=4;++i)
-            top=std::max(top,o.sample(o.src,u+du*i/4,v+dv*i/4));
-        return top;
-    },field==0);
+        // A thin toe cannot carry the same ledge as a high bed. The fourth
+        // root gives diminishing returns as overburden increases.
+        reach[k]=float(travel*std::sqrt(std::sqrt(unit(y)))*std::lerp(.9,1.5,hard));
+        return y;
+    },false);
+    if(field || o.stop.load())return;
+    for(int axis=0;axis<2;++axis) {
+        const int count=axis?o.h:o.w,stride=axis?o.w:1,lines=axis?o.w:o.h;
+        const double pitch=axis?o.dz:o.dx;
+        // Workers own disjoint lines. Freeze one profile for each worker
+        // so ledges cannot propagate again during the same sweep.
+        bands(count,lines,[&](int a,int b){
+            Grid profile(count);
+            for(int line=a;line<b && !o.stop.load();++line) {
+                const int base=axis?line:line*o.w;
+                for(int j=0;j<count;++j)profile[j]=o.out[base+j*stride];
+                for(int j=0;j<count;++j) {
+                    if(!(j%128) && o.stop.load(std::memory_order_relaxed))return;
+                    const int i=base+j*stride;
+                    const double grade=(slope[i+stride*(j+1<count)]-slope[i-stride*(j>0)])*rise/(2*pitch);
+                    // A 3:4 slope fully exposes a face. The quadratic
+                    // falloff keeps the two axis contributions smooth.
+                    const double exposure=unit(sq(grade/.75));
+                    const int uphill=grade>0?1:-1;
+                    const double support=std::min(scale,1.5*travel*exposure)/pitch;
+                    const int limit=int(std::min(double(uphill>0?count-1-j:j),std::ceil(support)));
+                    double top=profile[j];
+                    for(int d=1;d<=limit;++d) {
+                        const int s=j+d*uphill;
+                        if(profile[s]<=top)continue;
+                        const double span=std::min(scale,reach[base+s*stride]*exposure)/pitch;
+                        const double share=unit(span-(d-1));
+                        top=std::max(top,std::lerp(double(profile[j]),double(profile[s]),share));
+                    }
+                    o.out[i]=float(top);
+                }
+            }
+        });
+        if(o.stop.load())return;
+    }
+    // Blend once, after both passes, to preserve the original mask boundary.
+    if(o.mask)o.map([&](int k,int,int,double,double,double){return double(o.out[k]);});
 }
 
 // The cross section is specified vertically. A submerged shoal can occur

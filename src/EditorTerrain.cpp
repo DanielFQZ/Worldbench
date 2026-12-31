@@ -122,6 +122,10 @@ void Editor::refreshTerrainSolo() {
     auto solo = std::make_shared<wb::World>(m_world);
     solo->heights.soloTarget = m_world.heights.activeTarget;
     solo->generated.reset(); solo->creation = {};
+    // Isolation displays one editable relief, never an infinite sea at its datum.
+    if (solo->heights.soloTarget!="terrain-foundation" &&
+        solo->heights.layerIndex(solo->heights.soloTarget)<0)
+        solo->seaLevel=wb::World::MinY;
     solo->overrides.clear(); solo->terrainOverrideKeys.clear();
     solo->refreshTerrainCells();
     m_soloWorld = std::move(solo);
@@ -504,7 +508,7 @@ void Editor::endTerrainEdit(bool cancel) {
     }
     const bool defer=!m_pendingStrokes.empty() || !m_world.creation.volumes.empty() ||
         !m_world.creation.presets.empty() || !m_world.creation.waterNodes.empty() ||
-        !m_world.creation.roadEdges.empty() || wb::hasTerrainWater(m_world.heights.instances);
+        !m_world.creation.roadEdges.empty() || wb::hasGraphTerrain(m_world.heights.instances,m_world.seaLevel);
     m_interactiveMesh = false;
     ++m_gesture;
     if (m_meshCancel)

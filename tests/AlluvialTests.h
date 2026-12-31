@@ -71,6 +71,44 @@ inline void testAlluvial() {
     p["strength"]=1;
     p["iterations"]=8;
     p["featureScale"]=2;
+    // Exercise the two-stage routing branch on a non-square, partially
+    // masked catchment, including a protected seam across the steep flank.
+    op.mask=&mask;
+    const auto storm=run(0),detached=run(2),deposited=run(3),suspended=run(7);
+    checkVolume(storm);
+    require(storm!=bed && run(0)==storm,"rerouted storm deterministic");
+    for(int k=0;k<w*h;++k) {
+        require(std::abs(storm[k]-bed[k]+detached[k]-deposited[k])<2.e-6,
+                "predictor excluded from final erosion ledger");
+        if(!mask[k])require(storm[k]==bed[k] && suspended[k]==0,"rerouting respects barrier");
+    }
+    p["maskStrength"]=.25;
+    require(storm==run(0) && detached==run(2) && deposited==run(3) && suspended!=run(7),
+            "optical gain independent of rerouted sediment");
+    p["maskStrength"]=1;
+    op.mask=nullptr;
+    std::fill(rain.begin(),rain.end(),0.f);
+    require(run(0)==bed && run(1)==Grid(w*h,0) && run(7)==Grid(w*h,0),
+            "no bed change or masks from provisional head in a dry catchment");
+    std::fill(rain.begin(),rain.end(),1.f);
+
+    // Fixed world width and gradient. Finer sampling resolves a longer
+    // contributing reach. A change of world units must leave it unchanged.
+    const auto flowOnRamp=[&](int n,double unitScale) {
+        Grid input(n*n),rampOut(n*n);
+        const double pitch=96.*unitScale/(n-1);
+        for(int z=0;z<n;++z)for(int x=0;x<n;++x)input[z*n+x]=float(1.-.7*z/(n-1.));
+        QJsonObject options{{"alluvial",1},{"field",1},{"featureScale",12.*unitScale},
+                            {"maskStrength",.35},{"transport",.5}};
+        Op probe{n,n,stop,options,[](const char *)->const Grid *{return nullptr;},
+                 &input,nullptr,rampOut,2ull<<20,error,0,48,0,pitch,pitch,48.*unitScale};
+        require(erodeWorld("erode",probe,{pitch,pitch,48.*unitScale,0.}) && error.isEmpty(),
+                "physical discharge ramp");
+        return rampOut[n*n/2];
+    };
+    const float coarse=flowOnRamp(49,1.),mid=flowOnRamp(73,1.),fine=flowOnRamp(97,1.);
+    require(coarse>0 && coarse<mid && mid<fine && fine<1 && fine==flowOnRamp(97,2.),
+            "Flow responds to resolved upstream rain, invariant to world unit");
     std::fill(bed.begin(),bed.end(),1.f);
     require(run(0)==bed && run(1)==Grid(w*h,0),"flat bed produces no artificial flow");
     bed[w*h/2]=0;

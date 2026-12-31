@@ -146,13 +146,23 @@ int main(int argc, char **argv) {
                 scene.heights.instances={t};
                 scene.refreshTerrainCells();
                 check(scene.rebuildCreation(error) && scene.height(0,0)==36 &&
-                      scene.block(0,37,0)==Water && scene.block(0,39,0)==Water && scene.block(0,40,0)==Air &&
-                      scene.block(13,41,0)!=Water,"water occupies only the carved cross section");
+                      scene.block(0,37,0)==Air && scene.block(0,39,0)==Air && scene.block(0,40,0)==Air &&
+                      !scene.generated->channels && t.namedMasks.value("RiverDepth")->sample(.5,.5)>0,
+                      "explicit depth is numeric only even inside a carved cross section");
                 const auto file=dir.filePath("river.wbench");
                 World reopened;
                 check(saveProject(file,scene,error) && loadProject(file,reopened,error) &&
-                      reopened.block(0,39,0)==Water,"terrain river survives reload without scene water nodes");
+                      reopened.block(0,39,0)==Air && reopened.heights.instances.front().namedMasks.contains("RiverDepth") &&
+                      reopened.creation.waterNodes.empty() && !reopened.generated->channels,
+                      "terrain depth survives reload without generating water");
                 check(exportMinecraft(reopened,dir.filePath("river-export")).ok,"terrain river exports to Java");
+                auto low=scene;
+                low.heights.instances.front().y=-40;
+                low.seaLevel=8;
+                low.refreshTerrainCells();
+                check(low.rebuildCreation(error) && low.height(0,0)<low.seaLevel && low.seaExcluded(0,0) &&
+                      low.block(0,0,0)==Air && low.block(0,8,0)==Air && !low.generated->channels,
+                      "terrain below sea level does not flood a dry foundation");
                 auto fill=t;
                 fill.id="fill";fill.namedMasks.clear();fill.y=6;
                 scene.heights.instances.push_back(fill);
@@ -161,10 +171,10 @@ int main(int argc, char **argv) {
                       !scene.channel(scene.column(0,0)),"higher terrain displaces water");
                 scene.heights.instances.pop_back();
                 scene.refreshTerrainCells();
-                check(scene.rebuildCreation(error) && scene.block(0,39,0)==Water,"water restored when fill removed");
+                check(scene.rebuildCreation(error) && scene.block(0,39,0)==Air,"removing fill does not turn depth into water");
                 scene.heights.instances.front().enabled=false;
                 scene.refreshTerrainCells();
-                check(scene.rebuildCreation(error) && scene.block(0,39,0)==Air,"disabling removes river water");
+                check(scene.rebuildCreation(error) && scene.block(0,39,0)==Air,"disabled river is dry");
             }
             auto biome=surface();
             biome.nodes.back().parameters["block"]="minecraft:grass_block";

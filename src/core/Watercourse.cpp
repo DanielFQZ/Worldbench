@@ -1,3 +1,4 @@
+#include "TerrainWater.h"
 #include "World.h"
 #include "Perlin.h"
 #include "Drainage.h"
@@ -689,20 +690,22 @@ std::shared_ptr<const SeaExclusion> closedSeaBasins(const World &w,const std::fu
     QByteArray seen;
     std::vector<int> queue;
     size_t visited=0;
+    auto ensureMask=[&] {
+        if (result) return;
+        result=std::make_shared<SeaExclusion>();
+        result->originX=w.originX; result->originZ=w.originZ;
+        result->width=w.width; result->depth=w.depth;
+        result->stride=((w.width+31)/32)*4;
+        result->bits=QByteArray(result->stride*w.depth,0);
+    };
     for (const auto &n:w.creation.waterNodes) {
         if (!n.enabled || !n.excludeSea) continue;
         const int x=qRound(n.position.x()),z=qRound(n.position.z());
         if (!w.contains(x,0,z)) throw std::runtime_error("排除海水实例须在工程范围内");
         const int seed=w.column(x,z);
         if (w.heights[seed]>=w.seaLevel) continue;
-        if (!result) {
-            result=std::make_shared<SeaExclusion>();
-            result->originX=w.originX; result->originZ=w.originZ;
-            result->width=w.width; result->depth=w.depth;
-            result->stride=((w.width+31)/32)*4;
-            result->bits=QByteArray(result->stride*w.depth,0);
-            seen=QByteArray((w.width*w.depth+3)/4,0);
-        }
+        ensureMask();
+        if (seen.isEmpty()) seen=QByteArray((w.width*w.depth+3)/4,0);
         auto state=[&](int i) {return (uint8_t(seen.at(i>>2))>>((i&3)*2))&3;};
         auto mark=[&](int i,int value) {seen[i>>2]|=char(value<<((i&3)*2));};
         if (state(seed)) continue;
@@ -736,6 +739,37 @@ std::shared_ptr<const SeaExclusion> closedSeaBasins(const World &w,const std::fu
             const int dx=i%w.width,dz=i/w.width;
             result->bits[dz*result->stride+(dx>>3)]|=char(1<<(dx&7));
             result->bounds|=QRect(w.originX+dx,w.originZ+dz,1,1);
+        }
+    }
+    // A graph may lower dry ground below the scene datum. Keep the existing
+    // foundation ocean but never infer a new water source from a terrain field.
+    // Use the same exclusion bits for blocks, distant meshes and sea previews.
+    // Manual channels are stamped afterwards, independently of this mask.
+    if (!w.imported && w.seaLevel>World::MinY) {
+        const QRect worldRect(w.originX,w.originZ,w.width,w.depth);
+        for (const auto &t:w.heights.instances) {
+            if (!canCutBelowSea(t,w.seaLevel) ||
+                (!w.heights.soloTarget.isEmpty() && !t.matchesSource(w.heights.soloTarget))) continue;
+            const auto rect=t.bounds().toAlignedRect().adjusted(0,0,1,1).intersected(worldRect);
+            QRect marked;
+            for (int z=rect.top();z<=rect.bottom();++z) {
+                if ((z-rect.top())%8==0) checkpoint();
+                int first=rect.right()+1,last=rect.left()-1;
+                for (int x=rect.left();x<=rect.right();++x) {
+                    const int index=w.column(x,z);
+                    if (w.heights.rawBase(index)<w.seaLevel || w.heights[index]>=w.seaLevel ||
+                        !w.heights.allowsTerrain(t,x,z)) continue;
+                    double y,u,v,alpha;
+                    if (!t.surface(x,z,y,u,v,alpha) || alpha<=0) continue;
+                    ensureMask();
+                    const int dx=x-w.originX;
+                    result->bits[(z-w.originZ)*result->stride+(dx>>3)]|=char(1<<(dx&7));
+                    first=std::min(first,x);
+                    last=x;
+                }
+                if (last>=first) marked|=QRect(first,z,last-first+1,1);
+            }
+            if (result) result->bounds|=marked;
         }
     }
     if (!result || result->bounds.isEmpty()) return {};
