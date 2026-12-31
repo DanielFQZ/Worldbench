@@ -5,6 +5,7 @@
 #include "NbtPayload.h"
 #include "World.h"
 #include "SceneSurface.h"
+#include "MappingScan.h"
 #include "SurfaceElevation.h"
 #include "BlockPalette.h"
 #include "TerrainColor.h"
@@ -19,6 +20,16 @@
 #include <future>
 #include <thread>
 namespace wb {
+static double mappingDistance(const BlockTone &target,const BlockTone &sample,bool rgb,bool resource,bool terrain) {
+    if(resource)return MaterialTone::cost(target,sample);
+    const double distance=target.distance(sample,terrain && !rgb);
+    // Exact channel ties are important for ordered RGB palettes.
+    return rgb?std::round(distance*65025.)/65025.:distance;
+}
+double mappingColorDistance(QRgb target,QRgb sample,int metric) {
+    const bool rgb=metric==1;
+    return mappingDistance(BlockTone::match(target,rgb),BlockTone::match(sample,rgb),rgb,metric==2,false);
+}
 // Water is generated before roads, paint, scatter and manual structure stamps.
 // Retain only that input-independent stage. Later writes detach individual pages.
 struct WaterLayerCache {
@@ -744,10 +755,9 @@ static size_t restorePaintPrefix(const World &w,GeneratedCreation &out,const QRe
     return layers;
 }
 } // namespace
-std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &error,
-                                                          const CreationProgress &progress,
-                                                          bool reuseMaterials, bool reuseScatter, QRect terrainDirty,
-                                                          const CreationState *previousLayers) {
+static std::shared_ptr<const GeneratedCreation> generateCreationImpl(World &w, QString &error,
+        const CreationProgress &progress, bool reuseMaterials, bool reuseScatter, QRect terrainDirty,
+        const CreationState *previousLayers, bool scanPending) {
     if (!reuseScatter && !validateCreation(w.creation, error))
         return {};
     auto out = std::make_shared<GeneratedCreation>(w.width, w.depth);
@@ -1746,6 +1756,9 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                             const auto &n = plan.instructions[i];
                             if (n.type != (phase == 0 ? "output_surface" : "output_scatter"))
                                 continue;
+                            // An explicitly empty mapping leaves all earlier layers intact.
+                            // Skip its entire output, including underfill and vegetation masks.
+                            if (!scanPending && phase==0 && n.t>=0 && plan.instructions[n.t].emptyMapping())continue;
                             uint32_t hash = 2166136261u;
                             for (auto c :
                                  ((volume.seedDomain.isEmpty() ? volume.id : volume.seedDomain) + "/" + n.id)
@@ -1961,6 +1974,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 QString name;
                                 double weight = 0;
                                 std::optional<Block> resolved;
+                                bool automatic = false;
                             };
                             struct Paint {
                                 bool probability;
@@ -1977,6 +1991,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                 std::vector<Mixture> mixtures;
                                 double total = 0;
                                 bool snowLayers = false;
+                                bool sampleOnly = false;
                                 const PcgInstruction *mapping=nullptr;
                                 int group=0, rule=0, radius=0;
                                 bool allowArtificial=false;
@@ -2016,6 +2031,14 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                     m.patch=cfg["patchSize"].toDouble();
                                     m.seed=uint32_t(cfg["seed"].toInt())^volume.seed;
                                     m.group=cfg["paletteGroup"].toInt();
+                                    m.tableOrder=m.group==6 && cfg["wpOrder"].toBool();
+                                    if(m.mapping->emptyMapping()) {
+                                        // Only the private colour scan includes these outputs.
+                                        m.sampleOnly=true;
+                                        m.top.clear();
+                                        paint.push_back(std::move(m));
+                                        continue;
+                                    }
                                     m.rule=paletteRule(cfg);
                                     // Legacy graphs excluded non-natural entries even with
                                     // naturalOnly off. Opt in by picking an explicit rule.
@@ -2023,7 +2046,6 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                     m.aware=cfg["landformAware"].toBool();
                                     m.rgb=cfg["metric"].toInt()==1;
                                     m.resourceMatch=cfg["metric"].toInt()==2;
-                                    m.tableOrder=m.group==6 && cfg["wpOrder"].toBool();
                                     m.tableSmooth=cfg["wpStrength"].toDouble(.3);
                                     m.radius=cfg["smoothRadius"].toInt();
                                     m.preserve=cfg["preserveSlope"].toDouble(32);
@@ -2032,7 +2054,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                         m.top.clear();
                                         for(const QJsonValue entry:entries) {
                                             const auto row=entry.toObject();
-                                            m.top.push_back({row["block"].toString(),row["weight"].toDouble(1)});
+                                            m.top.push_back({row["block"].toString(),row["weight"].toDouble(1),{},
+                                                             row["autoMapped"].toBool()});
                                             auto &mixture=m.mixtures.emplace_back();
                                             mixture.size=row["mixtureSize"].toInt();
                                             for(const auto entryPart:row["mixture"].toArray()) {
@@ -2059,7 +2082,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                         }
                                         m.habitatTypes.push_back(habitat(name,m.rule));
                                         m.order.push_back(j);
-                                        m.natural.push_back(!cfg["naturalOnly"].toBool(true) || naturalSurface(name,legacyNaturalList(cfg),m.rule));
+                                        m.natural.push_back(m.top[j].automatic || !cfg["naturalOnly"].toBool(true) ||
+                                                            naturalSurface(name,legacyNaturalList(cfg),m.rule));
                                     }
                                     // Imported tables resolve ties by row, ordinary palettes by stable identity.
                                     if(!m.tableOrder)std::stable_sort(m.order.begin(),m.order.end(),[&](int a,int b){
@@ -2192,13 +2216,24 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                             const double value = std::clamp(values[o.index],0.,1.);
                                             if ((m.probability ? random01(x,z,o.seed+13)>=value : value<m.threshold)
                                                 || random01(x,z,o.seed)>sample.mask) continue;
+                                            // Reuse the baked snow surface. Never raise the terrain twice.
+                                            int eighths=0;
+                                            if(m.snowLayers) {
+                                                eighths=sample.channels[7]?std::clamp(qRound(sample.channels[5]*8),0,512):0;
+                                                if(!eighths)continue;
+                                            }
                                             int which = 0;
                                             const auto &instruction=plan.instructions[o.index];
                                             if(m.mapping) {
-                                                double color=values[instruction.t];
+                                                const double color=m.sampleOnly?
+                                                    (m.mapping->value<0?sample.albedo:values[m.mapping->value]):values[instruction.t];
                                                 if(color<0)continue;
                                                 const double mask=m.mapping->t<0?1.:std::clamp(values[m.mapping->t],0.,1.);
                                                 if(m.tableOrder ? mask<128./255. : mask<=0 || random01(x,z,m.seed+27)>=mask)continue;
+                                                if(m.sampleOnly) {
+                                                    hits.push_back({x,z,int(sample.height),i,0,0,0,0,QRgb(color)});
+                                                    continue;
+                                                }
                                                 const double slope=useSlope?sample.slope:mapRelief?angle(x,z):0.;
                                                 const auto target=BlockTone::match(smoothColor(i,x,z,sample,slope,QRgb(color),mask*sample.mask),m.rgb);
                                                 const bool shore=m.aware && (sample.height<=w.seaLevel+2 || sample.channels[4]>.2 ||
@@ -2218,13 +2253,8 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                                     const auto &tone=m.tones[j];
                                                     // A mean between very different materials is only a good
                                                     // match from afar. Charge part of the close-up variance.
-                                                    double distance=m.resourceMatch?
-                                                        MaterialTone::cost(target,tone)+.45*m.spread[j]:
-                                                        target.distance(tone,m.aware && !m.rgb && !regional);
-                                                    if(m.rgb) {
-                                                        // Integer squared channel distances avoid floating-point tie drift.
-                                                        distance=std::round(distance*65025.)/65025.;
-                                                    }
+                                                    double distance=mappingDistance(target,tone,m.rgb,m.resourceMatch,m.aware && !regional);
+                                                    if(m.resourceMatch)distance+=.45*m.spread[j];
                                                     if(regional) {
                                                         // Exposed sides are visible at grazing angles. Custom swatches
                                                         // describe the whole block and are never biome tinted.
@@ -2245,7 +2275,7 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                                         const bool localRule=regional && type!=Habitat::Snow && type!=Habitat::Sand &&
                                                                              type!=Habitat::Other;
                                                         const double cost=localRule?habitatAt.cost(type):
-                                                            (m.allowArtificial && type==Habitat::Other)?0.:
+                                                            ((m.allowArtificial || m.top[j].automatic) && type==Habitat::Other)?0.:
                                                             habitatCost(type,m.rule,slope,sample.channels[9],sample.channels[14],
                                                                 sample.channels[12],sample.channels[13],sample.channels[6],shore);
                                                         if(cost>=1)continue;
@@ -2283,12 +2313,6 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                                     if((r-=m.top[j].weight)<0)break;
                                                 }
                                             }
-                                            // Reuse the baked snow surface. Never raise the terrain twice.
-                                            int eighths=0;
-                                            if(m.snowLayers) {
-                                                eighths=sample.channels[7]?std::clamp(qRound(sample.channels[5]*8),0,512):0;
-                                                if(!eighths)continue;
-                                            }
                                             const int depth=eighths?(eighths+7)/8:surfaceDepth(instruction,values,m.depth);
                                             hits.push_back({x,z,int(sample.height),i,which,depth,eighths,uint8_t(qRound(255*value*sample.mask)),m.mapping?QRgb(values[instruction.t]):0u});
                                         }
@@ -2301,7 +2325,19 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                     if (!choice.resolved) choice.resolved = block(choice.name);
                                     return *choice.resolved;
                                 };
+                                auto recordColor = [&](int x,int z,int offset,QRgb color) -> GeneratedCreation::PaintTile & {
+                                    auto &tile=out->paint[GeneratedCreation::tileKey(x-w.originX,z-w.originZ)];
+                                    if(!tile)tile=std::make_shared<GeneratedCreation::PaintTile>();
+                                    if(color && tile->baseColors.empty())tile->baseColors.resize(4096);
+                                    if(!tile->baseColors.empty())tile->baseColors[offset]=color;
+                                    return *tile;
+                                };
                                 for (const auto &[x,z,h,index,which,depth,eighths,weight,baseColor] : hits) {
+                                    auto &m = paint[index];
+                                    if(m.sampleOnly) {
+                                        recordColor(x,z,GeneratedCreation::tileIndex(x-w.originX,z-w.originZ),baseColor);
+                                        continue;
+                                    }
                                     if(composited) {
                                         auto &page=marks[GeneratedCreation::tileKey(x-w.originX,z-w.originZ)];
                                         if(!page)page=std::make_shared<Page>();
@@ -2309,7 +2345,6 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                         mark.weight=weight;
                                         if(volume.excludeVegetation)mark.exclude=255;
                                     }
-                                    auto &m = paint[index];
                                     const Block under=eighths?block("minecraft:snow_block"):resolve(m.under);
                                     Choice *selected=&m.top[which];
                                     if(!eighths && !m.mixtures.empty() && !m.mixtures[which].members.empty()) {
@@ -2322,16 +2357,13 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
                                         block(QString("minecraft:snow[layers=%1]").arg(eighths%8));
                                     if (tiled) {
                                         if (++paintLayers>335544320ull) throw std::runtime_error("地表叠层超过 3.35 亿条，请减少重复输出");
-                                        auto &tile=out->paint[GeneratedCreation::tileKey(x-w.originX,z-w.originZ)];
-                                        if (!tile) tile=std::make_shared<GeneratedCreation::PaintTile>();
-                                        if (m.biome && (x&3)==2 && (z&3)==2)
-                                            tile->biomes[(((z-w.originZ)&63)>>2)*16+(((x-w.originX)&63)>>2)] = uint8_t(m.biome);
                                         const int offset=GeneratedCreation::tileIndex(x-w.originX,z-w.originZ);
-                                        if (baseColor && tile->baseColors.empty()) tile->baseColors.resize(4096);
-                                        if (!tile->baseColors.empty()) tile->baseColors[offset]=baseColor;
-                                        auto &head=tile->heads[offset];
-                                        tile->layers.push_back({int16_t(h),int16_t(depth),top,under,head});
-                                        head=uint32_t(tile->layers.size());
+                                        auto &tile=recordColor(x,z,offset,baseColor);
+                                        if (m.biome && (x&3)==2 && (z&3)==2)
+                                            tile.biomes[(((z-w.originZ)&63)>>2)*16+(((x-w.originX)&63)>>2)] = uint8_t(m.biome);
+                                        auto &head=tile.heads[offset];
+                                        tile.layers.push_back({int16_t(h),int16_t(depth),top,under,head});
+                                        head=uint32_t(tile.layers.size());
                                     } else {
                                         runs->push_back({x,h,z,depth,top,under});
                                         for (int y=h;y>h-depth;--y) paintCell(x,y,z,y==h?top:under);
@@ -2597,4 +2629,14 @@ std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &err
         progress(100, "创作结果完成");
     return out;
 }
+std::shared_ptr<const GeneratedCreation> generateCreation(World &w, QString &error,
+        const CreationProgress &progress, bool reuseMaterials, bool reuseScatter, QRect terrainDirty,
+        const CreationState *previousLayers) {
+    return generateCreationImpl(w,error,progress,reuseMaterials,reuseScatter,terrainDirty,previousLayers,false);
+}
+namespace mapping_scan {
+std::shared_ptr<const GeneratedCreation> generateColors(World &copy,QString &error,const CreationProgress &progress) {
+    return generateCreationImpl(copy,error,progress,false,false,{},nullptr,true);
+}
+} // namespace mapping_scan
 } // namespace wb

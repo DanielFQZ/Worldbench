@@ -9,6 +9,7 @@
 #include "core/SceneSurface.h"
 #include "core/SkyImage.h"
 #include "core/WorldCreation.h"
+#include "MappingScanTests.h"
 #include "third_party/tinyexr.h"
 #include <QCoreApplication>
 #include <QFile>
@@ -34,6 +35,162 @@ static PcgGraph surface() {
         {"out", "output_surface", {{"block", "minecraft:stone"}, {"under", "minecraft:sand"}, {"depth", 3}}}};
     g.connections = {{"constant", "value", "out", "value"}};
     return g;
+}
+static void testMappingRows(const QTemporaryDir &dir) {
+    QString error;
+    auto world=World::create(WorldOptions{128,42,-60,24,0,true});
+    auto graph=surface();
+    const QJsonObject pending{{"block",""},{"color",0xff0000}};
+    const QJsonObject stone{{"block","minecraft:stone"},{"color",0x0000ff}};
+    const QJsonObject wood{{"block","minecraft:oak_planks"},{"color",0xff0000},{"autoMapped",true}};
+    ColorMapping table{"test-map","样本表",{{"paletteGroup",6},{"blend",0},{"naturalOnly",true},
+                        {"preserveManual",false},{"candidates",QJsonArray{}}}};
+    graph.nodes.push_back({"tint","rgb_join",{{"a",1},{"b",0},{"t",0}}});
+    graph.nodes.push_back({"map","color_blocks",mappingSnapshot(table.parameters,{{"uiX",34}},table.id)});
+    graph.connections.push_back({"tint","value","map","value"});
+    graph.connections.push_back({"map","value","out","t"});
+    PcgVolume volume;
+    volume.id="empty-check";volume.graphId=graph.id;volume.scope="scene";
+    volume.min={-64,-63,-64};volume.max={64,319,64};
+    world.creation.graphs={graph};world.creation.mappings={table};world.creation.volumes={volume};
+    const Block top=world.block(0,24,0),under=world.block(0,22,0);
+    auto &params=world.creation.mappings[0].parameters;
+    auto rebuild=[&](const QJsonArray &rows){
+        params["candidates"]=rows;
+        resolveMappings(world.creation);
+        check(world.rebuildCreation(error),"mapped and pending table rebuild");
+    };
+    auto unchanged=[&]{
+        check(world.block(0,24,0)==top && world.block(0,22,0)==under && world.generated->paint.empty(),
+              "empty palette leaves the surface, substrate and continuous colour unchanged");
+        PcgPlan plan;
+        check(compileGraph(world.creation.graphs.front(),plan,error),"empty palette compiles");
+        const auto &out=plan.instructions.at(plan.output);
+        check(out.t>=0 && plan.instructions.at(out.t).emptyMapping() && plan.evaluateValues({}).at(out.t)<0,
+              "pending targets are not emitted by the preview instruction");
+    };
+    rebuild({});unchanged();
+    rebuild({pending});unchanged();
+    {
+        auto copy=world;
+        copy.generated.reset();
+        copy.creation.volumes.front().excludeVegetation=true;
+        copy.creation.graphs.front().nodes[1].parameters["biome"]=2;
+        const auto original=copy.creation;
+        const auto sampled=mapping_scan::generateColors(copy,error,{});
+        check(sampled && !sampled->paint.empty() && sampled->scatterMarks.empty() && copy.creation==original,
+              "sampling pending rows keeps the live mapping link and never excludes vegetation");
+        int samples=0;
+        for(const auto &[key,page]:sampled->paint) {
+            check(page->layers.empty() && std::all_of(page->biomes.begin(),page->biomes.end(),[](auto b){return !b;}),
+                  "collecting upstream colour cannot paint a placeholder layer, underfill or biome");
+            samples+=int(std::count(page->baseColors.begin(),page->baseColors.end(),qRgb(255,0,0)));
+        }
+        check(samples==128*128,"sampling pending rows reads the whole connected colour plane");
+    }
+    params["landformAware"]=true;
+    const QJsonObject manual{{"block","minecraft:bricks"},{"color",0xff0000}};
+    rebuild({pending,manual,stone,wood});
+    check(world.palette.at(world.block(-1,24,0)).name=="minecraft:oak_planks" && world.block(0,22,0)==Sand,
+          "automatic artificial mapping bypasses legacy habitat and natural filter for this row only");
+    const auto path=dir.filePath("pending-mapping.wbench");
+    World reopened;
+    check(saveProject(path,world,error) && loadProject(path,reopened,error) &&
+          reopened.creation.mappings==world.creation.mappings && reopened.creation.graphs==world.creation.graphs &&
+          reopened.rebuildCreation(error) && reopened.palette.at(reopened.block(0,24,0)).name=="minecraft:oak_planks",
+          "pending, manual and automatic rows survive linked project round trip");
+    reopened.creation.mappings.clear();
+    check(reopened.rebuildCreation(error) && reopened.palette.at(reopened.block(0,24,0)).name=="minecraft:oak_planks",
+          "portable graph snapshot keeps mapping flags without a project table");
+    rebuild({pending,manual,stone});
+    check(world.block(0,24,0)==Stone,"manual artificial row remains filtered");
+    auto mixed=wood;
+    mixed["mixture"]=QJsonArray{QJsonObject{{"block","minecraft:bricks"},{"weight",1}}};
+    rebuild({pending,mixed,stone});
+    check(world.palette.at(world.block(0,24,0)).name=="minecraft:bricks","automatic mixture retains its real block");
+    rebuild({});unchanged();
+    rebuild({pending});unchanged();
+    check(saveProject(path,world,error) && loadProject(path,reopened,error) &&
+          reopened.creation.mappings==world.creation.mappings && reopened.rebuildCreation(error) &&
+          reopened.generated->paint.empty(),"reopen with no mapped rows does not replay old coloured tiles");
+    auto automatic=stone;
+    automatic["autoMapped"]=true;
+    for(const auto &rows:{QJsonArray{automatic,stone},QJsonArray{stone,automatic},
+                          QJsonArray{automatic,automatic},QJsonArray{pending,pending,stone}}) {
+        rebuild(rows);
+        check(world.block(0,24,0)==Stone && params["candidates"].toArray()==rows,
+              "coincident automatic targets and pending swatches preserve their rows in either order");
+    }
+    table.parameters["candidates"]=QJsonArray{stone,automatic,stone};
+    check(!table.validate(error),"automatic row cannot hide a duplicate manual row");
+    error.clear();
+    table.parameters["wpOrder"]=true;
+    check(table.validate(error),"legacy ordered palettes still allow coincident manual swatches");
+    table.parameters.remove("wpOrder");
+
+    // Compare the full paint (including the linked layers beneath each cell)
+    // before and after inserting unassigned rows in a transformed legacy table.
+    volume.scope="polygon";volume.min={-43,0,-19};volume.max={49,60,21};
+    volume.rotation.setY(31);volume.transition=4;volume.excludeVegetation=true;
+    world.creation.volumes={volume};
+    const QJsonObject rock{{"block","minecraft:stone"},{"color",0xff0000},{"mixtureSize",5},
+        {"mixture",QJsonArray{QJsonObject{{"block","minecraft:stone"},{"weight",1}},
+                               QJsonObject{{"block","minecraft:dirt"},{"weight",1}}}}};
+    const QJsonObject lawn{{"block","minecraft:grass_block"},{"color",0xff0000}};
+    for(bool ordered:{false,true}) {
+        params={{"paletteGroup",6},{"blend",ordered?0.:.85},{"patchSize",4},{"metric",ordered?1:0},
+                {"smoothRadius",1},{"seed",190},{"wpOrder",ordered}};
+        rebuild({rock,lawn});
+        const auto legacy=world.generated;
+        int stoneCount=0,dirtCount=0,grassCount=0,redCount=0;
+        for(const auto &[key,page]:legacy->paint) {
+            redCount+=int(std::count(page->baseColors.begin(),page->baseColors.end(),qRgb(255,0,0)));
+            for(const auto &layer:page->layers) {
+                stoneCount+=layer.surface==Stone;
+                dirtCount+=layer.surface==Dirt;
+                grassCount+=layer.surface==Grass;
+            }
+        }
+        check(redCount>100 && redCount<5000 && stoneCount && dirtCount && (ordered?!grassCount:grassCount>0),
+              "rotated volume actually exercises mixed materials, tie ordering and the continuous colour");
+        check(saveProject(path,world,error) && loadProject(path,reopened,error) &&
+              reopened.creation.mappings==world.creation.mappings && reopened.creation.graphs==world.creation.graphs &&
+              !reopened.creation.mappings.front().parameters.contains("preserveManual"),
+              "legacy linked palettes round trip without introducing new defaults");
+        const QJsonArray expanded{pending,rock,pending,lawn,pending};
+        rebuild(expanded);
+        check(params["candidates"].toArray()==expanded && world.generated->paint.size()==legacy->paint.size(),
+              "pending swatches survive in their authored positions and keep the old footprint");
+        for(const auto &[key,page]:legacy->paint) {
+            const auto &current=world.generated->paint.at(key);
+            check(current->heads==page->heads && current->layers==page->layers &&
+                  current->biomes==page->biomes && current->baseColors==page->baseColors,
+                  "pending rows cannot change top, substrate, mixture, biome or continuous colour");
+        }
+    }
+    QJsonArray full;
+    for(int i=0;i<MaxMappingCandidates;++i)
+        full.append(QJsonObject{{"block","minecraft:stone"},{"color",i}});
+    table.parameters["candidates"]=full;
+    check(table.validate(error),"256 distinct colours can map to one block");
+    full.append(pending);
+    table.parameters["candidates"]=full;
+    check(!table.validate(error),"pending rows count toward the 256-row limit");
+    for(const auto &bad:QJsonArray{QJsonObject{{"block",""}},QJsonObject{{"color",1}},
+            QJsonObject{{"block",""},{"color",0x1000000}},QJsonObject{{"block",""},{"color",1},{"autoMapped",true}},
+            QJsonObject{{"block","minecraft:stone"},{"autoMapped",1}},
+            QJsonObject{{"block",""},{"color",1},{"mixture",mixed["mixture"].toArray()}}}) {
+        table.parameters["candidates"]=QJsonArray{bad};
+        error.clear();
+        check(!table.validate(error),"malformed or ambiguous mapping row rejected");
+    }
+    table.parameters["candidates"]=QJsonArray{stone};
+    table.parameters["preserveManual"]="false";
+    check(!table.validate(error),"manual preservation requires a real boolean");
+    const auto red=qRgb(255,0,0),blue=qRgb(0,0,255);
+    check(mappingColorDistance(red,red)==0 && mappingColorDistance(red,blue,1)==2 &&
+          mappingColorDistance(red,blue,2)==MaterialTone::cost(BlockTone::from(red),BlockTone::from(blue)),
+          "automatic mapping shares RGB ties and material distance with surface generation");
 }
 static StructureAsset tree() {
     StructureAsset a;
@@ -71,6 +228,8 @@ int main(int argc, char **argv) {
     try {
         QString error;
         QTemporaryDir dir;
+        runMappingScanTests();
+        testMappingRows(dir);
         {
             PcgGraph snow;
             snow.id = "wind";

@@ -324,11 +324,15 @@ QString Editor::renderLibraryThumbnail(const wb::World &world, const QString &id
         int n=std::min(8,int(list.size()));
         for(int i=0;i<n;++i) {
             const auto row=list[i*list.size()/n].toObject();
+            const int x=i*image.width()/n,w=(i+1)*image.width()/n-x;
+            if (row["block"].toString().isEmpty()) {
+                painter.fillRect(x,0,w,image.height()/2,QColor::fromRgb(row["color"].toInt()));
+                continue;
+            }
             const auto tone=wb::materialTone(world,row).color;
             const auto original=row.contains("color")?row["color"].toInt():
                 int(wb::surfaceTone(world,row["block"].toString()) & 0xffffff);
             const auto swatch=mapping.parameters["metric"].toInt()==2?int(tone & 0xffffff):original;
-            const int x=i*image.width()/n,w=(i+1)*image.width()/n-x;
             painter.fillRect(x,0,w,image.height()/2,QColor::fromRgb(swatch));
             painter.fillRect(x,image.height()/2,w,image.height(),QColor::fromRgb(tone));
         }

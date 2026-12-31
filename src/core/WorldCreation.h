@@ -3,6 +3,7 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QColor>
 #include <QMap>
 #include <QMatrix4x4>
 #include <QRect>
@@ -348,8 +349,13 @@ struct BedEdit {
     }
     bool operator==(const BedEdit &) const = default;
 };
+inline constexpr int MaxMappingCandidates = 256;
+// The base distance before terrain rules, side exposure or mixture variance.
+double mappingColorDistance(QRgb target, QRgb sample, int metric = 0);
 // A mapping is a project asset. Bound nodes carry a portable snapshot so a
 // graph exported on its own can still be rendered without the source project.
+// Group 6 stores a possibly empty list. A row with block="" carries only a
+// target colour. Absent preserveManual and autoMapped mean true and false.
 struct ColorMapping {
     QString id, name;
     QJsonObject parameters;
@@ -475,6 +481,7 @@ struct PcgInstruction {
     QString parameterName;
     std::array<unsigned,3> tones{};
     std::vector<unsigned> ramp;
+    bool emptyMapping() const { return op == Op::ColorBlocks && args[0] != 0; }
     bool isColor() const {
         return op==Op::SceneColor || op==Op::SceneQuick || op==Op::Gradient ||
                op==Op::BlendColor || op==Op::CombineColor || op==Op::ColorBlocks;

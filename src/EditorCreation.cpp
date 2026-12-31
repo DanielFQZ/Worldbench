@@ -304,6 +304,7 @@ QVariantList Editor::pcgGraphs() const {
     return creationState()["graphs"].toList();
 }
 QVariantMap Editor::mappingMaterial(const QVariantMap &row) const {
+    if (row.value("block").toString().isEmpty()) return {};
     const auto sample=wb::materialTone(m_world,QJsonObject::fromVariantMap(row));
     return {{"color",QColor::fromRgb(sample.color).name()},{"fallback",sample.fallback}};
 }
@@ -967,8 +968,8 @@ bool Editor::creationEdit(const QString &action, const QVariantMap &data) {
                 params["paletteGroup"]=6;
             } else {
                 params={{"paletteGroup",6},{"naturalOnly",false},{"landformAware",false},{"blend",0},
-                        {"metric",1},{"smoothRadius",0},{"preserveSlope",55},{"patchSize",6},{"seed",37},
-                        {"candidates",QJsonArray{QJsonObject{{"block","minecraft:stone"}}}}};
+                        {"metric",0},{"smoothRadius",0},{"preserveSlope",55},{"patchSize",6},{"seed",37},
+                        {"candidates",QJsonArray{}}};
             }
             id=fresh("mapping");
             next.mappings.push_back({id,name,params});

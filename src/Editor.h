@@ -107,6 +107,10 @@ class Editor : public QObject {
 #include "EditorScenes.inc"
     Q_PROPERTY(QVariantMap mapLayout READ mapLayout NOTIFY mapLayoutChanged)
     Q_PROPERTY(int crustThickness READ crustThickness NOTIFY changed)
+    Q_PROPERTY(bool mappingBusy READ mappingBusy NOTIFY mappingJobChanged)
+    Q_PROPERTY(QString mappingMessage READ mappingMessage NOTIFY mappingJobChanged)
+    Q_PROPERTY(QString mappingTarget READ mappingTarget NOTIFY mappingJobChanged)
+    Q_PROPERTY(bool mappingSourcesLoading READ mappingSourcesLoading NOTIFY mappingSourcesChanged)
     Q_PROPERTY(bool mapBusy READ mapBusy NOTIFY changed)
     Q_SIGNAL void mapLayoutChanged();
     Q_SIGNAL void mapChangeFinished(bool success);
@@ -374,6 +378,14 @@ class Editor : public QObject {
     QVariantList pcgGraphs() const;
     Q_INVOKABLE QVariantList colorMappings(const QString &detailsFor = QString()) const;
     Q_INVOKABLE QString mappingTone(const QString &block) const;
+    Q_INVOKABLE QString mappingThumbnail(const QString &block) const;
+    Q_INVOKABLE QVariantList mappingSources();
+    Q_INVOKABLE bool startMappingJob(const QString &assetId, const QString &action, const QString &sourceId);
+    Q_INVOKABLE void cancelMappingJob();
+    bool mappingBusy() const { return bool(m_mappingStop); }
+    QString mappingMessage() const { return m_mappingMessage; }
+    QString mappingTarget() const { return m_mappingTarget; }
+    bool mappingSourcesLoading() const { return bool(m_mappingListStop); }
     Q_INVOKABLE QVariantMap mappingMaterial(const QVariantMap &row) const;
     Q_INVOKABLE QVariantList mappingCandidates(const QString &graphId,const QString &nodeId) const;
     Q_INVOKABLE QVariantList mappingGraphs() const;
@@ -535,6 +547,8 @@ class Editor : public QObject {
     void exportAdvanced(int chunks, int total);
     void exportFinished(bool success, const QString &message);
     void catalogChanged();
+    void mappingJobChanged();
+    void mappingSourcesChanged();
     void assetProgressChanged();
     void projectOpening(QString name);
     void projectStage(int percent, QString message);
@@ -624,6 +638,12 @@ class Editor : public QObject {
     bool writeDirectoryProject(const QUrl &parent, const QString &name, const wb::World &world,
                                bool copyContent);
     QJsonObject m_sharedCatalog;
+    std::shared_ptr<std::atomic_bool> m_mappingStop, m_mappingListStop;
+    QString m_mappingTarget, m_mappingMessage;
+    bool m_applyingMapping = false;
+    QHash<QString, bool> m_mappingSourceCache;
+    mutable QCache<QString, QString> m_mappingTiles{384};
+    mutable std::weak_ptr<const wb::AssetLibrary> m_mappingTilePack;
     QTimer m_libraryRetry;
     bool m_libraryScanning = false, m_libraryRescan = false;
     quint64 m_libraryRefreshEpoch = 0;

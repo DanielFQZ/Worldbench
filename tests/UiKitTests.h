@@ -31,7 +31,20 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                     sources: [{name:"Ridge",id:"ridge",uses:2}]
                     onBindRequested: id=>mappingId=id
                 }
+                WB.MappingToolbar {
+                    id: mappingBar
+                    objectName: "standaloneMappingToolbar"
+                    width: 342
+                    count: samplePalette.entries.length
+                    mapped: sampleGrid.mappedCount
+                    sources: [{id:"hill",name:"Hill",kind:"terrain"}]
+                }
                 WB.MappingSamples {
+                    id: sampleGrid
+                    objectName: "standaloneSamples"
+                    property string indices: order.join(",")
+                    arrangement: mappingBar.arrangement
+                    filterMode: mappingBar.filterMode
                     width: 250
                     height: 162
                     rows: samplePalette.entries
@@ -49,6 +62,9 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
                     id: samplePalette
                     objectName: "standaloneBlockPalette"
                     property int memberCount: members.length
+                    property bool manual: !entry.autoMapped
+                    property string selectedBlock: entry.block || ""
+                    property int selectedColor: entry.color ?? -1
                     groups: ({
                         5: [{block:"minecraft:stone"},{block:"minecraft:grass_block"}],
                         9: [{block:"minecraft:mossy_cobblestone"},{block:"minecraft:grass_block"}]
@@ -358,6 +374,44 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
               "a single material needs no mixture");
         check(!sizeEditor->isVisible() && sizeEditor->property("value").toInt()==0,
               "single block clears the swatch scale");
+        auto *sampleGrid=standalone->findChild<QQuickItem *>("standaloneSamples");
+        auto *mappingBar=standalone->findChild<QQuickItem *>("standaloneMappingToolbar");
+        check(sampleGrid && mappingBar && mappingBar->property("stacked").toBool(),
+              "narrow standalone mapping toolbar");
+        mappingBar->setWidth(960);
+        palettePanel->setProperty("gridMode",true);
+        palettePanel->setProperty("selected",0);
+        palettePanel->setProperty("custom",QVariantList{
+            QVariantMap{{"block","minecraft:stone"},{"color",0xc02020},{"autoMapped",true}},
+            QVariantMap{{"block",""},{"color",0x403030}},
+            QVariantMap{{"block","minecraft:stone"},{"color",0x404020}}});
+        check(!mappingBar->property("stacked").toBool() && mappingBar->property("mapped").toInt()==2 &&
+              sampleGrid->property("indices").toString()=="1,2,0","similar RGB sorting leaves original rows untouched");
+        mappingBar->setProperty("filterMode",1);
+        check(sampleGrid->property("indices").toString()=="1" &&
+              QMetaObject::invokeMethod(sampleGrid,"selectAt",Q_ARG(QVariant,QVariant(0))) &&
+              palettePanel->property("current").toInt()==1 &&
+              QMetaObject::invokeMethod(palettePanel,"replaceBlock",Q_ARG(QVariant,QVariant("minecraft:stone"))) &&
+              palettePanel->property("selectedColor").toInt()==0x403030 &&
+              mappingBar->property("mapped").toInt()==3 && mappingRows->property("count").toInt()==0,
+              "assign a repeated block to the correct filtered row");
+        mappingBar->setProperty("filterMode",2);
+        mappingBar->setProperty("arrangement",1);
+        check(sampleGrid->property("indices").toString()=="0,1,2" &&
+              QMetaObject::invokeMethod(sampleGrid,"selectAt",Q_ARG(QVariant,QVariant(0))) &&
+              !palettePanel->property("manual").toBool() &&
+              QMetaObject::invokeMethod(palettePanel,"commitColor",Q_ARG(QVariant,QVariant("#101010"))) &&
+              palettePanel->property("manual").toBool() && palettePanel->property("selectedColor").toInt()==0x101010,
+              "editing a target marks its automatic assignment as manual");
+        mappingBar->setProperty("filterMode",0);
+        for(int i=0;i<3;++i)
+            check(QMetaObject::invokeMethod(palettePanel,"change",Q_ARG(QVariant,QVariant(-1)),Q_ARG(QVariant,QVariant(true))),
+                  "remove mapping color");
+        check(!mappingRows->property("count").toInt() &&
+              QMetaObject::invokeMethod(palettePanel,"addColour",Q_ARG(QVariant,QVariant(0xff5040))) &&
+              mappingRows->property("count").toInt()==1 && palettePanel->property("selectedBlock").toString().isEmpty() &&
+              palettePanel->property("selectedColor").toInt()==0xff5040,
+              "a new color can remain unmapped in a previously empty asset");
         auto *mappingIcon=standalone->findChild<QQuickItem *>("standaloneMappingGlyph");
         check(mappingIcon && !mappingIcon->property("outline").toString().isEmpty(),"standalone material glyph");
         mappingIcon->setProperty("kind","output_water_depth");

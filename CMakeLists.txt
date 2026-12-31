@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 project(Worldbench VERSION 1.3.0 LANGUAGES CXX)
-set(WORLDBENCH_APP_VERSION "1.3.0-pre.26" CACHE STRING "Displayed application version")
+set(WORLDBENCH_APP_VERSION "1.3.0-pre.27" CACHE STRING "Displayed application version")
 # PowerShell can split an unquoted -D argument at the first dot.
 if(NOT WORLDBENCH_APP_VERSION MATCHES "^[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?([+][0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?$")
   message(FATAL_ERROR "Invalid WORLDBENCH_APP_VERSION '${WORLDBENCH_APP_VERSION}'. Run scripts/build.ps1 or quote the entire -DWORLDBENCH_APP_VERSION=... argument.")
@@ -243,7 +243,8 @@ add_test(NAME worldbench_map_workflow COMMAND worldbench_ui_tests --map-workflow
 target_compile_definitions(worldbench_ui_tests PRIVATE WORLDBENCH_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/app/qml")
 add_test(NAME worldbench_ui_kit COMMAND worldbench_ui_tests --ui-kit)
 add_test(NAME worldbench_polygons COMMAND worldbench_ui_tests --polygon-workflow)
-set_tests_properties(worldbench_map_workflow worldbench_polygons worldbench_ui_kit PROPERTIES TIMEOUT 200 LABELS "desktop" RESOURCE_LOCK worldbench_desktop RUN_SERIAL TRUE)
+add_test(NAME worldbench_mapping_ui COMMAND worldbench_ui_tests --mapping-workflow)
+set_tests_properties(worldbench_map_workflow worldbench_polygons worldbench_ui_kit worldbench_mapping_ui PROPERTIES TIMEOUT 200 LABELS "desktop" RESOURCE_LOCK worldbench_desktop RUN_SERIAL TRUE)
 add_test(NAME worldbench_release_gate COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/ReleaseGateTests.py)
 add_test(NAME worldbench_executable_mcp COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/McpExecutableTests.py $<TARGET_FILE:Worldbench>)
 set_tests_properties(worldbench_executable_mcp PROPERTIES TIMEOUT 180 LABELS "desktop" RESOURCE_LOCK worldbench_desktop RUN_SERIAL TRUE)
@@ -252,6 +253,10 @@ qt_add_executable(worldbench_flight_benchmark tests/FlightBenchmark.cpp src/Edit
 target_link_libraries(worldbench_flight_benchmark PRIVATE worldbench_core Qt6::Quick Qt6::QuickControls2 Qt6::Multimedia Qt6::Concurrent Qt6::Network Qt6::GuiPrivate Qt6::Test KDAB::kddockwidgets)
 qt_add_shaders(worldbench_flight_benchmark flight_shaders GLSL "300es,150" PREFIX /shaders BASE shaders FILES shaders/voxel.vert shaders/voxel.frag shaders/transparent.frag shaders/navigation.frag shaders/interop.frag shaders/sky.vert shaders/sky.frag shaders/shadow.vert shaders/shadow.frag shaders/water.frag shaders/selection.frag shaders/occlusion.frag shaders/building-outline.frag shaders/outline.vert shaders/outline.frag shaders/bounds.vert shaders/bounds.frag)
 
+foreach(editor_target Worldbench worldbench_ui_tests worldbench_render_tests worldbench_water_tests
+    worldbench_surface_preview_tests worldbench_creation_ui_tests worldbench_flight_benchmark)
+  target_sources(${editor_target} PRIVATE src/EditorMapping.cpp)
+endforeach()
 # With shared Qt we deploy the QML plugins from app/qml via windeployqt.
 # Avoid scanning unrelated archived distributions under the source root.
 get_target_property(worldbench_qt_type Qt6::Core TYPE)

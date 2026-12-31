@@ -761,6 +761,11 @@ bool Editor::commitCreation(wb::CreationState next, const QString &label,
                                     !terrainSceneChanged && !reuseMaterials && !reuseScatter ? generationEditArea(before, after) : QRect{}, &delta,
                                     terrainSceneChanged ? nullptr : command.creationBefore.get());
     m_placementGenerationMs = generationTimer.nsecsElapsed() / 1e6;
+    if (m_applyingMapping && m_mappingStop && m_mappingStop->load()) {
+        m_creationPending.reset();
+        emit changed();
+        return false;
+    }
     if (!prepared) {
         m_creationPending.reset();
         emit failure(error);
@@ -968,6 +973,8 @@ bool Editor::eventFilter(QObject *object, QEvent *event) {
     return QObject::eventFilter(object, event);
 }
 Editor::~Editor() {
+    if (m_mappingStop) m_mappingStop->store(true);
+    if (m_mappingListStop) m_mappingListStop->store(true);
     if(m_mapCancel)m_mapCancel->store(true);
     if(m_generationStop)m_generationStop->store(true);
     if(m_fieldStop)m_fieldStop->store(true);

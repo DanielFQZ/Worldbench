@@ -22,6 +22,14 @@ Canvas {
         function ring(x,y,r){c.moveTo(x+r,y);c.arc(x,y,r,0,Math.PI*2)}
         c.beginPath()
         switch(kind){
+        case "mappingPlus":
+            line([4,12,20,12]);line([12,4,12,20]);break
+        case "mappingTree":
+            line([12,2,5,11,8,11,3,18,21,18,16,11,19,11,12,2]);line([12,18,12,22]);break
+        case "mappingBuilding":
+            line([3,21,21,21,21,11,14,11,14,3,5,3,5,21]);line([14,11,14,21])
+            for(let y of [7,11,15])line([8,y,11,y])
+            break
         case "part":case "partSubtract":
             c.rect(3,3,18,18);line([3,9,21,9])
             if(kind==="partSubtract")line([8,15,16,15])

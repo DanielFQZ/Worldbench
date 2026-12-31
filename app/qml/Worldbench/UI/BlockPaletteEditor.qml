@@ -8,12 +8,24 @@ ColumnLayout {
     id: root
     property bool resourceMatch: false
     property bool assetMode: false
+    property bool gridMode: false
+    property bool rowVisible: true
+    property int resourceRevision: 0
+    property var materialFor: null
+    property var thumbnailFor: null
+    property var blockFor: null
+    readonly property bool showRow: !gridMode || (rowVisible && entries.length>0)
+    readonly property var mappedMaterial: {
+        resourceRevision
+        return gridMode && entry.block && materialFor ? materialFor(entry) : ({})
+    }
+    signal stateRequested(int componentIndex)
     property string targetId: ""
     property string sampledColor: ""
     property var toneFor: null
     property bool expandedRules: !assetMode
     readonly property var members: entry.mixture || []
-    readonly property string selectedKey: JSON.stringify([targetId,current,entry])
+    readonly property string selectedKey: JSON.stringify([targetId,current,entry,resourceRevision])
     readonly property string targetColor: entry.color === undefined ? sampledColor :
         "#" + Number(entry.color).toString(16).padStart(6, "0").toUpperCase()
     signal pickRequested(int componentIndex)
@@ -34,6 +46,7 @@ ColumnLayout {
     property bool landformAware: false
     readonly property int effectiveRule: rules.effectiveRule
     function isNatural(id) {
+        if (!id) return false
         const natural = groups[5] || []
         const key = id.split("[")[0].split(":").pop()
         if (!limitedList && effectiveRule >= 7 && effectiveRule <= 13 &&
@@ -41,7 +54,7 @@ ColumnLayout {
         return natural.some((e,i) => (!limitedList || i < 21) && e.block.split(":").pop() === key)
     }
     readonly property int excluded: (!groups[5] || (!naturalOnly && (!landformAware || !implicitRule))) ? 0 :
-        entries.filter(e => !isNatural(e.block)).length
+        entries.filter(e => e.block && !e.autoMapped && !isNatural(e.block)).length
     signal edited(int groupId, var candidates, int ruleId, bool inherited, bool legacy)
     signal addRequested()
     spacing: Theme.rowGap
@@ -55,7 +68,7 @@ ColumnLayout {
         if (value === group) return
         selected = 0
         if (value === 6) {
-            customize(custom.length ? custom : entries.length ? entries : [{block:"minecraft:stone"}])
+            customize(custom.length ? custom : entries)
         } else {
             edited(value, custom, inheritedRule ? -1 : rule, false, legacyNatural)
         }
@@ -70,7 +83,9 @@ ColumnLayout {
     }
     function replaceRow(row) {
         const rows = entries.slice()
-        rows[current] = row
+        const editedRow = Object.assign({},row)
+        delete editedRow.autoMapped
+        rows[current] = editedRow
         customize(rows)
     }
     function setMember(index, block, weight) {
@@ -96,9 +111,15 @@ ColumnLayout {
         replaceRow(row)
     }
     function replaceBlock(id) {
-        if (!entry.block || !id || entry.block === id) return
+        if (!entries.length || !id || (entry.block === id && !entry.autoMapped)) return
         if (members.length) setMember(0,id,members[0].weight)
         else replaceRow(Object.assign({},entry,{block:id}))
+    }
+    function addColour(rgb) {
+        if (!gridMode || entries.length >= 256 || !Number.isInteger(rgb) || rgb < 0 || rgb > 0xffffff) return
+        const rows = entries.concat([{block:"",color:rgb}])
+        selected = rows.length - 1
+        customize(rows)
     }
     function add(id) {
         const found = entries.findIndex(e => e.block === id)
@@ -122,22 +143,23 @@ ColumnLayout {
     }
     function changeWeight(weight) {
         if (!entries.length || weight === (entry.weight ?? 1)) return
-        const rows = entries.slice()
-        rows[current] = Object.assign({}, entry, {weight:weight})
-        customize(rows)
+        replaceRow(Object.assign({}, entry, {weight:weight}))
     }
     function change(rgb, remove) {
-        if (!entries.length || (remove && entries.length < 2)) return
-        const rows = entries.slice()
-        if (remove) rows.splice(current, 1)
-        else {
-            const row = Object.assign({}, entry)
-            if (rgb < 0) delete row.color
-            else row.color = rgb
-            rows[current] = row
+        if (!entries.length) return
+        if (remove) {
+            if (!gridMode && entries.length < 2) return
+            const rows = entries.slice()
+            rows.splice(current,1)
+            selected = Math.max(0,Math.min(current,rows.length-1))
+            customize(rows)
+            return
         }
-        selected = Math.min(current, rows.length - 1)
-        customize(rows)
+        if (resourceMatch || (rgb < 0 && !entry.block)) return
+        const row = Object.assign({},entry)
+        if (rgb < 0) delete row.color
+        else row.color = rgb
+        replaceRow(row)
     }
     WorkbenchComboBox {
         objectName: "paletteGroupBox"
@@ -179,6 +201,7 @@ ColumnLayout {
               qsTr("旧规则排除 %1 项，选择地貌规则可启用").arg(root.excluded)
     }
     RowLayout {
+        visible: !root.gridMode || (root.expandedRules && root.showRow)
         spacing: Theme.rowGap
         Layout.fillWidth: true
         WorkbenchComboBox {
@@ -186,7 +209,7 @@ ColumnLayout {
             visible: !root.assetMode
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            model: root.entries.map((e,i) => (i+1) + " · " + e.block.replace("minecraft:", "") +
+            model: root.entries.map((e,i) => (i+1) + " · " + (e.block || qsTr("待映射")).replace("minecraft:", "") +
                     (e.color === undefined ? "" : " #" + Number(e.color).toString(16).padStart(6,"0").toUpperCase()))
             currentIndex: root.entries.length ? root.current : -1
             onActivated: i => root.selected = i
@@ -219,14 +242,16 @@ ColumnLayout {
         }
         WorkbenchIconButton {
             objectName: "addCandidate"
+            visible: !root.gridMode
             glyph: "partitionAdd"
             hint: qsTr("添加候选方块")
-            enabled: root.entries.length < 256
+            enabled: root.entries.length < 256 || (!!root.entries.length && !root.entry.block)
             focusPolicy: Qt.StrongFocus
             onClicked: root.addRequested()
         }
         WorkbenchIconButton {
             objectName: "removeCandidate"
+            visible: !root.gridMode
             glyph: "trash"
             hint: qsTr("移除候选方块")
             enabled: root.entries.length > 1
@@ -242,13 +267,20 @@ ColumnLayout {
         color: Theme.secondary
     }
     RowLayout {
+        visible: root.gridMode && root.showRow
+        Layout.fillWidth: true
+        Label { text: qsTr("选中颜色"); color: Theme.text; Layout.fillWidth: true }
+        Label { text: qsTr("色样 %1 / %2").arg(root.current+1).arg(root.entries.length); color: Theme.muted }
+    }
+    RowLayout {
+        visible: root.showRow
         enabled: !root.resourceMatch
         spacing: Theme.rowGap
         Layout.fillWidth: true
         WorkbenchButton {
             objectName: "pickCandidateColor"
             Layout.preferredWidth: 40
-            enabled: !!root.entry.block
+            enabled: root.entries.length>0
             Accessible.name: qsTr("选择目标颜色")
             padding: 4
             contentItem: Rectangle {
@@ -268,7 +300,7 @@ ColumnLayout {
             property string targetKey
             options: ColorDialog.DontUseNativeDialog
             title: qsTr("选择目标颜色")
-            onAccepted: if (targetKey === root.selectedKey) root.commitColor(selectedColor.toString())
+            onAccepted: if (root.visible && root.enabled && root.showRow && targetKey === root.selectedKey) root.commitColor(selectedColor.toString())
         }
         WorkbenchTextField {
             id: colorField
@@ -293,12 +325,39 @@ ColumnLayout {
             glyph: "applySelection"
             hint: qsTr("恢复资源包顶面色")
             focusPolicy: Qt.StrongFocus
-            enabled: root.entry.color !== undefined
+            enabled: !!root.entry.block && root.entry.color !== undefined
             onClicked: root.change(-1,false)
         }
     }
     RowLayout {
-        visible: root.assetMode
+        visible: root.gridMode && root.showRow
+        Layout.fillWidth: true
+        Layout.topMargin: 4
+        Label { text: qsTr("片区色"); color: Theme.secondary; Layout.fillWidth: true }
+        Label { visible: !!root.mappedMaterial.fallback; text: qsTr("含备用颜色"); color: Theme.warning }
+        Rectangle {
+            visible: !!root.mappedMaterial.color
+            color: root.mappedMaterial.color || Theme.field
+            radius: Theme.radius
+            implicitWidth: 32
+            implicitHeight: 17
+        }
+        Label {
+            objectName: "mappingMaterialTone"
+            color: Theme.secondary
+            text: root.mappedMaterial.color?.toUpperCase() || qsTr("待映射")
+        }
+    }
+    Rectangle {
+        visible: root.gridMode && root.showRow
+        Layout.fillWidth: true
+        Layout.topMargin: 8
+        Layout.bottomMargin: 4
+        implicitHeight: 1
+        color: Theme.border
+    }
+    RowLayout {
+        visible: root.assetMode && root.showRow
         Layout.fillWidth: true
         spacing: Theme.rowGap
         MappingBlendHeading {
@@ -308,16 +367,61 @@ ColumnLayout {
         }
         WorkbenchIconButton {
             objectName: "mappingAddMember"
+            visible: !root.gridMode
             glyph: "partitionAdd"
             hint: qsTr("为同一色样添加混合方块")
-            enabled: root.members.length < 32
+            enabled: !!root.entry.block && root.members.length < 32
             focusPolicy: Qt.StrongFocus
             onClicked: root.pickRequested(root.members.length)
+        }
+        WorkbenchButton {
+            objectName: "mappingMix"
+            visible: root.gridMode
+            enabled: !!root.entry.block && root.members.length < 32
+            text: qsTr("添加混合方块")
+            onClicked: root.pickRequested(root.members.length)
+        }
+    }
+    Repeater {
+        model: root.assetMode && root.showRow ? Math.max(root.gridMode ? 1 : 0,root.members.length) : 0
+        delegate: ColumnLayout {
+            id: member
+            required property int index
+            readonly property int subIndex: root.members.length ? index : -1
+            readonly property var part: subIndex < 0 ? root.entry : root.members[index] || {}
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            spacing: Theme.rowGap
+            MappingBlockRow {
+                objectName: member.subIndex<0 ? "mappingBlock" : "mappingMember_"+member.index
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                block: member.part.block || ""
+                details: {
+                    root.resourceRevision
+                    return block && root.blockFor ? root.blockFor(block) : ({})
+                }
+                thumbnail: {
+                    root.resourceRevision
+                    return block && root.thumbnailFor ? root.thumbnailFor(block) : ""
+                }
+                removable: member.subIndex >= 0
+                onPickRequested: root.pickRequested(member.subIndex)
+                onStateRequested: root.stateRequested(member.subIndex)
+                onRemoveRequested: root.setMember(member.index,"",0)
+            }
+            CandidateWeightEditor {
+                visible: member.subIndex >= 0
+                Layout.fillWidth: true
+                weight: member.part.weight ?? 1
+                minimum: 1
+                onEdited: weight => root.setMember(member.index,member.part.block,weight)
+            }
         }
     }
     MixtureSizeEditor {
         Layout.fillWidth: true
-        visible: root.assetMode && root.members.length > 1
+        visible: root.assetMode && root.showRow && root.members.length > 1
         sizeInBlocks: root.entry.mixtureSize ?? 0
         onEdited: n => {
             const row = Object.assign({}, root.entry)
@@ -326,39 +430,8 @@ ColumnLayout {
             root.replaceRow(row)
         }
     }
-    Repeater {
-        model: root.assetMode ? root.members.length : 0
-        delegate: ColumnLayout {
-            id: member
-            required property int index
-            readonly property var part: root.members[index] || {}
-            Layout.fillWidth: true
-            spacing: Theme.rowGap
-            RowLayout {
-                Layout.fillWidth: true
-                WorkbenchButton {
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    text: (member.part.block||"").replace("minecraft:","")
-                    onClicked: root.pickRequested(member.index)
-                }
-                WorkbenchIconButton {
-                    glyph: "trash"
-                    hint: qsTr("移除混合方块")
-                    focusPolicy: Qt.StrongFocus
-                    onClicked: root.setMember(member.index,"",0)
-                }
-            }
-            CandidateWeightEditor {
-                Layout.fillWidth: true
-                weight: member.part.weight ?? 1
-                minimum: 1
-                onEdited: weight => root.setMember(member.index,member.part.block,weight)
-            }
-        }
-    }
     CandidateWeightEditor {
-        visible: root.expandedRules
+        visible: root.expandedRules && root.showRow
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         enabled: root.entries.length > 0

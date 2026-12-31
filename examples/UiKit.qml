@@ -57,7 +57,23 @@ WB.WorkbenchWindow {
             metric: 2
             onEdited: value=>metric=value
         }
+        WB.MappingToolbar {
+            id: sampleToolbar
+            Layout.fillWidth: true
+            count: samplePalette.entries.length
+            mapped: sampleGrid.mappedCount
+            sources: [{id:"hill",name:qsTr("山地"),kind:"terrain"}]
+            onRequested: (action,sourceId)=>{
+                if (action==="collect") samplePalette.addColour(0x74824f)
+                else if (samplePalette.entries.length)
+                    samplePalette.replaceBlock(action==="natural" ? "minecraft:grass_block" :
+                                               action==="building" ? "minecraft:bricks" : "minecraft:stone")
+            }
+        }
         WB.MappingSamples {
+            id: sampleGrid
+            arrangement: sampleToolbar.arrangement
+            filterMode: sampleToolbar.filterMode
             resourceMatch: metricPicker.metric === 2
             Layout.fillWidth: true
             Layout.preferredHeight: 160
@@ -65,6 +81,9 @@ WB.WorkbenchWindow {
             current: samplePalette.current
             toneFor: block=>block==="minecraft:grass_block" ? "#749747" : "#858682"
             onPicked: index=>samplePalette.selected=index
+            onAssignRequested: index=>samplePalette.replaceBlock("minecraft:tuff")
+            onAddRequested: samplePalette.addColour(0x948566)
+            onDeleteRequested: index=>samplePalette.change(-1,true)
         }
         WB.MappingBlendHeading {
             Layout.fillWidth: true
@@ -88,7 +107,16 @@ WB.WorkbenchWindow {
         WB.BlockPaletteEditor {
             id: samplePalette
             resourceMatch: metricPicker.metric === 2
-            group: 9
+            group: 6
+            gridMode: true
+            assetMode: true
+            custom: [{block:"minecraft:stone",color:0x939181}, {block:"",color:0x94a047},
+                     {block:"minecraft:stone",color:0x78746e}]
+            materialFor: row=>({color:row.block==="minecraft:grass_block" ? "#749747" : "#858682"})
+            onPickRequested: i=>{
+                if (i<0) replaceBlock("minecraft:grass_block")
+                else setMember(i,"minecraft:tuff",1)
+            }
             groups: ({
                 5: [{block:"minecraft:stone"},{block:"minecraft:grass_block"},{block:"minecraft:tuff"}],
                 9: [{block:"minecraft:grass_block"},{block:"minecraft:mossy_cobblestone",weight:.45},{block:"minecraft:tuff"}]

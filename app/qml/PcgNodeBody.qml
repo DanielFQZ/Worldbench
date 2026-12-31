@@ -379,7 +379,11 @@ ColumnLayout {
         visible:!body.current?.parameters.mappingId
         targetId:body.host.graphId+"/"+body.nodeId
         resourceMatch: body.current?.parameters.metric === 2
-        sampledColor:entry.block ? editor.mappingTone(entry.block) : ""
+        sampledColor:{resourceRevision;return entry.block ? editor.mappingTone(entry.block) : ""}
+        Connections {
+         target:editor
+         function onCatalogChanged(){palette.resourceRevision++}
+        }
         Layout.fillWidth:true
         group:body.current?.parameters.paletteGroup??0
         rule:body.current?.parameters.habitatRule??-1
@@ -390,7 +394,7 @@ ColumnLayout {
         groups:body.host.spec("color_blocks").palettes||[]
         custom:body.current?.parameters.candidates||[]
         outputBlocks:body.host.outputBlocks(body.nodeId)
-        onAddRequested:picker.open()
+        onAddRequested:{picker.editKey=selectedKey;picker.open()}
         onEdited:function(groupId,candidates,ruleId,inherited,legacy){
          body.host.changePalette(body.nodeId,groupId,candidates,ruleId,inherited,legacy)
         }
@@ -400,7 +404,12 @@ ColumnLayout {
         objectName:"palettePicker"
         visible:false
         kind:"block";fullBlocksOnly:true
-        onChosen:value=>palette.add(value)
+        property string editKey:""
+        onChosen:value=>{
+         if (!palette.visible || editKey!==palette.selectedKey) return
+         if (palette.entries.length && !palette.entry.block) palette.replaceBlock(value)
+         else palette.add(value)
+        }
        }
       }
      }

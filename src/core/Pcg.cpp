@@ -57,7 +57,8 @@ const std::vector<NodeSpec> specs{
     {"rgb_split","拆分颜色","value",{{"channel",0}}},
     {"rgb_join","合并颜色","a,b,t",{{"a",0},{"b",0},{"t",0}}},
     {"color_blocks","颜色转方块","value,t",{{"naturalOnly",true},{"blend",.18},{"patchSize",6},{"seed",37},
-        {"paletteGroup",0},{"habitatRule",-1},{"metric",0},{"landformAware",false},{"smoothRadius",0},{"preserveSlope",32},{"candidates",QJsonArray{}}}},
+        {"paletteGroup",0},{"habitatRule",-1},{"metric",0},{"landformAware",false},{"smoothRadius",0},{"preserveSlope",32},
+        {"preserveManual",true},{"candidates",QJsonArray{}}}},
     {"scene_convexity","场景 · 凸度","",{}},
     {"scene_roughness","场景 · 粗糙度","",{}},
     {"scene_drainage","场景 · 邻域汇流","",{}},
@@ -291,25 +292,42 @@ static bool compileGraphDepth(const PcgGraph &g, PcgPlan &plan, QString &error, 
             for(auto key:{"blend","seed","patchSize"})
                 if(p.contains(key) && !p[key].isDouble())return fail("方块映射参数需要数值");
             const auto custom=p["candidates"].toArray();
-            if((p.contains("candidates") && !p["candidates"].isArray()) || custom.size()>256 ||
-                (p["paletteGroup"].toInt()==6 && custom.isEmpty()))return fail("自定义候选组需要 1 至 256 个色样");
-            QSet<QString> names;
-            bool usable=false;
+            if(p.contains("preserveManual") && !p["preserveManual"].isBool())
+                return fail("保留手动映射需要布尔值");
+            if(((p.contains("candidates") || p["paletteGroup"].toInt()==6) && !p["candidates"].isArray()) ||
+               custom.size()>MaxMappingCandidates)return fail("自定义候选组应为至多 256 个色样的列表");
+            QSet<QString> manualSamples;
+            bool mapped=false,usable=false;
             for(const auto &entry:custom) {
                 const auto row=entry.toObject();
-                BlockState state;
-                auto name=row["block"].toString();
-                if(!parseCreationBlock(name,state,error))return false;
-                const auto sampleKey=state.label()+"/"+QString::number(row["color"].toInt(-1));
-                if((!p["wpOrder"].toBool() && names.contains(sampleKey)) || (row.contains("color") &&
-                    (row["color"].toInt(-1)<0 || row["color"].toInt()>0xffffff)))
-                    return fail("候选方块重复或代表色无效");
-                names.insert(sampleKey);
+                if(!row["block"].isString() || (row.contains("autoMapped") && !row["autoMapped"].isBool()))
+                    return fail("色样需要方块名称和有效的自动映射标记");
+                const auto name=row["block"].toString();
+                const int color=row["color"].toInt(-1);
+                if((name.isEmpty() || row.contains("color")) && (color<0 || color>0xffffff))
+                    return fail("色样的目标色无效");
                 const auto weight=row.value("weight");
                 if(!weight.isUndefined() && (!weight.isDouble() || !std::isfinite(weight.toDouble()) ||
                    weight.toDouble()<0 || weight.toDouble()>1e9))
                     return fail("输出候选权重须为非负有限数值");
                 const auto mix=row.value("mixture");
+                const bool automatic=row["autoMapped"].toBool();
+                if(name.isEmpty()) {
+                    if(automatic || !mix.isUndefined() || row.contains("mixtureSize"))
+                        return fail("待映射色样不能含有自动映射标记或混合材质");
+                    continue;
+                }
+                BlockState state;
+                if(!parseCreationBlock(name,state,error))return false;
+                mapped=true;
+                // Separate swatches can converge on one block during batch matching.
+                // Detect duplicate manual rows independently of the automatic rows' order.
+                if(!automatic && !p["wpOrder"].toBool()) {
+                    const auto sampleKey=state.label()+"/"+QString::number(color);
+                    if(manualSamples.contains(sampleKey))return fail("候选方块与代表色重复");
+                    manualSamples.insert(sampleKey);
+                }
+                const bool naturalOnly=p["naturalOnly"].toBool(true) && !automatic;
                 if(row.contains("mixtureSize") && (!mix.isArray() || row["mixtureSize"].toInt(-1)<0 ||
                    row["mixtureSize"].toInt()>65536))
                     return fail("混合材质的成片大小应为 0 至 65536 格的整数");
@@ -323,14 +341,14 @@ static bool compileGraphDepth(const PcgGraph &g, PcgPlan &plan, QString &error, 
                         BlockState member;
                         if(!parseCreationBlock(id,member,error))return false;
                         if(!(share>0 && share<=1e9) ||
-                           (p["naturalOnly"].toBool(true) && !naturalSurface(id,legacyNaturalList(p),paletteRule(p))))
+                           (naturalOnly && !naturalSurface(id,legacyNaturalList(p),paletteRule(p))))
                             return fail("混合材质包含不允许的方块或权重");
                     }
                 }
-                if(weight.toDouble(1)>0 && (!p["naturalOnly"].toBool(true) ||
+                if(weight.toDouble(1)>0 && (!naturalOnly ||
                    naturalSurface(name,legacyNaturalList(p),paletteRule(p))))usable=true;
             }
-            if(p["paletteGroup"].toInt()==6 && !usable)return fail("当前候选组中没有可用的自然方块");
+            if(p["paletteGroup"].toInt()==6 && mapped && !usable)return fail("当前候选组中没有可用的自然方块");
         }
         if(n.type=="color_blocks" && ((n.parameters.contains("naturalOnly") && !n.parameters["naturalOnly"].isBool()) ||
            n.parameters["blend"].toDouble()<0 || n.parameters["blend"].toDouble()>1 ||
@@ -525,6 +543,17 @@ void PcgInstruction::decode() {
     bDefault = p("b");
     valueDefault = p("value", 1);
     switch (op) {
+    case Op::ColorBlocks:
+        if(parameters["paletteGroup"].toInt()==6) {
+            // Filter only the compiled copy. The authoring graph (including a
+            // portable snapshot) must retain every pending row in its position.
+            const auto entries=parameters["candidates"].toArray();
+            QJsonArray mapped;
+            for(const auto &row:entries)if(!row.toObject()["block"].toString().isEmpty())mapped.append(row);
+            if(entries.size()!=mapped.size())parameters["candidates"]=mapped;
+            args[0]=mapped.isEmpty();
+        }
+        break;
     case Op::SceneFeature:args[0]=double(sceneFeatures.indexOf(type));break;
     case Op::SceneQuick:
         tones={QColor(parameters["low"].toString()).rgb(),QColor(parameters["middle"].toString()).rgb(),QColor(parameters["high"].toString()).rgb()};
@@ -628,7 +657,7 @@ void PcgPlan::evaluateValues(const PcgSample &s, std::vector<double> &values,
             r=wbcolor::quick(wet,slope,process,n.t<0?s.curvature:values[n.t],n.tones[0],n.tones[1],n.tones[2]);
             break;
         }
-        case Op::ColorBlocks:r=n.value<0?s.albedo:v;break;
+        case Op::ColorBlocks:r=n.emptyMapping()?-1:(n.value<0?s.albedo:v);break;
         case Op::SplitColor:r=v<0?0:(int(p[0])==1?qGreen(QRgb(v)):int(p[0])==2?qBlue(QRgb(v)):qRed(QRgb(v)))/255.;break;
         case Op::CombineColor:{
             auto byte=[](double k){return qRound(255*std::clamp(k,0.,1.));};

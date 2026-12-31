@@ -3,13 +3,17 @@ import QtQuick.Layouts
 import QtQuick.Controls
 import "Theme.js" as Theme
 
-ColumnLayout {
+GridLayout {
     id: root
+    property bool compact: false
+    columns: compact && width>249 ? 2 : 1
     property int metric: 0
     signal edited(int metric)
-    spacing: Theme.rowGap
-    Label { Layout.fillWidth: true; text: qsTr("选色方式"); color: Theme.secondary }
+    columnSpacing: Theme.rowGap
+    rowSpacing: Theme.rowGap
+    Label { Layout.fillWidth: true; Layout.minimumWidth: 0; text: qsTr("选色方式"); color: Theme.secondary }
     WorkbenchComboBox {
+        Layout.preferredWidth: 165
         objectName: "mappingMetric"
         Layout.fillWidth: true
         Layout.minimumWidth: 0
@@ -18,6 +22,7 @@ ColumnLayout {
         onActivated: i => root.edited(i)
     }
     Label {
+        Layout.columnSpan: root.columns
         objectName: "mappingResourceHint"
         visible: root.metric === 2
         Layout.fillWidth: true

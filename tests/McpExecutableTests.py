@@ -864,8 +864,23 @@ with tempfile.TemporaryDirectory(prefix="Worldbench-executable-mcp-") as tempora
             mutate("undo")
             check(mapping_info(key)["parameters"]==original_rules,"undo entire asset transaction")
             mutate("redo")
+            # An empty or unfinished palette must round-trip through both linked nodes.
+            for candidates in ([], [{"block":"","color":0x927354}],
+                               [{"block":"minecraft:stone","color":0x303030,"autoMapped":True},
+                                {"block":"minecraft:stone","color":0x707070},{"block":"","color":0x102030}]):
+                draft=dict(edit,candidates=candidates,preserveManual=True)
+                surface_edit("editMapping",dict(id=key,parameters=draft))
+                check(mapping_info(key)["parameters"]==draft and
+                      all(p["candidates"]==candidates for p in linked(key)), "shared pending swatches")
+                mutate("undo")
+                check(mapping_info(key)["parameters"]==edit,"one undo restores every linked row")
+                mutate("redo")
+                check(mapping_info(key)["parameters"]==draft,"redo pending swatches")
+                mutate("undo")
             revision=ready()["revision"]
-            surface_edit("editMapping",dict(id=key,parameters=dict(edit,candidates=[])),True)
+            for invalid_rows in ([{"block":""}], [{"block":"","color":0xff0100,"mixture":[{"block":"minecraft:stone","weight":1}]}],
+                                 [{"block":"","color":i} for i in range(257)]):
+                surface_edit("editMapping",dict(id=key,parameters=dict(edit,candidates=invalid_rows)),True)
             surface_edit("editMapping",dict(id=key,parameters=dict(edit,metric=3)),True)
             invalid=dict(edit["candidates"][1],mixtureSize=-7)
             surface_edit("editMapping",dict(id=key,parameters=dict(edit,candidates=[invalid])),True)
