@@ -336,7 +336,7 @@ Rectangle {
          if (kind==="color_blocks" && (key==="wpOrder" || (key==="wpStrength" && (!n.parameters.wpOrder || n.parameters.smoothRadius!==1)))) continue
          if (kind==="scene_quick" && ["low","middle","high"].includes(key)) continue
          if (kind==="color_ramp" && key==="stops") continue
-         if (kind==="color_blocks" && ["paletteGroup","habitatRule","inheritedRule","legacyNatural","candidates"].includes(key)) continue
+         if (kind==="color_blocks" && ["paletteGroup","habitatRule","inheritedRule","legacyNatural","candidates","preserveManual"].includes(key)) continue
          if (kind==="quick_texture" && ["colorA","colorB","colorC"].includes(key)) continue
          if (kind==="palette" && (key==="stops" ||
              (n.parameters.colors===4 && (key==="colorA" || key==="colorB")))) continue

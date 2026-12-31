@@ -482,6 +482,8 @@ static void polygonWorkflow(Editor &ed,QQuickWindow *window) {
                 check(unbind && QMetaObject::invokeMethod(unbind,"click"),"detach to editable embedded table");
                 settle();
                 check(binding().isEmpty() && palette->isVisible(),"inline palette remains editable");
+                check(!graph->findChild<QQuickItem *>("pcgParamLabel_preserveManual"),
+                      "asset-only protection must not become a raw node parameter");
                 // Exercise the actual shelf grab and canvas hit test. A direct
                 // invocation of dropMapping does not test editor wiring or DPI.
                 graph->setVisible(false);

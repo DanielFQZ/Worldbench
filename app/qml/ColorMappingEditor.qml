@@ -14,6 +14,7 @@ SplitView {
     readonly property var params: asset.parameters || {}
     property int resourceRevision: 0
     property var sources: []
+    property bool showResult: false
     readonly property var groups: editor.pcgNodeTypes.find(s=>s.type==="color_blocks")?.palettes || []
     readonly property bool narrow: width<680
     readonly property bool available: !!asset.id && assetId===asset.id && !editor.commandBusy &&
@@ -29,6 +30,7 @@ SplitView {
     function change(fields) {
         if (!available) return false
         const result=editor.creationEdit("editMapping",{id:assetId,parameters:Object.assign({},params,fields)})
+        if (result) showResult=false
         refresh()
         return result
     }
@@ -37,6 +39,7 @@ SplitView {
     }
     function cancelPage() {
         cancelFor(previousId)
+        showResult=false
         if (toolbar) toolbar.closeMenus()
         if (picker) picker.editKey=""
         if (colourDialog?.visible) colourDialog.reject()
@@ -126,12 +129,15 @@ SplitView {
             mapped: samples.mappedCount
             available: page.available
             busy: page.ownsJob && editor.mappingBusy
-            message: page.ownsJob ? editor.mappingMessage : ""
+            message: page.ownsJob && page.showResult ? editor.mappingMessage : ""
             sources: page.sources
             loading: editor.mappingSourcesLoading
             onRefreshSources: page.sources=editor.mappingSources()
             onRequested: (action,sourceId)=>{
-                if (page.available && page.visible) editor.startMappingJob(page.assetId,action,sourceId)
+                if (page.available && page.visible) {
+                    page.showResult=true
+                    editor.startMappingJob(page.assetId,action,sourceId)
+                }
             }
             onCancelRequested: page.cancelFor(page.assetId)
         }
