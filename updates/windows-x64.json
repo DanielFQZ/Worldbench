@@ -2,23 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "tag_name": "v1.3.0-pre.23",
+      "tag_name": "v1.3.0-pre.24",
       "draft": false,
       "prerelease": true,
-      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.23",
-      "body": "本次预览版集中改进地形编辑器的基础节点。通过软件内的预览更新即可升级。请先备份完整工程目录及 Content，旧版无法识别新增的地形参数。\n\n- 柏林噪波可以围绕采样锚点旋转，逐层选风格、调振幅。自动模式最多计算 16 层，重建高分辨率旧图时可能增加细节。\n- 流水侵蚀可选择多尺度冲积，另有保护边界的选项。保留原有模式，可分别查看冲刷、沉积、留土与流量。\n- 扩张与收缩新增线性、高斯和整格方形轮廓。使用世界距离时，作用范围随实际采样间距变化。\n- 地层可以沿坡面向上挤压。海岸可以按高程带塑形、填平水下洼地，并单独输出水域、海滩与相对水深。不会自动铺水。\n- 湿度新增域内汇水方式，切换湿度模型时同步检查参数范围。修复隔离运行时读取未写完的 MCP 配置的风险。\n\n四份无宏地形工程用于独立验证，未随软件分发。复杂山体的沟槽、碎石与沉积位置仍有差异，细流在部分分辨率下偏少。正式通道保持 1.2.0。\n\n较大的多通道地形构建会占用撤销历史的 32 MiB 软预算。此时会保留最近一次构建的撤销，较早的草稿编辑可能已移出历史。请在大图构建前另存工程副本。\n",
+      "html_url": "https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.24",
+      "body": "本次预览更新把地形的水文计算和场景里的真实水体分开。\n\n- 流水侵蚀可以切出干沟、搬运泥沙，流量、冲刷、沉积和湿度可供材质与散布使用。要创建实际水面，请使用河道或湖泊工具。\n- 旧工程的“河流水深输出”保留为 RiverDepth 蒙版。此前只依赖这个端口自动铺出的水不再生成。手工绘制的河湖和原有海域保留。\n- 多尺度冲积调整了流量与沉积蒙版的响应，保留原有切蚀输运。地层沿坡上挤改进岩柱与坡脚的过渡。旧图重新构建后外观可能变化。\n- 细流仍可能偏宽，规则阶地和陡壁上的沟槽有差距。多通道大图超过撤销预算时只保留最近一次构建的撤销。\n\n更新前请备份完整工程目录及 Content。正式版仍为 1.2.0。",
       "assets": [
         {
-          "name": "Worldbench-1.3.0-pre.23-setup.exe",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.23/Worldbench-1.3.0-pre.23-setup.exe",
-          "size": 52180640,
-          "digest": "sha256:ded8cdbbfae89aaddfcf5236411e57b429cd57ed64b01d01969643977a542060"
+          "name": "Worldbench-1.3.0-pre.24-setup.exe",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.24/Worldbench-1.3.0-pre.24-setup.exe",
+          "size": 52182032,
+          "digest": "sha256:03e4ae133cd6efaa574d6a548b1edb2e03379b4be4107855abf24746c4b897a0"
         },
         {
-          "name": "Worldbench-1.3.0-pre.23-win-x64.zip",
-          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.23/Worldbench-1.3.0-pre.23-win-x64.zip",
-          "size": 67772746,
-          "digest": "sha256:d8d4818ab369a8535f407f28218fd0f426f4fecdd821c34b5db2b0a4116a1918"
+          "name": "Worldbench-1.3.0-pre.24-win-x64.zip",
+          "browser_download_url": "https://github.com/DanielFQZ/Worldbench/releases/download/v1.3.0-pre.24/Worldbench-1.3.0-pre.24-win-x64.zip",
+          "size": 67775042,
+          "digest": "sha256:71d37e8086e40869ddea50ad79f7b562f6a764c26daeaf1084ab618265ce5d97"
         }
       ]
     }
