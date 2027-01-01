@@ -1,6 +1,6 @@
 # Worldbench 开发文档
 
-> **1.3.0-pre.28 颜色映射色签选中边框已进入发布回归，见 §12.130 和 [FT 测试单](TESTING.md)。** 正式版仍为 1.2.0。用户认可 pre.27 其他部分，FS 已原文外归档。
+> **[v1.3.0-pre.28](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.28) 已发布预览，见 §12.130 和 [FT 测试单](TESTING.md)。** 正式版仍为 1.2.0。用户认可 pre.27 其他部分，FS 已原文外归档，FT 待用户体验。
 
 > **[1.3.0-pre.24](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.24) 已发布预览，见 §12.126。** FP 已按收到的 pre.24 验收意见归档。
 
@@ -3060,7 +3060,7 @@ pre.10 有条件通过。FB 原单与用户反馈已原样存放在仓库外 E:/
 - 起点 5ad2917，上一版源码 0bab1f5，清单 febbcec。用户认可其他部分，要求仅去掉色签左上角的白色对号和整块蓝底。FS 原文及实际反馈归档在 E:/AppProject/Worldbench-test-archive/1.3.0-pre.27-20270101-FS/，没有追认用户逐项手测。上一版范围和限制仍见 §12.129。
 - 产品界面只删除 Worldbench.UI 的 MappingSamples.qml 中 21×21 角标及子文本。保留原选中边框、目标色、右下预览和所有选择行为。控件名、资源路径和可译文案都没有变化，核对 qmldir、QRC、英文表和独立示例。未改场景重着色、映射规则、工程格式、撤销或桥接。
 - 独立 UiKit 导入及排序后切换选中行通过。MappingWorkflowTests 读取实际窗口帧，在原角标区域逐点比较目标色，检查外围蓝框、切换后行号和规则不变。设备像素比 1.75 的测试包与 2.625 的本地 1.20.1 客户端资源分别通过 595、632 项检查，含待映射、单方块、混合、窄窗和重开。实拍资料在 E:/AppProject/Worldbench-test-archive/1.3.0-pre.28-selection/。仅开发方验证。
-- 完整发布回归、打包及升级记录待补录。
+- 已发布 [v1.3.0-pre.28](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.28)，源码与标签 4a81c68，主分支清单 e1fc8ab。完整回归 52/52 用时 791.30 秒，Wicked、DXR 及打包后真实 stdio 3,149 项检查通过。公开下载四附件与 GitHub 和本地摘要一致，安装器 SHA-256 为 b34035aa0416bb09988b946edb483951df338e2f717d036daf47c31358fcdb84，ZIP 为 7559fcebede223f9c2477603a7d550ae041521ea8313e0f3fd8f062a5490a3c7。\n- 1.2.0 与 pre.27 原版可写副本分别通过离线升级和实际应用内联网升级。首次联网验证脚本丢失 UTF-8 标记，无法识别中文菜单。恢复原脚本后用新副本重跑，两版均通过「帮助 → 检查更新… → 立即更新」下载并自动重启，再次检查为 pre.28。每份 1,392 个发行文件逐项一致，三个测试文件保留。见[图文核对](E:/AppProject/Worldbench-test-archive/1.3.0-pre.28-selection/Start.html)及[联网升级截图](E:/AppProject/Worldbench-test-archive/1.3.0-pre.28-selection/upgrade/o0e303b8/index.html)。未测受保护目录提权、所有 DPI 或用户手动验收。
 
 ## 13. 地形生成器、滤镜与自然水系
 
