@@ -72,6 +72,7 @@ WB.WorkbenchWindow {
         }
         WB.MappingSamples {
             id: sampleGrid
+            // Selection uses only the blue outline. Keep the target color unobstructed.
             arrangement: sampleToolbar.arrangement
             filterMode: sampleToolbar.filterMode
             resourceMatch: metricPicker.metric === 2

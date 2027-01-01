@@ -198,8 +198,36 @@ static void mappingWorkflow(Editor &ed,QQuickWindow *win) {
     auto *sort=control("mappingSort");
     sort->setProperty("currentIndex",1);
     QTest::qWait(260);
+    // Inspect the rendered button, including the area formerly covered by the check badge.
+    auto checkSelection=[&](int row,const QString &name) {
+        auto *item=control("mappingRow_"+QString::number(row));
+        check(control("assetPalette")->property("current").toInt()==row,"inspector follows the outline");
+        const auto frame=win->grabWindow();
+        const double scale=double(frame.width())/win->width();
+        const auto topLeft=item->mapToScene({0,0})*scale;
+        const auto target=QColor::fromRgb(rows()[row].toObject()["color"].toInt());
+        bool clear=true, outlined=false;
+        for(int y=5;y<21;++y)for(int x=5;x<21;++x) {
+            const auto p=(topLeft+QPointF(x,y)*scale).toPoint();
+            if(!frame.valid(p) || frame.pixelColor(p).rgb()!=target.rgb())clear=false;
+        }
+        const auto edge=(topLeft+QPointF(0,item->height()/2)*scale).toPoint();
+        for(int i=1;i<=qCeil(4*scale);++i) {
+            const auto p=edge-QPoint(i,0);
+            if(frame.valid(p) && frame.pixelColor(p).blue()>frame.pixelColor(p).red()+40)outlined=true;
+        }
+        check(clear && outlined,"selected swatch has a blue outline and an uninterrupted target color");
+        if(!evidence.isEmpty()) {
+            const auto area=QRectF(topLeft,item->size()*scale).adjusted(-4*scale,-4*scale,4*scale,4*scale).toAlignedRect();
+            check(frame.copy(area).save(evidence+"/"+name+".png"),"save actual selected swatch");
+        }
+    };
+    click("mappingRow_0");
+    checkSelection(0,"selection-pending");
     if(!client.isEmpty()) {
         pick("mappingAssign_0","minecraft:oak_log");
+        checkSelection(0,"selection-oak");
+        shot("oak");
         check(rows()[0].toObject()["block"]=="minecraft:oak_log","assign via plus button");
         click("mappingBlockState");
         auto *axis=control("mappingAddPickerState_axis");
@@ -240,6 +268,11 @@ static void mappingWorkflow(Editor &ed,QQuickWindow *win) {
     click("mappingRow_0");
     auto *palette=control("assetPalette");
     check(palette->property("current").toInt()==0 && rows()==natural,"view sort uses original row identity");
+    checkSelection(0,"selection-natural");
+    click("mappingRow_1");
+    checkSelection(1,"selection-next");
+    click("mappingRow_0");
+    check(rows()==natural,"outline changes leave mapping rules unchanged");
     const QString extra=natural[0].toObject()["block"]=="minecraft:stone"?"minecraft:bricks":"minecraft:stone";
     pick("mappingMix",extra);
     check(rows()[0].toObject()["mixture"].toArray().size()==2,"add a mixture member via picker");

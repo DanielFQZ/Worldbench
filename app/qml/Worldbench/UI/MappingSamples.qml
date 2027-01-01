@@ -184,13 +184,6 @@ Item {
                     }
                 }
                 contentItem: Item {
-                    Rectangle {
-                        visible: cell.selected
-                        width: 21; height: 21
-                        radius: Theme.radius
-                        color: Theme.selection
-                        Text {anchors.centerIn: parent;text:"✓";color:Theme.text}
-                    }
                     Repeater {
                         model: !cell.block ? 0 : Math.min(3,cell.row.mixture?.length||1)
                         delegate: Rectangle {

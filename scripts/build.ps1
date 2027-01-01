@@ -4,7 +4,7 @@ param(
     [string]$WickedEngineRoot = '',
     [switch]$ReuseWickedLibrary,
     [switch]$ValidateDxr,
-    [string]$Version = '1.3.0-pre.27',
+    [string]$Version = '1.3.0-pre.28',
     [switch]$Clean,
     [switch]$SkipTests,
     [switch]$Package

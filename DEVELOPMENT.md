@@ -1,6 +1,6 @@
 # Worldbench 开发文档
 
-> **[1.3.0-pre.27](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.27) 已发布预览，见 §12.129 和 [FS 测试单](TESTING.md)。** 正式版仍为 1.2.0。FR 已原文外归档，FS 待用户体验。
+> **1.3.0-pre.28 颜色映射色签选中边框已进入发布回归，见 §12.130 和 [FT 测试单](TESTING.md)。** 正式版仍为 1.2.0。用户认可 pre.27 其他部分，FS 已原文外归档。
 
 > **[1.3.0-pre.24](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.24) 已发布预览，见 §12.126。** FP 已按收到的 pre.24 验收意见归档。
 
@@ -3054,6 +3054,13 @@ pre.10 有条件通过。FB 原单与用户反馈已原样存放在仓库外 E:/
 - 已发布 [v1.3.0-pre.27](https://github.com/DanielFQZ/Worldbench/releases/tag/v1.3.0-pre.27)，源码与标签 0bab1f5，主分支更新清单 febbcec。最终完整回归 52/52，778.18 秒。Wicked、DXR、双视口切换、标准库独立导入和实际节点操作通过。高 DPI 真实客户端资源复走 604 项通过。分发目录的 Worldbench.exe 与 WorldbenchMcp.exe 通过 3,148 项真实 stdio 检查。用 pre.26 制作的青岚旧工程副本核对 2 张图和 32 行映射，区域回读 25,519 个方块位置一致，插入待映射行后仍一致，撤销、保存、退出及重开通过。
 - 安装器 SHA-256 为 a91708e4ffc971ba80878070e43530868ed5ac88ed5c106c0867990163fd3ba8，ZIP 为 254ee9f23073239ec6fb368d499702053f320c822b68ff85d5b3a42d2e121ebf。上传中断后在同一草稿重试，四附件均从公开地址重新下载并与本地和 GitHub 摘要逐项核对。公开清单与仓库文件一致，最新正式发布保持 v1.2.0。
 - 1.2.0 和 pre.26 均用可写副本分别通过原更新脚本离线升级及真实应用内联网升级。首次重启探针跟到已退出的启动画面，改为在同一已核验进程中重新定位首页并用新副本完整重跑。两版均点「帮助 → 检查更新… → 立即更新」后正常退出，下载摘要正确，自动重启后再次检查均显示 1.3.0-pre.27。每份 1,392 个发行文件一致，三份额外测试文件均保留。见[图文、练习工程和发布记录](E:/AppProject/Worldbench-test-archive/1.3.0-pre.27-mapping/Start.html)和[联网升级截图](E:/AppProject/Worldbench-test-archive/1.3.0-pre.27-mapping/upgrade/of64b741/index.html)。未覆盖所有资源包、超大场景组合、受保护目录提权或用户手测。
+
+### 12.130 1.3.0-pre.28 颜色映射色签选中边框
+
+- 起点 5ad2917，上一版源码 0bab1f5，清单 febbcec。用户认可其他部分，要求仅去掉色签左上角的白色对号和整块蓝底。FS 原文及实际反馈归档在 E:/AppProject/Worldbench-test-archive/1.3.0-pre.27-20270101-FS/，没有追认用户逐项手测。上一版范围和限制仍见 §12.129。
+- 产品界面只删除 Worldbench.UI 的 MappingSamples.qml 中 21×21 角标及子文本。保留原选中边框、目标色、右下预览和所有选择行为。控件名、资源路径和可译文案都没有变化，核对 qmldir、QRC、英文表和独立示例。未改场景重着色、映射规则、工程格式、撤销或桥接。
+- 独立 UiKit 导入及排序后切换选中行通过。MappingWorkflowTests 读取实际窗口帧，在原角标区域逐点比较目标色，检查外围蓝框、切换后行号和规则不变。设备像素比 1.75 的测试包与 2.625 的本地 1.20.1 客户端资源分别通过 595、632 项检查，含待映射、单方块、混合、窄窗和重开。实拍资料在 E:/AppProject/Worldbench-test-archive/1.3.0-pre.28-selection/。仅开发方验证。
+- 完整发布回归、打包及升级记录待补录。
 
 ## 13. 地形生成器、滤镜与自然水系
 

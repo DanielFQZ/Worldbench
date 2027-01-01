@@ -387,6 +387,11 @@ static void checkUiKit(QQuickWindow *win, Editor &editor) {
             QVariantMap{{"block","minecraft:stone"},{"color",0x404020}}});
         check(!mappingBar->property("stacked").toBool() && mappingBar->property("mapped").toInt()==2 &&
               sampleGrid->property("indices").toString()=="1,2,0","similar RGB sorting leaves original rows untouched");
+        check(sampleGrid->property("displayIndex").toInt()==2 &&
+              QMetaObject::invokeMethod(sampleGrid,"selectAt",Q_ARG(QVariant,QVariant(1))) &&
+              sampleGrid->property("displayIndex").toInt()==1 && palettePanel->property("current").toInt()==2 &&
+              sampleGrid->property("indices").toString()=="1,2,0",
+              "moving the selection outline follows the original row without reordering");
         mappingBar->setProperty("filterMode",1);
         check(sampleGrid->property("indices").toString()=="1" &&
               QMetaObject::invokeMethod(sampleGrid,"selectAt",Q_ARG(QVariant,QVariant(0))) &&
